@@ -10,7 +10,7 @@ Supabase(중앙 기록 창고)만 바라보고 일합니다.
   새 버전이 시작에 계속 실패하면 이전 버전으로 되돌립니다.
 표준 라이브러리만 씁니다. 설정은 같은 폴더의 config.json(설치할 때 자동 생성)에 있습니다.
 """
-VERSION = "1.43.4"
+VERSION = "1.43.5"
 
 import base64
 import glob
@@ -668,6 +668,8 @@ def claude(model, system, content, *, max_tokens=8000, stage="other", episode_id
             progress(f"Claude 응답 지연({code}) — {wait}초 뒤 다시 시도")
             time.sleep(wait)
             continue
+        if re.search(r"credit balance|insufficient.?(credit|balance|fund)|billing", msg or "", re.I):
+            raise RuntimeError(f"Claude(Anthropic API) 잔액 부족 — 충전 필요: console.anthropic.com → Plans & Billing에서 충전한 뒤 다시 시도하세요. (원문 {code}: {msg})")
         raise RuntimeError(f"Claude 호출 실패 {code}: {msg}")
     text = "".join(b.get("text", "") for b in data.get("content", []) if b.get("type") == "text")
     u = data.get("usage") or {}
@@ -1646,6 +1648,10 @@ JSON 최상위에 "end_state"도 함께 준다: 이 씬들이 끝났을 때 주�
             continue
         cuts += r[0]; end_state += r[1]; failed += r[2]
     # 실패 처리: 씬 나누기는 설계 전에 작가실이 끝냈다(긴 씬은 먼저 나눔) → 감독은 작가실에 나누기를 요청하지 않고, 실패한 씬만 한 번 더(짧게) 시도한다
+    bal = next((x for _, _, x in failed if "잔액 부족" in x), None)
+    if bal:   # 잔액이 없으면 다시 시도해도 같다: 씬별 재시도 없이 바로 '충전 필요'로 끝낸다
+        raise RuntimeError("Claude(Anthropic API) 잔액 부족 — 충전 필요: console.anthropic.com → Plans & Billing에서 충전한 뒤 다시 시도하세요. "
+                           f"{epno}화 컷 설계 중 씬 {len(failed)}개가 이 이유로 멈췄습니다(비용은 들지 않음). 원문: {bal.split('원인:')[-1].strip()[:200]}")
     other_nos = sorted({n for n, _, _ in failed})
     lines = [x for _, _, x in failed]
     asked = []
