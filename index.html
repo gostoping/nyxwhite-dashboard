@@ -11799,12 +11799,18 @@ function bindProduction(ep, ctx) {
     if (ctx.cuts.length && !confirm('승인 전인 컷은 새로 설계합니다. 이미 승인·생성된 컷은 그대로 둡니다. 진행할까요?')) return;
     await addTask({ kind: 'director', payload: { script_version_id: ctx.confirmed.id } }); toast('감독에게 맡겼습니다'); again();
   });
-  const approve = async list => {
+  const approve = async (list, btnEl) => {
     const cost = list.reduce((s, c) => s + Number(c.est_usd || 0), 0);
-    if (!list.length) return;
+    if (!list.length || S.approving) return;   // 확인창이 떠 있거나 맡기는 중에 또 눌러도 한 번만
+    S.approving = true;
+    try { await approveRun(list, cost, btnEl); } finally { S.approving = false; }
+  };
+  const approveRun = async (list, cost, btnEl) => {
     const nr = list.filter(c => c.prep_status !== 'ready');
     if (nr.length && !confirm(`${nr.length}개 컷은 장면 사진 준비가 끝나지 않았습니다:\n${nr.slice(0, 8).map(c => `· S#${c.scene_no} C${c.cut_no} — ${prepWhy(c)}`).join('\n')}\n\n그래도 생성할까요? 사진이 없으면 바이블 사진을 참고로만 만듭니다.`)) return;
     if (!confirm(`컷 ${list.length}개 영상을 생성합니다.\n예상 비용 ${usdKrw(cost, ctx.rate)} (Higgsfield 잔액에서 빠집니다)\n생성 → 영상 감수 → 씬 폴더 보관까지 자동으로 이어집니다.`)) return;
+    // 확인 즉시 버튼을 끄고 '맡기는 중'으로(화면이 새로 그려질 때까지 몇 초 동안 또 눌리던 문제)
+    [btnEl, $('#pApproveAll')].filter(Boolean).forEach(b => { b.disabled = true; b.innerHTML = '<span class="spin"></span> 영상 생성 맡기는 중…'; });
     // 화면이 몇 초 늦어도 같은 컷을 두 번 결제하지 않게: 지금도 대기 상태인 컷만 승인하고, 이미 생성 일이 걸린 컷은 뺀다
     const busy = new Set((await q(S.sb.from('pipeline_tasks').select('cut_id').eq('kind', 'generate').in('status', ['queued', 'running']).in('cut_id', list.map(c => c.id)))).map(r => r.cut_id));
     const ids = list.map(c => c.id).filter(id => !busy.has(id));
@@ -11819,9 +11825,9 @@ function bindProduction(ep, ctx) {
     again();
   };
   const pendingOf = arr => arr.filter(c => ['designed', 'failed', 'hold'].includes(c.status));
-  const ap = $('#pApproveAll'); if (ap) ap.onclick = guard(() => approve(pendingOf(ctx.cuts)));
-  pane.querySelectorAll('[data-approve-scene]').forEach(b => b.onclick = guard(() => approve(pendingOf(ctx.cuts.filter(c => c.scene_no === +b.dataset.approveScene)))));
-  pane.querySelectorAll('[data-approve]').forEach(b => b.onclick = guard(() => approve(ctx.cuts.filter(c => c.id === b.dataset.approve))));
+  const ap = $('#pApproveAll'); if (ap) ap.onclick = guard(() => approve(pendingOf(ctx.cuts), ap));
+  pane.querySelectorAll('[data-approve-scene]').forEach(b => b.onclick = guard(() => approve(pendingOf(ctx.cuts.filter(c => c.scene_no === +b.dataset.approveScene)), b)));
+  pane.querySelectorAll('[data-approve]').forEach(b => b.onclick = guard(() => approve(ctx.cuts.filter(c => c.id === b.dataset.approve), b)));
   pane.querySelectorAll('[data-prep]').forEach(b => b.onclick = guard(async () => {
     const c = ctx.cuts.find(x => x.id === b.dataset.prep);
     await q(S.sb.from('pipeline_tasks').insert({ kind: 'prep_cut', episode_id: ep.id, scene_no: c.scene_no, cut_id: c.id, payload: { force: true } }));
