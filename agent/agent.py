@@ -10,7 +10,7 @@ Supabase(중앙 기록 창고)만 바라보고 일합니다.
   새 버전이 시작에 계속 실패하면 이전 버전으로 되돌립니다.
 표준 라이브러리만 씁니다. 설정은 같은 폴더의 config.json(설치할 때 자동 생성)에 있습니다.
 """
-VERSION = "1.43.5"
+VERSION = "1.44.0"
 
 import base64
 import glob
@@ -1132,6 +1132,76 @@ sheet는 대표가 읽는 한국어 지시서다: 항목마다 짧고 구체적�
 
 CUT_SCHEMA = CUT_SCHEMA.replace("__SHEET__", SHEET_SCHEMA)
 
+# ---------------- 쇼트 방식(대표 결정 2026-11-29): 소리는 길게, 화면은 번갈아
+# 화마다 '만드는 방식'을 고른다(app_settings.shot_mode.episodes = 쇼트 방식으로 만들 화 id 목록). 기본은 지금의 컷 방식.
+SHOT_FIELD = '{"role": "main|cover", "kind": "말하기|넓은 화면|동작|반응|손·소품", "speaker": "말하는 인물(말하기만)", "over": "덮을 주 화면 쇼트 code(cover만)", "at": 1.5, "len": 2.0, "narration": [{"speaker": "화자", "text": "내레이션 그대로", "tags": "[calm]", "at": 0.5}]}'
+SHOT_RULES = """[쇼트 방식 — 이 화는 쇼트 중심으로 만든다(대표 결정). 아래 규칙이 위 [컷 설계 규칙]의 컷 길이·연결 규칙보다 우선한다]
+실제 드라마 편집처럼 '소리는 길게, 화면은 번갈아'. 컷 하나 = 쇼트 하나. 모든 쇼트에 shot 칸을 채운다.
+- 주 화면(shot.role "main"): 편집 타임라인에 순서대로 놓이고, 그 쇼트의 소리(대사·현장음)가 끊기지 않고 흐른다.
+  · 말하기(kind "말하기"): 말하는 사람 한 명이 화면의 주인(CU·MCU 또는 오버숄더 — 듣는 사람은 화면 가장자리에 뒷모습·어깨만). 그 사람의 대사 한 줄~한 덩어리를 처음부터 끝까지(4~10초, 대사 길이 + 앞뒤 0.5초).
+    두 사람이 주고받는 대화는 말하는 사람이 바뀔 때마다 쇼트를 나눈다(A 쇼트 → B 쇼트 → A 쇼트…). shot.speaker에 말하는 인물.
+  · 넓은 화면(kind "넓은 화면"): 씬 시작의 공간 소개, 인물들의 위치 관계, 큰 동선(4~6초). 대사가 없거나 아주 짧다.
+  · 동작(kind "동작"): 대사 없는 행동(4~8초). 한 쇼트에 한 동작.
+- 덮는 쇼트(shot.role "cover"): 대사 없이 정확히 4초(seconds 4). 편집에서 주 화면의 소리는 그대로 두고 화면만 이 쇼트로 잠깐 바꿨다가 돌아간다.
+  · kind "반응"(듣는 사람의 표정·시선 변화), "손·소품"(손·반지·휴대폰·편지 같은 인서트 클로즈업), "넓은 화면"(두 사람의 위치 관계).
+  · shot.over = 덮을 주 화면 쇼트의 code, shot.at = 그 주 화면 시작에서 몇 초 뒤부터(0.5 이상), shot.len = 덮는 길이(1.5~3초, 주 화면 끝을 넘지 않게).
+  · 덮는 자리: 듣는 사람의 반응이 중요한 순간, 긴 대사의 중간(입 모양이 오래 보이는 걸 끊어 준다), 대사에 나온 물건. 말하기 쇼트 하나에 덮기 0~2개.
+  · 덮는 쇼트는 말하지 않는다: dialogue는 빈 문자열, voice_lines는 [], 프롬프트 DIALOGUE 줄은 "DIALOGUE: none — nobody speaks; mouth closed, silent reaction only".
+  · 덮는 쇼트의 cut_no는 덮을 주 화면 바로 뒤 번호(설계표에서 주 화면 옆에 보이게). 반응 쇼트의 표정은 그 순간 주 화면 대사에 대한 반응으로 적는다.
+- 한 쇼트에 화면 속 인물은 1명이 기본(넓은 화면·반응은 2명까지). 껴안기·몸이 겹치는 동작은 손·어깨 클로즈업이나 넓은 화면으로 짧게.
+- 화면 방향: 같은 씬에서 두 인물의 좌우(180도 규칙)와 시선 방향을 모든 쇼트에서 지킨다(A가 화면 오른쪽을 보면 B는 왼쪽을 본다). staging.composition에 적는다.
+- 쇼트는 각도가 바뀌므로 앞 쇼트에서 이어 시작하지 않는다: continue_prev는 늘 false. 대신 의상·소품·빛 방향·감정 온도는 씬 안에서 같게(바이블 고정 묘사 그대로).
+- 내레이션(대본에 V.O.·(V.O)·내레이션·NA·(소리)·(목소리)·(전화)처럼 화면 밖 목소리로 적힌 줄): 영상 대사(dialogue·voice_lines·DIALOGUE 줄)에 넣지 않는다.
+  그 내레이션이 흐를 주 화면 쇼트의 shot.narration에 [{"speaker": "화자", "text": "대사 그대로", "tags": "ElevenLabs 감정 태그", "at": 0.5}]로 넣는다(at = 그 쇼트 시작에서 몇 초 뒤).
+  내레이션 동안의 화면은 넓은 화면·동작 쇼트로 설계하고, 그 쇼트 seconds는 내레이션 길이(한국어 초당 약 6자 + 1초)보다 길게(최대 15초). 대사 한 글자도 바꾸지 않는다.
+- 씬 길이 = 주 화면 쇼트 seconds의 합(덮는 쇼트는 길이에 더해지지 않는다).
+- staging.connect에는 '어디서 화면이 바뀌는지'를 적는다(예: "린 대사 '왜 그랬어' 직후 탄의 반응 쇼트로 2초 덮기").
+- 답이 길어지지 않게: 덮는 쇼트의 sheet는 purpose·characters·action·emotion·shot·angle·quality_check만 한 줄씩(나머지 칸은 빼도 된다). director_note는 짧게.
+
+"""
+
+
+def shot_mode(ctx, ep=None):
+    """이 화를 쇼트 방식으로 만드는가(대표가 제작 탭에서 화마다 고름)."""
+    eps = setting(ctx, "shot_mode", "episodes", []) or []
+    e = ep or (ctx.get("episode") or {}).get("id")
+    return bool(e) and str(e) in {str(x) for x in eps}
+
+
+def shot_of(c):
+    sh = (c.get("staging") or {}).get("shot") if isinstance(c.get("staging"), dict) else None
+    return sh if isinstance(sh, dict) else None
+
+
+def shot_fix(c):
+    """감독이 낸 쇼트를 저장 형식으로: shot은 staging.shot에, 덮는 쇼트는 대사 없이 4초, 쇼트는 앞 쇼트에서 이어 시작하지 않는다."""
+    sh = c.pop("shot", None)
+    st = c.get("staging") if isinstance(c.get("staging"), dict) else {}
+    if not isinstance(sh, dict):
+        sh = st.get("shot") if isinstance(st.get("shot"), dict) else {}
+    role = "cover" if str(sh.get("role") or "").lower() == "cover" else "main"
+    sh["role"] = role
+    sh["kind"] = sh.get("kind") or ("반응" if role == "cover" else ("말하기" if (c.get("dialogue") or "").strip() else "동작"))
+    if role == "cover":
+        c["seconds"] = 4
+        c["dialogue"] = ""
+        c["voice_lines"] = []
+        try:
+            sh["at"] = round(max(0.3, float(sh.get("at") or 1.0)), 2)
+            sh["len"] = round(max(1.0, min(3.5, float(sh.get("len") or 2.0))), 2)
+        except (TypeError, ValueError):
+            sh["at"], sh["len"] = 1.0, 2.0
+        sh["narration"] = []
+    else:
+        sh.pop("over", None); sh.pop("at", None); sh.pop("len", None)
+        nar = sh.get("narration") if isinstance(sh.get("narration"), list) else []
+        sh["narration"] = [{k: v for k, v in n.items() if k in ("speaker", "text", "tags", "at", "path", "seconds", "voice", "error")}
+                           for n in nar if isinstance(n, dict) and (n.get("text") or "").strip()]
+    c["continue_prev"] = False
+    c["use_end_frame"] = False if role == "cover" else bool(c.get("use_end_frame"))
+    c["staging"] = {**st, "shot": sh}
+    return c
+
 
 ANATOMY_LINE = ("ANATOMY: Each person has exactly two arms, two hands with five fingers each, and two legs; exactly one left hand and one right hand. "
                 "Torso, hips, legs and feet face the same direction unless the action explicitly turns the whole body together; "
@@ -1166,7 +1236,7 @@ def continuity_pass(ctx, ep, epno, cuts, all_sc, dmodel):
 - prompt를 고쳤으면 prompt_ko도 같은 내용으로 고친다.
 답: 고친 컷만 <json>{"cuts": [{"scene_no": 1, "cut_no": 2, "prompt": "영어 전체", "prompt_ko": "한국어판 전체", "continue_prev": true,
  "staging": {"composition": "", "lighting": "", "blocking": "", "connect": ""}}]}</json>"""
-    view = lambda c: {k: c.get(k) for k in ("scene_no", "cut_no", "seconds", "summary", "dialogue", "emotion", "camera", "staging", "continue_prev", "prompt", "scene_plan")}
+    view = lambda c: {k: c.get(k) for k in ("scene_no", "cut_no", "seconds", "summary", "dialogue", "emotion", "camera", "staging", "continue_prev", "prompt", "scene_plan", "shot") if c.get(k) is not None}
     win, changed = 7, 0
     starts = list(range(0, len(order), win - 1))
     def do(i0):
@@ -1281,7 +1351,7 @@ def prompt_ko_task(t, cut, ctx):
 
 def director_system(ctx):
     asp = setting(ctx, "generation", "aspect_ratio", "9:16")
-    return (guide(ctx, "감독") or "너는 실사 AI 드라마 감독이다.") + f"""
+    sysp = (guide(ctx, "감독") or "너는 실사 AI 드라마 감독이다.") + f"""
 
 [시리즈 바이블 — 고정 묘사는 프롬프트에 그대로 옮긴다]
 {bible_text(ctx)}
@@ -1342,6 +1412,15 @@ ANATOMY: "Each person has exactly two arms and two hands with five fingers each.
 [답 형식]
 <json>{{"cuts": [{CUT_SCHEMA}],
  "scenes": [{{"scene_no": 1, "plan": {{"composition": "", "direction": "", "flow": "", "mood": "", "transition_in": "", "transition_out": ""}}}}]}}</json>"""
+    if shot_mode(ctx):
+        a = sysp.find("[자연스러운 연결 — 가장 중요]")
+        b = sysp.find("[프롬프트 꼼꼼함", a)
+        if a > 0 and b > a:
+            sysp = sysp[:a] + SHOT_RULES + sysp[b:]
+        sysp = sysp.replace("- 씬 번호는 대본에 나온 순서대로 1부터. 컷은 4~15초.", "- 씬 번호는 대본에 나온 순서대로 1부터. 쇼트는 주 화면 4~15초, 덮는 쇼트 4초.")
+        sysp = sysp.replace("- continue_prev: 같은 씬에서 앞 컷과 동작이 바로 이어지면 true(앞 컷 마지막 장면에서 시작).", "- continue_prev: 쇼트 방식에서는 늘 false.")
+        sysp = sysp.replace('"continue_prev": false, "sheet":', '"continue_prev": false, "shot": ' + SHOT_FIELD + ', "sheet":')
+    return sysp
 
 
 def review_cuts(ctx, ep, cuts, model, script_text=None):
@@ -1639,7 +1718,7 @@ JSON 최상위에 "end_state"도 함께 준다: 이 씬들이 끝났을 때 주�
         return out_c, out_e, out_f
 
     cuts, end_state, failed = [], [], []
-    groups = scene_groups(todo, max_n=2)   # 컷마다 한국어 제작 지시서가 붙어 답이 길어짐 → 묶음을 작게(동시에 설계)
+    groups = scene_groups(todo, max_n=1 if shot_mode(ctx, ep) else 2)   # 컷마다 한국어 제작 지시서가 붙어 답이 길어짐 → 묶음을 작게(동시에 설계). 쇼트 방식은 쇼트가 많아 씬 하나씩
     progress(f"감독이 {epno}화 씬 묶음 {len(groups)}개를 동시에 설계하는 중")
     for g, r in zip(groups, parallel([(lambda g=g: design_group(g)) for g in groups], workers=min(8, max(1, len(groups))))):
         if isinstance(r, Exception):
@@ -1728,6 +1807,7 @@ JSON 최상위에 "end_state"도 함께 준다: 이 씬들이 끝났을 때 주�
             log(f"교훈 기록 실패: {ex}")
     cuts = [{**fixed[(inum(c["scene_no"]), inum(c["cut_no"]))], "scene_no": c["scene_no"], "cut_no": c["cut_no"], "code": c.get("code"),
              "sheet": fixed[(inum(c["scene_no"]), inum(c["cut_no"]))].get("sheet") or c.get("sheet"),
+             **({"shot": fixed[(inum(c["scene_no"]), inum(c["cut_no"]))].get("shot") or c["shot"]} if c.get("shot") else {}),
              **({"scene_plan": c["scene_plan"]} if c.get("scene_plan") else {})}
             if (inum(c["scene_no"]), inum(c["cut_no"])) in fixed else c for c in cuts]   # 고친 컷도 번호·코드는 그대로
     # 기본: 화 처음부터 끝까지 컷 연결·손발·몸·카메라 무빙 디테일 다듬기(감수 설정과 상관없이 항상)
@@ -1737,12 +1817,15 @@ JSON 최상위에 "end_state"도 함께 준다: 이 씬들이 끝났을 때 주�
     except Exception as ex:
         log(f"연결·디테일 다듬기 실패(설계는 저장): {ex}")
     by_scene = {}
+    shotm = shot_mode(ctx, ep)
     for c in cuts:
         k = (inum(c.get("scene_no") or 0), inum(c.get("cut_no") or 0))
         r = verdicts.get(k) or {}
         c["review"] = {"verdict": "revised" if r.get("verdict") == "fix" else (r.get("verdict") or ("pass" if verdicts else "skipped")),
                        "issues": r.get("issues") or [], "fix": r.get("fix")}
         c["reference_names"] = has_images(ctx, c.get("reference_names"))
+        if shotm:
+            shot_fix(c)
         c["prompt"] = tidy_prompt(c.get("prompt"))
         c["seconds"] = max(4, min(15, inum(c.get("seconds"), 10) or 10))
         c["resolution"] = setting(ctx, "generation", "resolution", "480p")
@@ -1878,6 +1961,15 @@ def director_revise(t, cut_id):
             new["prompt_ko"] = ko_from_prompt(new["prompt"])
         except Exception as ex:
             log(f"한글 프롬프트 만들기 실패(영어는 그대로): {ex}")
+    old_shot = shot_of(cut)
+    if old_shot or (shot_mode(ctx, ep) and isinstance(new.get("shot"), dict)):   # 쇼트 방식: 고쳐도 말하기/덮기 정보가 남게
+        nsh = {**(old_shot or {}), **(new.get("shot") if isinstance(new.get("shot"), dict) else {})}
+        nst = new.get("staging") if isinstance(new.get("staging"), dict) else dict(cut.get("staging") or {})
+        tmp = shot_fix({**new, "staging": nst, "shot": nsh, "dialogue": new.get("dialogue") if "dialogue" in new else cut.get("dialogue"),
+                        "seconds": new.get("seconds") or cut.get("seconds")})
+        new["staging"], new["continue_prev"], new["use_end_frame"] = tmp["staging"], False, tmp["use_end_frame"]
+        if tmp["staging"]["shot"]["role"] == "cover":
+            new["seconds"] = 4
     refs = has_images(ctx, new.get("reference_names") or cut.get("reference_names"))
     secs = max(4, min(15, int(new.get("seconds") or cut.get("seconds") or 10)))
     then_gen = bool((t.get("payload") or {}).get("then_generate"))   # 대표가 '보완해서 다시 만들기'로 생성까지 맡긴 것
@@ -2001,6 +2093,13 @@ def ff_long(*args, timeout=7200):
     r = subprocess.run([ffmpeg(), "-hide_banner", "-loglevel", "error", "-y", *args], capture_output=True, text=True, timeout=timeout)
     if r.returncode != 0:
         raise RuntimeError(f"ffmpeg 실패: {(r.stderr or '')[-300:]}")
+
+
+def media_secs(src):
+    """소리·영상 파일 길이(초). 못 읽으면 0."""
+    r = subprocess.run([ffmpeg(), "-hide_banner", "-i", src], capture_output=True, text=True, timeout=60)
+    m = re.search(r"Duration:\s*(\d+):(\d+):([\d.]+)", r.stderr or "")
+    return round(int(m.group(1)) * 3600 + int(m.group(2)) * 60 + float(m.group(3)), 2) if m else 0.0
 
 
 def has_audio(src):
@@ -2914,6 +3013,31 @@ def t_prep_cut(t):
             except Exception as ex:
                 ln["error"] = str(ex)[:200]
                 problems.append(f"대사 {i + 1} 실패")
+        # ②' 쇼트 방식 내레이션(화면 밖 목소리): 영상에 넣지 않고 바이블 목소리로 따로 만들어 편집실 '내레이션' 줄에 깐다
+        sh = shot_of(c)
+        nar_changed = False
+        for i, nl in enumerate((sh or {}).get("narration") or []):
+            if nl.get("path"):
+                continue
+            nar_changed = True
+            try:
+                vid, vname = voice_for(ctx, nl.get("speaker") or "")
+                if not vid:
+                    vid, vname = recommend_voice(ctx, nl.get("speaker") or "")
+                if not vid:
+                    raise RuntimeError("바이블에 이 인물 목소리가 없고 추천 목소리도 찾지 못했습니다(ElevenLabs 연결 확인)")
+                progress(f"{code} 내레이션 {i + 1}/{len(sh['narration'])} 만드는 중 ({vname})")
+                audio = tts_line(vid, nl["text"], nl.get("tags") or "", gen.get("tts_model") or "eleven_v3")
+                local = os.path.join(HOME, "work", f"vo_{c['id']}_{i}.mp3")
+                with open(local, "wb") as f:
+                    f.write(audio)
+                nl.update({"path": storage_upload(f"{base}_vo{i + 1}.mp3", local, "audio/mpeg"), "seconds": media_secs(local), "voice": vname, "error": None})
+                os.remove(local)
+                log_cost("audio", "elevenlabs", gen.get("tts_model") or "eleven_v3", {"characters": len(nl["text"])},
+                         episode_id=ep, scene_no=c["scene_no"], cut_id=code, outcome="success", note="내레이션")
+            except Exception as ex:
+                nl["error"] = str(ex)[:200]
+                problems.append(f"내레이션 {i + 1} 실패: {str(ex)[:120]}")
         # ③ 장면 사진 (첫 장면, 필요하면 끝 장면)
         frames = {}
         aspect = gen.get("aspect_ratio", "9:16")
@@ -3018,6 +3142,7 @@ def t_prep_cut(t):
             status = "fix" if p.get("second_pass") else "fix"
         rpc("agent_update_cut", p_token=TOKEN, p_id=c["id"], p={
             "voice_lines": lines, "frame_first": c.get("frame_first") or {}, "frame_last": c.get("frame_last") or {},
+            **({"staging": {**(c.get("staging") or {}), "shot": sh}} if nar_changed else {}),
             "prep_review": {**review, "problems": problems, "auto_fixed": fixed}, "prep_status": status})
         for jpg in frames.values():
             try:
@@ -3509,6 +3634,63 @@ def maybe_auto_retry(ctx, ep, cut, take, rv):
     log(f"{cut['code']} 불합격 → 자동 재시도 {n}/{mx}")
 
 
+def dlg_subs(cid, dialogue, ln):
+    lines = [re.sub(r"\([^)]*\)|\[[^\]]*\]", "", re.sub(r"^\s*[^:：]{1,12}[:：]\s*", "", l)).strip() for l in str(dialogue or "").split("\n")]
+    lines = [l for l in lines if l]
+    span = max(0.6, (ln - 0.3) / max(1, len(lines)))
+    return [{"id": f"s{uuid.uuid4().hex[:6]}", "clip_id": cid, "rs": round(0.15 + k * span, 3), "re": round(min(ln, 0.15 + (k + 1) * span - 0.05), 3), "text": text}
+            for k, text in enumerate(lines)]
+
+
+def shot_build(cuts, take_of):
+    """쇼트 방식 타임라인: 주 화면은 순서대로(clips, 그 소리가 계속 흐름), 덮는 쇼트는 위층(covers, 화면만 잠깐),
+    내레이션은 따로 만든 목소리(vo). take_of(cut) → (take_id, 길이초) 또는 None."""
+    order = sorted(cuts, key=lambda x: (inum(x.get("scene_no") or 0), inum(x.get("cut_no") or 0)))
+    clips, covers, vo, subs, by_code, seq, pool = [], [], [], [], {}, [], []
+    for c in order:
+        sh = shot_of(c) or {}
+        if sh.get("role") == "cover":
+            seq.append(("cover", c, sh))
+            continue
+        tk = take_of(c)
+        if not tk:
+            continue
+        tid, ln = tk
+        cid = f"c{uuid.uuid4().hex[:6]}"
+        clip = {"id": cid, "cut_id": c["id"], "take_id": tid, "in": 0, "out": ln, "src_len": ln, "gap": 0, "voice_offset": 0, "voice_gain": 1}
+        clips.append(clip)
+        by_code[c.get("code")] = (clip, c)
+        seq.append(("main", c, clip))
+        subs += dlg_subs(cid, c.get("dialogue"), ln)
+        for nl in sh.get("narration") or []:
+            if not nl.get("path"):
+                continue
+            at, nlen = max(0.0, float(nl.get("at") or 0.5)), float(nl.get("seconds") or 0) or max(1.0, len(nl.get("text") or "") / 6)
+            vo.append({"id": f"v{uuid.uuid4().hex[:6]}", "clip_id": cid, "at": round(at, 2), "len": round(nlen, 2), "path": nl["path"],
+                       "text": nl.get("text") or "", "speaker": nl.get("speaker") or "", "gain": 1})
+            subs.append({"id": f"s{uuid.uuid4().hex[:6]}", "clip_id": cid, "rs": round(at, 3), "re": round(at + nlen, 3), "text": nl.get("text") or ""})
+    last = None
+    for kind, c, x in seq:
+        if kind == "main":
+            last = (x, c)
+            continue
+        tk = take_of(c)
+        if tk:
+            pool.append({"code": c.get("code"), "cut_id": c["id"], "take_id": tk[0], "in": 0.3, "src_len": float(tk[1]), "kind": x.get("kind") or ""})
+        tgt = by_code.get(x.get("over")) or (last if last and inum(last[1].get("scene_no") or 0) == inum(c.get("scene_no") or 0) else None)
+        if not tk or not tgt:
+            continue
+        clip = tgt[0]
+        dur = float(clip["out"]) - float(clip["in"])
+        at = min(max(0.3, float(x.get("at") or 1.0)), max(0.3, dur - 1.0))
+        ln = min(float(x.get("len") or 2.0), dur - at - 0.2, float(tk[1]) - 0.4)
+        if ln < 0.8:
+            continue
+        covers.append({"id": f"o{uuid.uuid4().hex[:6]}", "cut_id": c["id"], "take_id": tk[0], "clip_id": clip["id"], "at": round(at, 2), "len": round(ln, 2),
+                       "in": 0.3, "src_len": float(tk[1]), "kind": x.get("kind") or ""})
+    return {"clips": clips, "covers": covers, "vo": vo, "subs": subs, "cover_pool": pool}
+
+
 def auto_rough_cut(ep):
     """한 화의 모든 컷이 통과하면 기본 타임라인(통과 영상 순서대로 + 대사 자막)으로 가편집 미리보기를 자동으로 만든다.
     대표가 이미 편집을 시작한 화는 건드리지 않는다(DB가 확인)."""
@@ -3516,18 +3698,20 @@ def auto_rough_cut(ep):
     live = [c for c in cuts if c.get("status") != "hold"]
     if not live or any(not c.get("best_take_id") for c in live):
         return
-    clips, subs = [], []
-    for i, c in enumerate(sorted(live, key=lambda x: (inum(x.get("scene_no") or 0), inum(x.get("cut_no") or 0)))):
+    def take_of(c):
         tk = rpc("agent_get_take", p_token=TOKEN, p_id=c["best_take_id"]) or {}
-        ln = float(tk.get("seconds") or c.get("seconds") or 5)
-        cid = f"c{uuid.uuid4().hex[:6]}"
-        clips.append({"id": cid, "cut_id": c["id"], "take_id": c["best_take_id"], "in": 0, "out": ln, "src_len": ln, "gap": 0, "voice_offset": 0, "voice_gain": 1})
-        lines = [re.sub(r"\([^)]*\)|\[[^\]]*\]", "", re.sub(r"^\s*[^:：]{1,12}[:：]\s*", "", l)).strip() for l in str(c.get("dialogue") or "").split("\n")]
-        lines = [l for l in lines if l]
-        span = max(0.6, (ln - 0.3) / max(1, len(lines)))
-        for k, text in enumerate(lines):
-            subs.append({"id": f"s{uuid.uuid4().hex[:6]}", "clip_id": cid, "rs": round(0.15 + k * span, 3), "re": round(min(ln, 0.15 + (k + 1) * span - 0.05), 3), "text": text})
-    rid = rpc("agent_rough_cut", p_token=TOKEN, p_episode=ep, p_timeline={"clips": clips, "music": [], "subs": subs, "settings": {}})
+        return c["best_take_id"], float(tk.get("seconds") or c.get("seconds") or 5)
+    if any(shot_of(c) for c in live):   # 쇼트 방식: 주 화면 + 덮는 쇼트(위층) + 내레이션
+        b = shot_build(live, take_of)
+        clips, subs, extra = b["clips"], b["subs"], {"covers": b["covers"], "vo": b["vo"], "cover_pool": b["cover_pool"]}
+    else:
+        clips, subs, extra = [], [], {}
+        for c in sorted(live, key=lambda x: (inum(x.get("scene_no") or 0), inum(x.get("cut_no") or 0))):
+            tid, ln = take_of(c)
+            cid = f"c{uuid.uuid4().hex[:6]}"
+            clips.append({"id": cid, "cut_id": c["id"], "take_id": tid, "in": 0, "out": ln, "src_len": ln, "gap": 0, "voice_offset": 0, "voice_gain": 1})
+            subs += dlg_subs(cid, c.get("dialogue"), ln)
+    rid = rpc("agent_rough_cut", p_token=TOKEN, p_episode=ep, p_timeline={"clips": clips, "music": [], "subs": subs, "settings": {}, **extra})
     if rid:
         notify("가편집본 자동 생성", f"모든 컷({len(clips)}개)이 감수를 통과해 가편집 미리보기를 만들고 있습니다. 편집 탭에서 다듬고 완성본을 내보내 주세요")
 
@@ -5356,6 +5540,28 @@ def tl_layout(tl):
     return out, round(t, 3), sorted(subs, key=lambda x: x["start"])
 
 
+def tl_extras(tl, clips, total):
+    """덮는 쇼트(위층 화면)와 내레이션의 절대 위치. 주 화면 클립이 빠지거나 잘리면 그 안으로 맞춘다."""
+    pos = {c["id"]: c for c in clips}
+    covers, vo = [], []
+    for o in tl.get("covers") or []:
+        c = pos.get(o.get("clip_id"))
+        if not c or not o.get("take_id"):
+            continue
+        at = max(0.0, float(o.get("at") or 0))
+        ln = min(float(o.get("len") or 0), c["dur"] - at)
+        if ln >= 0.3:
+            covers.append({**o, "start": round(c["start"] + at, 3), "dur": round(ln, 3)})
+    for v in tl.get("vo") or []:
+        c = pos.get(v.get("clip_id"))
+        if not c or not v.get("path"):
+            continue
+        st = c["start"] + max(0.0, float(v.get("at") or 0))
+        if st < total - 0.2:
+            vo.append({**v, "start": round(st, 3)})
+    return covers, vo
+
+
 def ts(sec, vtt=False):
     ms = int(round(sec * 1000))
     h, ms = divmod(ms, 3600000)
@@ -5501,11 +5707,14 @@ def t_assemble(t):
             raise RuntimeError("타임라인에 쓸 수 있는 컷이 없습니다")
         work = os.path.join(HOME, "work", f"render_{rid}")
         os.makedirs(work, exist_ok=True)
-        progress(f"재료 {len(clips)}개를 동시에 받는 중")
-        srcs = parallel([(lambda c=c: take_source(c["take_id"], takes[c["take_id"]])) for c in clips], workers=4)
-        bad = next((x for x in srcs if isinstance(x, Exception)), None)
+        covers, vos = tl_extras(tl, clips, total)   # 쇼트 방식: 덮는 쇼트(위층 화면)·내레이션
+        covers = [o for o in covers if o.get("take_id") in takes]
+        progress(f"재료 {len(clips) + len(covers)}개를 동시에 받는 중")
+        allsrc = parallel([(lambda c=c: take_source(c["take_id"], takes[c["take_id"]])) for c in clips + covers], workers=4)
+        bad = next((x for x in allsrc if isinstance(x, Exception)), None)
         if bad:
             raise bad
+        srcs, csrcs = allsrc[:len(clips)], allsrc[len(clips):]
         W, H = video_size(srcs[0])
         if kind == "preview":
             s = 640 / max(W, H)
@@ -5534,8 +5743,31 @@ def t_assemble(t):
                 fc.append(f"[{i}:a]atrim=start={a:.3f}:end={b:.3f},asetpts=PTS-STARTPTS,aresample=48000,aformat=channel_layouts=stereo,"
                           f"volume={g:.2f},adelay={ms}|{ms}[a{i}]")
                 alab.append(f"[a{i}]")
-        n = len(clips)
-        fc.append("".join(f"[v{i}]" for i in range(n)) + f"concat=n={n}:v=1:a=0[vcat]")
+        n, nc = len(clips), len(covers)
+        fc.append("".join(f"[v{i}]" for i in range(n)) + f"concat=n={n}:v=1:a=0" + ("[vbase]" if nc else "[vcat]"))
+        # 덮는 쇼트: 주 화면 소리는 그대로 두고 화면만 그 구간 동안 위에 얹는다(소리는 쓰지 않음)
+        prev = "vbase"
+        for j, (o, src) in enumerate(zip(covers, csrcs)):
+            args += ["-i", src]
+            i0 = max(0.0, float(o.get("in") or 0))
+            st, du = float(o["start"]), float(o["dur"])
+            fc.append(f"[{n + j}:v]trim=start={i0:.3f}:end={i0 + du:.3f},setpts=PTS-STARTPTS,fps=30,tpad=stop_mode=clone:stop_duration=1,trim=duration={du:.3f},"
+                      f"scale={W}:{H}:force_original_aspect_ratio=decrease,pad={W}:{H}:(ow-iw)/2:(oh-ih)/2,setsar=1,format=yuv420p,setpts=PTS+{st:.3f}/TB[cv{j}]")
+            out = "vcat" if j == nc - 1 else f"ov{j}"
+            fc.append(f"[{prev}][cv{j}]overlay=eof_action=pass:enable='between(t,{st:.3f},{st + du:.3f})'[{out}]")
+            prev = out
+        # 내레이션: 따로 만든 목소리를 대사·현장음 줄에 섞는다
+        vo_args = []
+        for j, v in enumerate(vos):
+            local = os.path.join(HOME, "work", "vo", os.path.basename(v["path"]))
+            if not os.path.exists(local):
+                fetch_to(storage_signed_url("takes", v["path"], 900), local)
+            vo_args += ["-i", local]
+            k = n + nc + len(musics) + j
+            g = max(0.0, min(3.0, float(v.get("gain") if v.get("gain") is not None else 1)))
+            ms = int(float(v["start"]) * 1000)
+            fc.append(f"[{k}:a]asetpts=PTS-STARTPTS,aresample=48000,aformat=channel_layouts=stereo,volume={g:.2f},adelay={ms}|{ms}[vo{j}]")
+            alab.append(f"[vo{j}]")
         sub_ok = bool(subs) and bool((tl.get("settings") or {}).get("burn_subs"))
         if sub_ok:
             write_subs(subs, os.path.join(work, "subs.srt"), os.path.join(work, "subs.vtt"))
@@ -5550,7 +5782,7 @@ def t_assemble(t):
         mixdown(alab, "dlg")
         mlab = []
         for j, (m, local) in enumerate(musics):
-            k = n + j
+            k = n + nc + j
             args += ["-i", local]
             mi, mo = float(m.get("in") or 0), float(m.get("out") or 0)
             dur = max(0.5, mo - mi) if mo > mi else None
@@ -5562,6 +5794,7 @@ def t_assemble(t):
             fc.append(f"[{k}:a]{trim},asetpts=PTS-STARTPTS,aresample=48000,aformat=channel_layouts=stereo{fades},volume={g:.2f},adelay={ms}|{ms}[m{j}]")
             mlab.append(f"[m{j}]")
         mixdown(mlab, "mus")
+        args += vo_args
         fc.append("[dlg]asplit=2[dlg1][dlg2]")
         fc.append("[mus]asplit=2[mus1][mus2]")
         fc.append("[dlg1][mus1]amix=inputs=2:normalize=0,atrim=end=%.3f[mix]" % total)
@@ -5587,7 +5820,7 @@ def t_assemble(t):
             rr = subprocess.run(cmd, capture_output=True, text=True, timeout=3600, cwd=work)
         if rr.returncode != 0:
             raise RuntimeError(f"조립 실패: {(rr.stderr or '')[-400:]}")
-        files = {"seconds": total, "clips": len(clips), "audio_clips": len(alab)}   # 소리가 있는 컷 수(0이면 결과물에 대사 소리 없음)
+        files = {"seconds": total, "clips": len(clips), "audio_clips": len(alab) - len(vos), "covers": nc, "narration": len(vos)}   # 소리가 있는 컷 수(0이면 결과물에 대사 소리 없음)
         srt, vtt = os.path.join(work, f"{tag}_ko.srt"), os.path.join(work, f"{tag}_ko.vtt")
         if subs:
             write_subs(subs, srt, vtt)
@@ -5649,7 +5882,12 @@ EDIT_OPS = """사용할 수 있는 명령(ops):
 - {"op":"voice_offset","clip":"c3","sec":-0.5}  대사를 화면보다 먼저(음수)/나중(양수)
 - {"op":"voice_gain","clip":"c3","gain":1.2}  대사 크기(1 = 그대로)
 - {"op":"music_gain","music":"m1","gain":0.4} / {"op":"music_fade","music":"m1","fade_in":2,"fade_out":3} / {"op":"music_start","music":"m1","sec":12.5}
-- {"op":"sub_text","sub":"s4","text":"바꾼 자막"} / {"op":"sub_remove","sub":"s4"}"""
+- {"op":"sub_text","sub":"s4","text":"바꾼 자막"} / {"op":"sub_remove","sub":"s4"}
+쇼트 방식(덮는 쇼트·내레이션이 있을 때):
+- {"op":"cover_remove","cover":"o2"}  덮는 쇼트 빼기(그 구간은 주 화면이 그대로 보임)
+- {"op":"cover_at","cover":"o2","sec":1.5}  덮기 시작 위치(주 화면 클립 시작에서 몇 초 뒤) / {"op":"cover_len","cover":"o2","sec":2.5}  덮는 길이
+- {"op":"cover_add","cut":"E01-S02-C04","clip":"c3","at":2,"len":2}  만들어진 덮는 쇼트를 이 주 화면 위에 다시 얹기
+- {"op":"vo_remove","vo":"v1"} / {"op":"vo_at","vo":"v1","sec":0.5}  내레이션 위치(그 클립 시작에서 몇 초 뒤) / {"op":"vo_gain","vo":"v1","gain":1.2}"""
 
 
 def apply_ops(tl, ops):
@@ -5690,6 +5928,32 @@ def apply_ops(tl, ops):
                     m["fade_in"], m["fade_out"] = float(o.get("fade_in") or m.get("fade_in") or 0), float(o.get("fade_out") or m.get("fade_out") or 0)
                 elif op == "music_start":
                     m["start"] = round(max(0.0, sec), 2)
+            elif op.startswith("cover_") and op != "cover_add":
+                o2 = next((x for x in tl.get("covers") or [] if x.get("id") == o.get("cover")), None)
+                if not o2:
+                    continue
+                if op == "cover_remove":
+                    tl["covers"].remove(o2)
+                elif op == "cover_at":
+                    o2["at"] = round(max(0.0, sec), 2)
+                elif op == "cover_len":
+                    o2["len"] = round(max(0.5, min(float(o2.get("src_len") or 4) - float(o2.get("in") or 0), sec)), 2)
+            elif op == "cover_add":
+                src = next((x for x in tl.get("cover_pool") or [] if x.get("code") == o.get("cut")), None)
+                if not src or not find(o.get("clip")):
+                    continue
+                tl.setdefault("covers", []).append({**{k: v for k, v in src.items() if k != "code"}, "id": f"o{uuid.uuid4().hex[:6]}", "clip_id": o["clip"],
+                                                    "at": round(max(0.0, float(o.get("at") or 1)), 2), "len": round(max(0.5, float(o.get("len") or 2)), 2)})
+            elif op.startswith("vo_"):
+                v = next((x for x in tl.get("vo") or [] if x.get("id") == o.get("vo")), None)
+                if not v:
+                    continue
+                if op == "vo_remove":
+                    tl["vo"].remove(v)
+                elif op == "vo_at":
+                    v["at"] = round(max(0.0, sec), 2)
+                elif op == "vo_gain":
+                    v["gain"] = round(max(0.0, min(3.0, float(o.get("gain") or 1))), 2)
             elif op in ("sub_text", "sub_remove"):
                 s = next((x for x in tl.get("subs") or [] if x.get("id") == o.get("sub")), None)
                 if not s:
@@ -5720,6 +5984,10 @@ def t_edit_command(t):
               "dialogue": ((takes.get(c.get("take_id")) or {}).get("dialogue") or "")[:120]} for c in clips]
     music = [{k: m.get(k) for k in ("id", "name", "start", "in", "out", "gain", "fade_in", "fade_out")} for m in tl.get("music") or []]
     subs = [{k: s.get(k) for k in ("id", "clip_id", "text")} for s in (tl.get("subs") or [])][:200]
+    cov, vos = tl_extras(tl, clips, total)
+    cov = [{"cover": o["id"], "code": (takes.get(o.get("take_id")) or {}).get("code"), "on_clip": o["clip_id"], "at": o.get("at"), "len": o["dur"],
+            "position_sec": o["start"], "summary": ((takes.get(o.get("take_id")) or {}).get("summary") or "")[:80]} for o in cov]
+    vos = [{"vo": v["id"], "on_clip": v["clip_id"], "at": v.get("at"), "position_sec": v["start"], "text": (v.get("text") or "")[:80], "gain": v.get("gain", 1)} for v in vos]
     system = f"""너는 드라마 편집 보조다. 대표의 말을 타임라인 명령으로 바꾼다. 컷 이름(S03 C02, E01-S03-C02, 세 번째 컷 등)은 code와 position으로 찾는다.
 애매하면 가장 그럴듯한 해석 하나만 하고 summary에 그렇게 해석했다고 적는다.
 편집(자르기·순서·소리·자막·음악)으로 되는 것은 ops로 한다.
@@ -5731,6 +5999,9 @@ remake의 instruction은 감독이 바로 프롬프트에 옮길 수 있게 구�
 답 형식: <json>{{"ops": [...], "remake": [{{"clip": "클립 id", "instruction": "감독에게 갈 대표 지시"}}], "summary": "무엇을 바꿨고 무엇을 다시 만들게 했는지 한두 줄(한국어)"}}</json>
 JSON 글자 안에서는 큰따옴표(")를 쓰지 않는다 — 대사나 인용은 ‘ ’ 또는 「 」로 쓴다."""
     user = f"[대표 지시]\n{p.get('text')}\n\n[클립 {len(table)}개, 전체 {total:.1f}초]\n{json.dumps(table, ensure_ascii=False)}\n\n[음악]\n{json.dumps(music, ensure_ascii=False)}\n\n[자막]\n{json.dumps(subs, ensure_ascii=False)}"
+    if cov or vos or tl.get("cover_pool"):
+        user += (f"\n\n[덮는 쇼트(위층 화면, 소리는 아래 주 화면 것)]\n{json.dumps(cov, ensure_ascii=False)}\n[내레이션]\n{json.dumps(vos, ensure_ascii=False)}"
+                 + f"\n[다시 얹을 수 있는 덮는 쇼트(cover_add의 cut)]\n{json.dumps([x.get('code') for x in tl.get('cover_pool') or []], ensure_ascii=False)}")
     res = {}
     for attempt in range(2):   # 답의 JSON이 깨지면(글자 안 큰따옴표 등) 한 번 더
         text, _ = claude("claude-sonnet-5-5", system, user + ("" if not attempt else "\n\n[중요] 지난 답의 JSON이 깨졌다(글자 안의 큰따옴표 등). 글자 안에는 큰따옴표를 쓰지 말고, <json>{...}</json> 하나만."),

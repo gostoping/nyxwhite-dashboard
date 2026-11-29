@@ -400,6 +400,16 @@
   .ed-voice.moved { background: rgba(43,89,195,.22); border-color: var(--accent); color: var(--accent); }
   .ed-music { background: rgba(183,121,31,.22); border: 1px solid var(--warn); color: var(--warn); }
   .ed-subb { background: var(--panel); border: 1px solid var(--line); color: var(--ink); }
+  .ed-cover { background: #5b3b8a center / cover no-repeat; color: #fff; border: 1px solid #8a63c9; }
+  .ed-cover span { background: rgba(0,0,0,.55); border-radius: 4px; margin: 0 6px; padding: 1px 6px !important; display: flex; gap: 6px; }
+  .ed-vo { background: rgba(138,99,201,.18); border: 1px solid #8a63c9; color: #6b45a8; }
+  .ed-screen video.ed-cov { z-index: 3; }
+  video.ed-cov[hidden], #sCov[hidden] { display: none !important; }
+  .shotb { display: inline-flex; gap: 4px; align-items: center; font-size: 11.5px; padding: 1px 7px; border-radius: 999px; border: 1px solid var(--line); background: var(--bg); }
+  .shotb.cover { border-color: #8a63c9; color: #6b45a8; background: rgba(138,99,201,.08); }
+  .fcut.cover { margin-left: 22px; border-left: 3px solid #8a63c9; }
+  .shotmode { display: inline-flex; gap: 4px; align-items: center; }
+  .shotmode .seg button.on { background: var(--accent); color: #fff; }
   .ed-head { position: absolute; top: 0; bottom: 0; width: 2px; background: var(--bad); pointer-events: none; z-index: 4; }
   .ed-head::before { content: ''; position: absolute; top: 0; left: -5px; border: 6px solid transparent; border-top-color: var(--bad); }
   .ed-tools .btn.on { background: var(--accent); color: #fff; border-color: var(--accent); }
@@ -509,7 +519,7 @@ Supabase(중앙 기록 창고)만 바라보고 일합니다.
   새 버전이 시작에 계속 실패하면 이전 버전으로 되돌립니다.
 표준 라이브러리만 씁니다. 설정은 같은 폴더의 config.json(설치할 때 자동 생성)에 있습니다.
 """
-VERSION = "1.43.5"
+VERSION = "1.44.0"
 
 import base64
 import glob
@@ -1631,6 +1641,76 @@ sheet는 대표가 읽는 한국어 지시서다: 항목마다 짧고 구체적�
 
 CUT_SCHEMA = CUT_SCHEMA.replace("__SHEET__", SHEET_SCHEMA)
 
+# ---------------- 쇼트 방식(대표 결정 2026-11-29): 소리는 길게, 화면은 번갈아
+# 화마다 '만드는 방식'을 고른다(app_settings.shot_mode.episodes = 쇼트 방식으로 만들 화 id 목록). 기본은 지금의 컷 방식.
+SHOT_FIELD = '{"role": "main|cover", "kind": "말하기|넓은 화면|동작|반응|손·소품", "speaker": "말하는 인물(말하기만)", "over": "덮을 주 화면 쇼트 code(cover만)", "at": 1.5, "len": 2.0, "narration": [{"speaker": "화자", "text": "내레이션 그대로", "tags": "[calm]", "at": 0.5}]}'
+SHOT_RULES = """[쇼트 방식 — 이 화는 쇼트 중심으로 만든다(대표 결정). 아래 규칙이 위 [컷 설계 규칙]의 컷 길이·연결 규칙보다 우선한다]
+실제 드라마 편집처럼 '소리는 길게, 화면은 번갈아'. 컷 하나 = 쇼트 하나. 모든 쇼트에 shot 칸을 채운다.
+- 주 화면(shot.role "main"): 편집 타임라인에 순서대로 놓이고, 그 쇼트의 소리(대사·현장음)가 끊기지 않고 흐른다.
+  · 말하기(kind "말하기"): 말하는 사람 한 명이 화면의 주인(CU·MCU 또는 오버숄더 — 듣는 사람은 화면 가장자리에 뒷모습·어깨만). 그 사람의 대사 한 줄~한 덩어리를 처음부터 끝까지(4~10초, 대사 길이 + 앞뒤 0.5초).
+    두 사람이 주고받는 대화는 말하는 사람이 바뀔 때마다 쇼트를 나눈다(A 쇼트 → B 쇼트 → A 쇼트…). shot.speaker에 말하는 인물.
+  · 넓은 화면(kind "넓은 화면"): 씬 시작의 공간 소개, 인물들의 위치 관계, 큰 동선(4~6초). 대사가 없거나 아주 짧다.
+  · 동작(kind "동작"): 대사 없는 행동(4~8초). 한 쇼트에 한 동작.
+- 덮는 쇼트(shot.role "cover"): 대사 없이 정확히 4초(seconds 4). 편집에서 주 화면의 소리는 그대로 두고 화면만 이 쇼트로 잠깐 바꿨다가 돌아간다.
+  · kind "반응"(듣는 사람의 표정·시선 변화), "손·소품"(손·반지·휴대폰·편지 같은 인서트 클로즈업), "넓은 화면"(두 사람의 위치 관계).
+  · shot.over = 덮을 주 화면 쇼트의 code, shot.at = 그 주 화면 시작에서 몇 초 뒤부터(0.5 이상), shot.len = 덮는 길이(1.5~3초, 주 화면 끝을 넘지 않게).
+  · 덮는 자리: 듣는 사람의 반응이 중요한 순간, 긴 대사의 중간(입 모양이 오래 보이는 걸 끊어 준다), 대사에 나온 물건. 말하기 쇼트 하나에 덮기 0~2개.
+  · 덮는 쇼트는 말하지 않는다: dialogue는 빈 문자열, voice_lines는 [], 프롬프트 DIALOGUE 줄은 "DIALOGUE: none — nobody speaks; mouth closed, silent reaction only".
+  · 덮는 쇼트의 cut_no는 덮을 주 화면 바로 뒤 번호(설계표에서 주 화면 옆에 보이게). 반응 쇼트의 표정은 그 순간 주 화면 대사에 대한 반응으로 적는다.
+- 한 쇼트에 화면 속 인물은 1명이 기본(넓은 화면·반응은 2명까지). 껴안기·몸이 겹치는 동작은 손·어깨 클로즈업이나 넓은 화면으로 짧게.
+- 화면 방향: 같은 씬에서 두 인물의 좌우(180도 규칙)와 시선 방향을 모든 쇼트에서 지킨다(A가 화면 오른쪽을 보면 B는 왼쪽을 본다). staging.composition에 적는다.
+- 쇼트는 각도가 바뀌므로 앞 쇼트에서 이어 시작하지 않는다: continue_prev는 늘 false. 대신 의상·소품·빛 방향·감정 온도는 씬 안에서 같게(바이블 고정 묘사 그대로).
+- 내레이션(대본에 V.O.·(V.O)·내레이션·NA·(소리)·(목소리)·(전화)처럼 화면 밖 목소리로 적힌 줄): 영상 대사(dialogue·voice_lines·DIALOGUE 줄)에 넣지 않는다.
+  그 내레이션이 흐를 주 화면 쇼트의 shot.narration에 [{"speaker": "화자", "text": "대사 그대로", "tags": "ElevenLabs 감정 태그", "at": 0.5}]로 넣는다(at = 그 쇼트 시작에서 몇 초 뒤).
+  내레이션 동안의 화면은 넓은 화면·동작 쇼트로 설계하고, 그 쇼트 seconds는 내레이션 길이(한국어 초당 약 6자 + 1초)보다 길게(최대 15초). 대사 한 글자도 바꾸지 않는다.
+- 씬 길이 = 주 화면 쇼트 seconds의 합(덮는 쇼트는 길이에 더해지지 않는다).
+- staging.connect에는 '어디서 화면이 바뀌는지'를 적는다(예: "린 대사 '왜 그랬어' 직후 탄의 반응 쇼트로 2초 덮기").
+- 답이 길어지지 않게: 덮는 쇼트의 sheet는 purpose·characters·action·emotion·shot·angle·quality_check만 한 줄씩(나머지 칸은 빼도 된다). director_note는 짧게.
+
+"""
+
+
+def shot_mode(ctx, ep=None):
+    """이 화를 쇼트 방식으로 만드는가(대표가 제작 탭에서 화마다 고름)."""
+    eps = setting(ctx, "shot_mode", "episodes", []) or []
+    e = ep or (ctx.get("episode") or {}).get("id")
+    return bool(e) and str(e) in {str(x) for x in eps}
+
+
+def shot_of(c):
+    sh = (c.get("staging") or {}).get("shot") if isinstance(c.get("staging"), dict) else None
+    return sh if isinstance(sh, dict) else None
+
+
+def shot_fix(c):
+    """감독이 낸 쇼트를 저장 형식으로: shot은 staging.shot에, 덮는 쇼트는 대사 없이 4초, 쇼트는 앞 쇼트에서 이어 시작하지 않는다."""
+    sh = c.pop("shot", None)
+    st = c.get("staging") if isinstance(c.get("staging"), dict) else {}
+    if not isinstance(sh, dict):
+        sh = st.get("shot") if isinstance(st.get("shot"), dict) else {}
+    role = "cover" if str(sh.get("role") or "").lower() == "cover" else "main"
+    sh["role"] = role
+    sh["kind"] = sh.get("kind") or ("반응" if role == "cover" else ("말하기" if (c.get("dialogue") or "").strip() else "동작"))
+    if role == "cover":
+        c["seconds"] = 4
+        c["dialogue"] = ""
+        c["voice_lines"] = []
+        try:
+            sh["at"] = round(max(0.3, float(sh.get("at") or 1.0)), 2)
+            sh["len"] = round(max(1.0, min(3.5, float(sh.get("len") or 2.0))), 2)
+        except (TypeError, ValueError):
+            sh["at"], sh["len"] = 1.0, 2.0
+        sh["narration"] = []
+    else:
+        sh.pop("over", None); sh.pop("at", None); sh.pop("len", None)
+        nar = sh.get("narration") if isinstance(sh.get("narration"), list) else []
+        sh["narration"] = [{k: v for k, v in n.items() if k in ("speaker", "text", "tags", "at", "path", "seconds", "voice", "error")}
+                           for n in nar if isinstance(n, dict) and (n.get("text") or "").strip()]
+    c["continue_prev"] = False
+    c["use_end_frame"] = False if role == "cover" else bool(c.get("use_end_frame"))
+    c["staging"] = {**st, "shot": sh}
+    return c
+
 
 ANATOMY_LINE = ("ANATOMY: Each person has exactly two arms, two hands with five fingers each, and two legs; exactly one left hand and one right hand. "
                 "Torso, hips, legs and feet face the same direction unless the action explicitly turns the whole body together; "
@@ -1665,7 +1745,7 @@ def continuity_pass(ctx, ep, epno, cuts, all_sc, dmodel):
 - prompt를 고쳤으면 prompt_ko도 같은 내용으로 고친다.
 답: 고친 컷만 <json>{"cuts": [{"scene_no": 1, "cut_no": 2, "prompt": "영어 전체", "prompt_ko": "한국어판 전체", "continue_prev": true,
  "staging": {"composition": "", "lighting": "", "blocking": "", "connect": ""}}]}</json>"""
-    view = lambda c: {k: c.get(k) for k in ("scene_no", "cut_no", "seconds", "summary", "dialogue", "emotion", "camera", "staging", "continue_prev", "prompt", "scene_plan")}
+    view = lambda c: {k: c.get(k) for k in ("scene_no", "cut_no", "seconds", "summary", "dialogue", "emotion", "camera", "staging", "continue_prev", "prompt", "scene_plan", "shot") if c.get(k) is not None}
     win, changed = 7, 0
     starts = list(range(0, len(order), win - 1))
     def do(i0):
@@ -1780,7 +1860,7 @@ def prompt_ko_task(t, cut, ctx):
 
 def director_system(ctx):
     asp = setting(ctx, "generation", "aspect_ratio", "9:16")
-    return (guide(ctx, "감독") or "너는 실사 AI 드라마 감독이다.") + f"""
+    sysp = (guide(ctx, "감독") or "너는 실사 AI 드라마 감독이다.") + f"""
 
 [시리즈 바이블 — 고정 묘사는 프롬프트에 그대로 옮긴다]
 {bible_text(ctx)}
@@ -1841,6 +1921,15 @@ ANATOMY: "Each person has exactly two arms and two hands with five fingers each.
 [답 형식]
 <json>{{"cuts": [{CUT_SCHEMA}],
  "scenes": [{{"scene_no": 1, "plan": {{"composition": "", "direction": "", "flow": "", "mood": "", "transition_in": "", "transition_out": ""}}}}]}}</json>"""
+    if shot_mode(ctx):
+        a = sysp.find("[자연스러운 연결 — 가장 중요]")
+        b = sysp.find("[프롬프트 꼼꼼함", a)
+        if a > 0 and b > a:
+            sysp = sysp[:a] + SHOT_RULES + sysp[b:]
+        sysp = sysp.replace("- 씬 번호는 대본에 나온 순서대로 1부터. 컷은 4~15초.", "- 씬 번호는 대본에 나온 순서대로 1부터. 쇼트는 주 화면 4~15초, 덮는 쇼트 4초.")
+        sysp = sysp.replace("- continue_prev: 같은 씬에서 앞 컷과 동작이 바로 이어지면 true(앞 컷 마지막 장면에서 시작).", "- continue_prev: 쇼트 방식에서는 늘 false.")
+        sysp = sysp.replace('"continue_prev": false, "sheet":', '"continue_prev": false, "shot": ' + SHOT_FIELD + ', "sheet":')
+    return sysp
 
 
 def review_cuts(ctx, ep, cuts, model, script_text=None):
@@ -2138,7 +2227,7 @@ JSON 최상위에 "end_state"도 함께 준다: 이 씬들이 끝났을 때 주�
         return out_c, out_e, out_f
 
     cuts, end_state, failed = [], [], []
-    groups = scene_groups(todo, max_n=2)   # 컷마다 한국어 제작 지시서가 붙어 답이 길어짐 → 묶음을 작게(동시에 설계)
+    groups = scene_groups(todo, max_n=1 if shot_mode(ctx, ep) else 2)   # 컷마다 한국어 제작 지시서가 붙어 답이 길어짐 → 묶음을 작게(동시에 설계). 쇼트 방식은 쇼트가 많아 씬 하나씩
     progress(f"감독이 {epno}화 씬 묶음 {len(groups)}개를 동시에 설계하는 중")
     for g, r in zip(groups, parallel([(lambda g=g: design_group(g)) for g in groups], workers=min(8, max(1, len(groups))))):
         if isinstance(r, Exception):
@@ -2227,6 +2316,7 @@ JSON 최상위에 "end_state"도 함께 준다: 이 씬들이 끝났을 때 주�
             log(f"교훈 기록 실패: {ex}")
     cuts = [{**fixed[(inum(c["scene_no"]), inum(c["cut_no"]))], "scene_no": c["scene_no"], "cut_no": c["cut_no"], "code": c.get("code"),
              "sheet": fixed[(inum(c["scene_no"]), inum(c["cut_no"]))].get("sheet") or c.get("sheet"),
+             **({"shot": fixed[(inum(c["scene_no"]), inum(c["cut_no"]))].get("shot") or c["shot"]} if c.get("shot") else {}),
              **({"scene_plan": c["scene_plan"]} if c.get("scene_plan") else {})}
             if (inum(c["scene_no"]), inum(c["cut_no"])) in fixed else c for c in cuts]   # 고친 컷도 번호·코드는 그대로
     # 기본: 화 처음부터 끝까지 컷 연결·손발·몸·카메라 무빙 디테일 다듬기(감수 설정과 상관없이 항상)
@@ -2236,12 +2326,15 @@ JSON 최상위에 "end_state"도 함께 준다: 이 씬들이 끝났을 때 주�
     except Exception as ex:
         log(f"연결·디테일 다듬기 실패(설계는 저장): {ex}")
     by_scene = {}
+    shotm = shot_mode(ctx, ep)
     for c in cuts:
         k = (inum(c.get("scene_no") or 0), inum(c.get("cut_no") or 0))
         r = verdicts.get(k) or {}
         c["review"] = {"verdict": "revised" if r.get("verdict") == "fix" else (r.get("verdict") or ("pass" if verdicts else "skipped")),
                        "issues": r.get("issues") or [], "fix": r.get("fix")}
         c["reference_names"] = has_images(ctx, c.get("reference_names"))
+        if shotm:
+            shot_fix(c)
         c["prompt"] = tidy_prompt(c.get("prompt"))
         c["seconds"] = max(4, min(15, inum(c.get("seconds"), 10) or 10))
         c["resolution"] = setting(ctx, "generation", "resolution", "480p")
@@ -2377,6 +2470,15 @@ def director_revise(t, cut_id):
             new["prompt_ko"] = ko_from_prompt(new["prompt"])
         except Exception as ex:
             log(f"한글 프롬프트 만들기 실패(영어는 그대로): {ex}")
+    old_shot = shot_of(cut)
+    if old_shot or (shot_mode(ctx, ep) and isinstance(new.get("shot"), dict)):   # 쇼트 방식: 고쳐도 말하기/덮기 정보가 남게
+        nsh = {**(old_shot or {}), **(new.get("shot") if isinstance(new.get("shot"), dict) else {})}
+        nst = new.get("staging") if isinstance(new.get("staging"), dict) else dict(cut.get("staging") or {})
+        tmp = shot_fix({**new, "staging": nst, "shot": nsh, "dialogue": new.get("dialogue") if "dialogue" in new else cut.get("dialogue"),
+                        "seconds": new.get("seconds") or cut.get("seconds")})
+        new["staging"], new["continue_prev"], new["use_end_frame"] = tmp["staging"], False, tmp["use_end_frame"]
+        if tmp["staging"]["shot"]["role"] == "cover":
+            new["seconds"] = 4
     refs = has_images(ctx, new.get("reference_names") or cut.get("reference_names"))
     secs = max(4, min(15, int(new.get("seconds") or cut.get("seconds") or 10)))
     then_gen = bool((t.get("payload") or {}).get("then_generate"))   # 대표가 '보완해서 다시 만들기'로 생성까지 맡긴 것
@@ -2500,6 +2602,13 @@ def ff_long(*args, timeout=7200):
     r = subprocess.run([ffmpeg(), "-hide_banner", "-loglevel", "error", "-y", *args], capture_output=True, text=True, timeout=timeout)
     if r.returncode != 0:
         raise RuntimeError(f"ffmpeg 실패: {(r.stderr or '')[-300:]}")
+
+
+def media_secs(src):
+    """소리·영상 파일 길이(초). 못 읽으면 0."""
+    r = subprocess.run([ffmpeg(), "-hide_banner", "-i", src], capture_output=True, text=True, timeout=60)
+    m = re.search(r"Duration:\s*(\d+):(\d+):([\d.]+)", r.stderr or "")
+    return round(int(m.group(1)) * 3600 + int(m.group(2)) * 60 + float(m.group(3)), 2) if m else 0.0
 
 
 def has_audio(src):
@@ -3413,6 +3522,31 @@ def t_prep_cut(t):
             except Exception as ex:
                 ln["error"] = str(ex)[:200]
                 problems.append(f"대사 {i + 1} 실패")
+        # ②' 쇼트 방식 내레이션(화면 밖 목소리): 영상에 넣지 않고 바이블 목소리로 따로 만들어 편집실 '내레이션' 줄에 깐다
+        sh = shot_of(c)
+        nar_changed = False
+        for i, nl in enumerate((sh or {}).get("narration") or []):
+            if nl.get("path"):
+                continue
+            nar_changed = True
+            try:
+                vid, vname = voice_for(ctx, nl.get("speaker") or "")
+                if not vid:
+                    vid, vname = recommend_voice(ctx, nl.get("speaker") or "")
+                if not vid:
+                    raise RuntimeError("바이블에 이 인물 목소리가 없고 추천 목소리도 찾지 못했습니다(ElevenLabs 연결 확인)")
+                progress(f"{code} 내레이션 {i + 1}/{len(sh['narration'])} 만드는 중 ({vname})")
+                audio = tts_line(vid, nl["text"], nl.get("tags") or "", gen.get("tts_model") or "eleven_v3")
+                local = os.path.join(HOME, "work", f"vo_{c['id']}_{i}.mp3")
+                with open(local, "wb") as f:
+                    f.write(audio)
+                nl.update({"path": storage_upload(f"{base}_vo{i + 1}.mp3", local, "audio/mpeg"), "seconds": media_secs(local), "voice": vname, "error": None})
+                os.remove(local)
+                log_cost("audio", "elevenlabs", gen.get("tts_model") or "eleven_v3", {"characters": len(nl["text"])},
+                         episode_id=ep, scene_no=c["scene_no"], cut_id=code, outcome="success", note="내레이션")
+            except Exception as ex:
+                nl["error"] = str(ex)[:200]
+                problems.append(f"내레이션 {i + 1} 실패: {str(ex)[:120]}")
         # ③ 장면 사진 (첫 장면, 필요하면 끝 장면)
         frames = {}
         aspect = gen.get("aspect_ratio", "9:16")
@@ -3517,6 +3651,7 @@ def t_prep_cut(t):
             status = "fix" if p.get("second_pass") else "fix"
         rpc("agent_update_cut", p_token=TOKEN, p_id=c["id"], p={
             "voice_lines": lines, "frame_first": c.get("frame_first") or {}, "frame_last": c.get("frame_last") or {},
+            **({"staging": {**(c.get("staging") or {}), "shot": sh}} if nar_changed else {}),
             "prep_review": {**review, "problems": problems, "auto_fixed": fixed}, "prep_status": status})
         for jpg in frames.values():
             try:
@@ -4008,6 +4143,63 @@ def maybe_auto_retry(ctx, ep, cut, take, rv):
     log(f"{cut['code']} 불합격 → 자동 재시도 {n}/{mx}")
 
 
+def dlg_subs(cid, dialogue, ln):
+    lines = [re.sub(r"\([^)]*\)|\[[^\]]*\]", "", re.sub(r"^\s*[^:：]{1,12}[:：]\s*", "", l)).strip() for l in str(dialogue or "").split("\n")]
+    lines = [l for l in lines if l]
+    span = max(0.6, (ln - 0.3) / max(1, len(lines)))
+    return [{"id": f"s{uuid.uuid4().hex[:6]}", "clip_id": cid, "rs": round(0.15 + k * span, 3), "re": round(min(ln, 0.15 + (k + 1) * span - 0.05), 3), "text": text}
+            for k, text in enumerate(lines)]
+
+
+def shot_build(cuts, take_of):
+    """쇼트 방식 타임라인: 주 화면은 순서대로(clips, 그 소리가 계속 흐름), 덮는 쇼트는 위층(covers, 화면만 잠깐),
+    내레이션은 따로 만든 목소리(vo). take_of(cut) → (take_id, 길이초) 또는 None."""
+    order = sorted(cuts, key=lambda x: (inum(x.get("scene_no") or 0), inum(x.get("cut_no") or 0)))
+    clips, covers, vo, subs, by_code, seq, pool = [], [], [], [], {}, [], []
+    for c in order:
+        sh = shot_of(c) or {}
+        if sh.get("role") == "cover":
+            seq.append(("cover", c, sh))
+            continue
+        tk = take_of(c)
+        if not tk:
+            continue
+        tid, ln = tk
+        cid = f"c{uuid.uuid4().hex[:6]}"
+        clip = {"id": cid, "cut_id": c["id"], "take_id": tid, "in": 0, "out": ln, "src_len": ln, "gap": 0, "voice_offset": 0, "voice_gain": 1}
+        clips.append(clip)
+        by_code[c.get("code")] = (clip, c)
+        seq.append(("main", c, clip))
+        subs += dlg_subs(cid, c.get("dialogue"), ln)
+        for nl in sh.get("narration") or []:
+            if not nl.get("path"):
+                continue
+            at, nlen = max(0.0, float(nl.get("at") or 0.5)), float(nl.get("seconds") or 0) or max(1.0, len(nl.get("text") or "") / 6)
+            vo.append({"id": f"v{uuid.uuid4().hex[:6]}", "clip_id": cid, "at": round(at, 2), "len": round(nlen, 2), "path": nl["path"],
+                       "text": nl.get("text") or "", "speaker": nl.get("speaker") or "", "gain": 1})
+            subs.append({"id": f"s{uuid.uuid4().hex[:6]}", "clip_id": cid, "rs": round(at, 3), "re": round(at + nlen, 3), "text": nl.get("text") or ""})
+    last = None
+    for kind, c, x in seq:
+        if kind == "main":
+            last = (x, c)
+            continue
+        tk = take_of(c)
+        if tk:
+            pool.append({"code": c.get("code"), "cut_id": c["id"], "take_id": tk[0], "in": 0.3, "src_len": float(tk[1]), "kind": x.get("kind") or ""})
+        tgt = by_code.get(x.get("over")) or (last if last and inum(last[1].get("scene_no") or 0) == inum(c.get("scene_no") or 0) else None)
+        if not tk or not tgt:
+            continue
+        clip = tgt[0]
+        dur = float(clip["out"]) - float(clip["in"])
+        at = min(max(0.3, float(x.get("at") or 1.0)), max(0.3, dur - 1.0))
+        ln = min(float(x.get("len") or 2.0), dur - at - 0.2, float(tk[1]) - 0.4)
+        if ln < 0.8:
+            continue
+        covers.append({"id": f"o{uuid.uuid4().hex[:6]}", "cut_id": c["id"], "take_id": tk[0], "clip_id": clip["id"], "at": round(at, 2), "len": round(ln, 2),
+                       "in": 0.3, "src_len": float(tk[1]), "kind": x.get("kind") or ""})
+    return {"clips": clips, "covers": covers, "vo": vo, "subs": subs, "cover_pool": pool}
+
+
 def auto_rough_cut(ep):
     """한 화의 모든 컷이 통과하면 기본 타임라인(통과 영상 순서대로 + 대사 자막)으로 가편집 미리보기를 자동으로 만든다.
     대표가 이미 편집을 시작한 화는 건드리지 않는다(DB가 확인)."""
@@ -4015,18 +4207,20 @@ def auto_rough_cut(ep):
     live = [c for c in cuts if c.get("status") != "hold"]
     if not live or any(not c.get("best_take_id") for c in live):
         return
-    clips, subs = [], []
-    for i, c in enumerate(sorted(live, key=lambda x: (inum(x.get("scene_no") or 0), inum(x.get("cut_no") or 0)))):
+    def take_of(c):
         tk = rpc("agent_get_take", p_token=TOKEN, p_id=c["best_take_id"]) or {}
-        ln = float(tk.get("seconds") or c.get("seconds") or 5)
-        cid = f"c{uuid.uuid4().hex[:6]}"
-        clips.append({"id": cid, "cut_id": c["id"], "take_id": c["best_take_id"], "in": 0, "out": ln, "src_len": ln, "gap": 0, "voice_offset": 0, "voice_gain": 1})
-        lines = [re.sub(r"\([^)]*\)|\[[^\]]*\]", "", re.sub(r"^\s*[^:：]{1,12}[:：]\s*", "", l)).strip() for l in str(c.get("dialogue") or "").split("\n")]
-        lines = [l for l in lines if l]
-        span = max(0.6, (ln - 0.3) / max(1, len(lines)))
-        for k, text in enumerate(lines):
-            subs.append({"id": f"s{uuid.uuid4().hex[:6]}", "clip_id": cid, "rs": round(0.15 + k * span, 3), "re": round(min(ln, 0.15 + (k + 1) * span - 0.05), 3), "text": text})
-    rid = rpc("agent_rough_cut", p_token=TOKEN, p_episode=ep, p_timeline={"clips": clips, "music": [], "subs": subs, "settings": {}})
+        return c["best_take_id"], float(tk.get("seconds") or c.get("seconds") or 5)
+    if any(shot_of(c) for c in live):   # 쇼트 방식: 주 화면 + 덮는 쇼트(위층) + 내레이션
+        b = shot_build(live, take_of)
+        clips, subs, extra = b["clips"], b["subs"], {"covers": b["covers"], "vo": b["vo"], "cover_pool": b["cover_pool"]}
+    else:
+        clips, subs, extra = [], [], {}
+        for c in sorted(live, key=lambda x: (inum(x.get("scene_no") or 0), inum(x.get("cut_no") or 0))):
+            tid, ln = take_of(c)
+            cid = f"c{uuid.uuid4().hex[:6]}"
+            clips.append({"id": cid, "cut_id": c["id"], "take_id": tid, "in": 0, "out": ln, "src_len": ln, "gap": 0, "voice_offset": 0, "voice_gain": 1})
+            subs += dlg_subs(cid, c.get("dialogue"), ln)
+    rid = rpc("agent_rough_cut", p_token=TOKEN, p_episode=ep, p_timeline={"clips": clips, "music": [], "subs": subs, "settings": {}, **extra})
     if rid:
         notify("가편집본 자동 생성", f"모든 컷({len(clips)}개)이 감수를 통과해 가편집 미리보기를 만들고 있습니다. 편집 탭에서 다듬고 완성본을 내보내 주세요")
 
@@ -5855,6 +6049,28 @@ def tl_layout(tl):
     return out, round(t, 3), sorted(subs, key=lambda x: x["start"])
 
 
+def tl_extras(tl, clips, total):
+    """덮는 쇼트(위층 화면)와 내레이션의 절대 위치. 주 화면 클립이 빠지거나 잘리면 그 안으로 맞춘다."""
+    pos = {c["id"]: c for c in clips}
+    covers, vo = [], []
+    for o in tl.get("covers") or []:
+        c = pos.get(o.get("clip_id"))
+        if not c or not o.get("take_id"):
+            continue
+        at = max(0.0, float(o.get("at") or 0))
+        ln = min(float(o.get("len") or 0), c["dur"] - at)
+        if ln >= 0.3:
+            covers.append({**o, "start": round(c["start"] + at, 3), "dur": round(ln, 3)})
+    for v in tl.get("vo") or []:
+        c = pos.get(v.get("clip_id"))
+        if not c or not v.get("path"):
+            continue
+        st = c["start"] + max(0.0, float(v.get("at") or 0))
+        if st < total - 0.2:
+            vo.append({**v, "start": round(st, 3)})
+    return covers, vo
+
+
 def ts(sec, vtt=False):
     ms = int(round(sec * 1000))
     h, ms = divmod(ms, 3600000)
@@ -6000,11 +6216,14 @@ def t_assemble(t):
             raise RuntimeError("타임라인에 쓸 수 있는 컷이 없습니다")
         work = os.path.join(HOME, "work", f"render_{rid}")
         os.makedirs(work, exist_ok=True)
-        progress(f"재료 {len(clips)}개를 동시에 받는 중")
-        srcs = parallel([(lambda c=c: take_source(c["take_id"], takes[c["take_id"]])) for c in clips], workers=4)
-        bad = next((x for x in srcs if isinstance(x, Exception)), None)
+        covers, vos = tl_extras(tl, clips, total)   # 쇼트 방식: 덮는 쇼트(위층 화면)·내레이션
+        covers = [o for o in covers if o.get("take_id") in takes]
+        progress(f"재료 {len(clips) + len(covers)}개를 동시에 받는 중")
+        allsrc = parallel([(lambda c=c: take_source(c["take_id"], takes[c["take_id"]])) for c in clips + covers], workers=4)
+        bad = next((x for x in allsrc if isinstance(x, Exception)), None)
         if bad:
             raise bad
+        srcs, csrcs = allsrc[:len(clips)], allsrc[len(clips):]
         W, H = video_size(srcs[0])
         if kind == "preview":
             s = 640 / max(W, H)
@@ -6033,8 +6252,31 @@ def t_assemble(t):
                 fc.append(f"[{i}:a]atrim=start={a:.3f}:end={b:.3f},asetpts=PTS-STARTPTS,aresample=48000,aformat=channel_layouts=stereo,"
                           f"volume={g:.2f},adelay={ms}|{ms}[a{i}]")
                 alab.append(f"[a{i}]")
-        n = len(clips)
-        fc.append("".join(f"[v{i}]" for i in range(n)) + f"concat=n={n}:v=1:a=0[vcat]")
+        n, nc = len(clips), len(covers)
+        fc.append("".join(f"[v{i}]" for i in range(n)) + f"concat=n={n}:v=1:a=0" + ("[vbase]" if nc else "[vcat]"))
+        # 덮는 쇼트: 주 화면 소리는 그대로 두고 화면만 그 구간 동안 위에 얹는다(소리는 쓰지 않음)
+        prev = "vbase"
+        for j, (o, src) in enumerate(zip(covers, csrcs)):
+            args += ["-i", src]
+            i0 = max(0.0, float(o.get("in") or 0))
+            st, du = float(o["start"]), float(o["dur"])
+            fc.append(f"[{n + j}:v]trim=start={i0:.3f}:end={i0 + du:.3f},setpts=PTS-STARTPTS,fps=30,tpad=stop_mode=clone:stop_duration=1,trim=duration={du:.3f},"
+                      f"scale={W}:{H}:force_original_aspect_ratio=decrease,pad={W}:{H}:(ow-iw)/2:(oh-ih)/2,setsar=1,format=yuv420p,setpts=PTS+{st:.3f}/TB[cv{j}]")
+            out = "vcat" if j == nc - 1 else f"ov{j}"
+            fc.append(f"[{prev}][cv{j}]overlay=eof_action=pass:enable='between(t,{st:.3f},{st + du:.3f})'[{out}]")
+            prev = out
+        # 내레이션: 따로 만든 목소리를 대사·현장음 줄에 섞는다
+        vo_args = []
+        for j, v in enumerate(vos):
+            local = os.path.join(HOME, "work", "vo", os.path.basename(v["path"]))
+            if not os.path.exists(local):
+                fetch_to(storage_signed_url("takes", v["path"], 900), local)
+            vo_args += ["-i", local]
+            k = n + nc + len(musics) + j
+            g = max(0.0, min(3.0, float(v.get("gain") if v.get("gain") is not None else 1)))
+            ms = int(float(v["start"]) * 1000)
+            fc.append(f"[{k}:a]asetpts=PTS-STARTPTS,aresample=48000,aformat=channel_layouts=stereo,volume={g:.2f},adelay={ms}|{ms}[vo{j}]")
+            alab.append(f"[vo{j}]")
         sub_ok = bool(subs) and bool((tl.get("settings") or {}).get("burn_subs"))
         if sub_ok:
             write_subs(subs, os.path.join(work, "subs.srt"), os.path.join(work, "subs.vtt"))
@@ -6049,7 +6291,7 @@ def t_assemble(t):
         mixdown(alab, "dlg")
         mlab = []
         for j, (m, local) in enumerate(musics):
-            k = n + j
+            k = n + nc + j
             args += ["-i", local]
             mi, mo = float(m.get("in") or 0), float(m.get("out") or 0)
             dur = max(0.5, mo - mi) if mo > mi else None
@@ -6061,6 +6303,7 @@ def t_assemble(t):
             fc.append(f"[{k}:a]{trim},asetpts=PTS-STARTPTS,aresample=48000,aformat=channel_layouts=stereo{fades},volume={g:.2f},adelay={ms}|{ms}[m{j}]")
             mlab.append(f"[m{j}]")
         mixdown(mlab, "mus")
+        args += vo_args
         fc.append("[dlg]asplit=2[dlg1][dlg2]")
         fc.append("[mus]asplit=2[mus1][mus2]")
         fc.append("[dlg1][mus1]amix=inputs=2:normalize=0,atrim=end=%.3f[mix]" % total)
@@ -6086,7 +6329,7 @@ def t_assemble(t):
             rr = subprocess.run(cmd, capture_output=True, text=True, timeout=3600, cwd=work)
         if rr.returncode != 0:
             raise RuntimeError(f"조립 실패: {(rr.stderr or '')[-400:]}")
-        files = {"seconds": total, "clips": len(clips), "audio_clips": len(alab)}   # 소리가 있는 컷 수(0이면 결과물에 대사 소리 없음)
+        files = {"seconds": total, "clips": len(clips), "audio_clips": len(alab) - len(vos), "covers": nc, "narration": len(vos)}   # 소리가 있는 컷 수(0이면 결과물에 대사 소리 없음)
         srt, vtt = os.path.join(work, f"{tag}_ko.srt"), os.path.join(work, f"{tag}_ko.vtt")
         if subs:
             write_subs(subs, srt, vtt)
@@ -6148,7 +6391,12 @@ EDIT_OPS = """사용할 수 있는 명령(ops):
 - {"op":"voice_offset","clip":"c3","sec":-0.5}  대사를 화면보다 먼저(음수)/나중(양수)
 - {"op":"voice_gain","clip":"c3","gain":1.2}  대사 크기(1 = 그대로)
 - {"op":"music_gain","music":"m1","gain":0.4} / {"op":"music_fade","music":"m1","fade_in":2,"fade_out":3} / {"op":"music_start","music":"m1","sec":12.5}
-- {"op":"sub_text","sub":"s4","text":"바꾼 자막"} / {"op":"sub_remove","sub":"s4"}"""
+- {"op":"sub_text","sub":"s4","text":"바꾼 자막"} / {"op":"sub_remove","sub":"s4"}
+쇼트 방식(덮는 쇼트·내레이션이 있을 때):
+- {"op":"cover_remove","cover":"o2"}  덮는 쇼트 빼기(그 구간은 주 화면이 그대로 보임)
+- {"op":"cover_at","cover":"o2","sec":1.5}  덮기 시작 위치(주 화면 클립 시작에서 몇 초 뒤) / {"op":"cover_len","cover":"o2","sec":2.5}  덮는 길이
+- {"op":"cover_add","cut":"E01-S02-C04","clip":"c3","at":2,"len":2}  만들어진 덮는 쇼트를 이 주 화면 위에 다시 얹기
+- {"op":"vo_remove","vo":"v1"} / {"op":"vo_at","vo":"v1","sec":0.5}  내레이션 위치(그 클립 시작에서 몇 초 뒤) / {"op":"vo_gain","vo":"v1","gain":1.2}"""
 
 
 def apply_ops(tl, ops):
@@ -6189,6 +6437,32 @@ def apply_ops(tl, ops):
                     m["fade_in"], m["fade_out"] = float(o.get("fade_in") or m.get("fade_in") or 0), float(o.get("fade_out") or m.get("fade_out") or 0)
                 elif op == "music_start":
                     m["start"] = round(max(0.0, sec), 2)
+            elif op.startswith("cover_") and op != "cover_add":
+                o2 = next((x for x in tl.get("covers") or [] if x.get("id") == o.get("cover")), None)
+                if not o2:
+                    continue
+                if op == "cover_remove":
+                    tl["covers"].remove(o2)
+                elif op == "cover_at":
+                    o2["at"] = round(max(0.0, sec), 2)
+                elif op == "cover_len":
+                    o2["len"] = round(max(0.5, min(float(o2.get("src_len") or 4) - float(o2.get("in") or 0), sec)), 2)
+            elif op == "cover_add":
+                src = next((x for x in tl.get("cover_pool") or [] if x.get("code") == o.get("cut")), None)
+                if not src or not find(o.get("clip")):
+                    continue
+                tl.setdefault("covers", []).append({**{k: v for k, v in src.items() if k != "code"}, "id": f"o{uuid.uuid4().hex[:6]}", "clip_id": o["clip"],
+                                                    "at": round(max(0.0, float(o.get("at") or 1)), 2), "len": round(max(0.5, float(o.get("len") or 2)), 2)})
+            elif op.startswith("vo_"):
+                v = next((x for x in tl.get("vo") or [] if x.get("id") == o.get("vo")), None)
+                if not v:
+                    continue
+                if op == "vo_remove":
+                    tl["vo"].remove(v)
+                elif op == "vo_at":
+                    v["at"] = round(max(0.0, sec), 2)
+                elif op == "vo_gain":
+                    v["gain"] = round(max(0.0, min(3.0, float(o.get("gain") or 1))), 2)
             elif op in ("sub_text", "sub_remove"):
                 s = next((x for x in tl.get("subs") or [] if x.get("id") == o.get("sub")), None)
                 if not s:
@@ -6219,6 +6493,10 @@ def t_edit_command(t):
               "dialogue": ((takes.get(c.get("take_id")) or {}).get("dialogue") or "")[:120]} for c in clips]
     music = [{k: m.get(k) for k in ("id", "name", "start", "in", "out", "gain", "fade_in", "fade_out")} for m in tl.get("music") or []]
     subs = [{k: s.get(k) for k in ("id", "clip_id", "text")} for s in (tl.get("subs") or [])][:200]
+    cov, vos = tl_extras(tl, clips, total)
+    cov = [{"cover": o["id"], "code": (takes.get(o.get("take_id")) or {}).get("code"), "on_clip": o["clip_id"], "at": o.get("at"), "len": o["dur"],
+            "position_sec": o["start"], "summary": ((takes.get(o.get("take_id")) or {}).get("summary") or "")[:80]} for o in cov]
+    vos = [{"vo": v["id"], "on_clip": v["clip_id"], "at": v.get("at"), "position_sec": v["start"], "text": (v.get("text") or "")[:80], "gain": v.get("gain", 1)} for v in vos]
     system = f"""너는 드라마 편집 보조다. 대표의 말을 타임라인 명령으로 바꾼다. 컷 이름(S03 C02, E01-S03-C02, 세 번째 컷 등)은 code와 position으로 찾는다.
 애매하면 가장 그럴듯한 해석 하나만 하고 summary에 그렇게 해석했다고 적는다.
 편집(자르기·순서·소리·자막·음악)으로 되는 것은 ops로 한다.
@@ -6230,6 +6508,9 @@ remake의 instruction은 감독이 바로 프롬프트에 옮길 수 있게 구�
 답 형식: <json>{{"ops": [...], "remake": [{{"clip": "클립 id", "instruction": "감독에게 갈 대표 지시"}}], "summary": "무엇을 바꿨고 무엇을 다시 만들게 했는지 한두 줄(한국어)"}}</json>
 JSON 글자 안에서는 큰따옴표(")를 쓰지 않는다 — 대사나 인용은 ‘ ’ 또는 「 」로 쓴다."""
     user = f"[대표 지시]\n{p.get('text')}\n\n[클립 {len(table)}개, 전체 {total:.1f}초]\n{json.dumps(table, ensure_ascii=False)}\n\n[음악]\n{json.dumps(music, ensure_ascii=False)}\n\n[자막]\n{json.dumps(subs, ensure_ascii=False)}"
+    if cov or vos or tl.get("cover_pool"):
+        user += (f"\n\n[덮는 쇼트(위층 화면, 소리는 아래 주 화면 것)]\n{json.dumps(cov, ensure_ascii=False)}\n[내레이션]\n{json.dumps(vos, ensure_ascii=False)}"
+                 + f"\n[다시 얹을 수 있는 덮는 쇼트(cover_add의 cut)]\n{json.dumps([x.get('code') for x in tl.get('cover_pool') or []], ensure_ascii=False)}")
     res = {}
     for attempt in range(2):   # 답의 JSON이 깨지면(글자 안 큰따옴표 등) 한 번 더
         text, _ = claude("claude-sonnet-5-5", system, user + ("" if not attempt else "\n\n[중요] 지난 답의 JSON이 깨졌다(글자 안의 큰따옴표 등). 글자 안에는 큰따옴표를 쓰지 말고, <json>{...}</json> 하나만."),
@@ -10736,9 +11017,10 @@ async function renderProduction(ep, quietRefresh = false) {
     q(S.sb.from('story_proposals').select('id').eq('episode_id', ep.id).eq('status', 'proposed')),
     agentRows(),
     q(S.sb.from('cost_settings').select('krw_per_usd').eq('id', 1).maybeSingle()),
-    q(S.sb.from('app_settings').select('key,value').in('key', ['generation', 'storage'])),
+    q(S.sb.from('app_settings').select('key,value').in('key', ['generation', 'storage', 'shot_mode'])),
   ]);
   const rate = costSet?.krw_per_usd || 1340; S.prodRate = rate; S.prodCuts = cuts;
+  S.shotEps = ((gen.find(r => r.key === 'shot_mode') || {}).value || {}).episodes || [];
   // PPL 메모가 들어온 뒤에도 그 전에 만든 컷이 남아 있으면 알려 준다(이미 생성된 컷은 비용 때문에 자동으로 다시 만들지 않음)
   const pplNotes = await q(S.sb.from('episode_notes').select('scene_no,content,created_at').eq('episode_id', ep.id).ilike('content', '%PPL%')).catch(() => []);
   try {
@@ -10752,7 +11034,7 @@ async function renderProduction(ep, quietRefresh = false) {
   const G = Object.fromEntries(gen.map(r => [r.key, r.value]));
   const takes = cuts.length ? await q(S.sb.from('production_takes').select('*').in('cut_id', cuts.map(c => c.id)).order('take_no')) : [];
   const urls = await signTakeUrls(takes, cuts);
-  const confirmed = versions.find(v => v.status === 'confirmed');
+  const confirmed = versions.find(v => v.status === 'confirmed'); S.prodConfirmedId = confirmed?.id || null;
   const drafts = versions.filter(v => v.status === 'draft');
   const openTasks = tasks.filter(t => ['queued', 'running'].includes(t.status)); S.prodOpenTasks = openTasks;
   // 아직 해결 안 된 실패: 같은 일이 그 뒤에 다시 성공·진행 중이면 빼고, 같은 일은 마지막 것만
@@ -11002,7 +11284,8 @@ function flowMap(rows, scenes) {
     if (!cs.length) { L.forEach(r => nocut.add(r.i)); continue; }
     let ptr = 0; const M = [];
     for (const c of cs) {
-      const ds = parseDlg(c.dialogue).map(d => ({ t: d.speaker + ': ' + d.text, n: flowNorm(d.text) })).filter(d => d.n.length >= 2);
+      const ds = [...parseDlg(c.dialogue), ...(shotOf(c)?.narration || []).map(n => ({ speaker: n.speaker || '내레이션', text: n.text || '' }))]   // 쇼트 방식 내레이션도 대본 줄과 맞춰 본다
+        .map(d => ({ t: d.speaker + ': ' + d.text, n: flowNorm(d.text) })).filter(d => d.n.length >= 2);
       const idx = [], w = [];
       let p = ptr;
       for (const d of ds) {
@@ -11042,8 +11325,10 @@ function sceneJudge(rows, sc, cs) {
   const L = rows.filter(r => r.sc === sc && !r.head);
   const est = Math.round(L.reduce((s, r) => s + (r.dlg ? flowNorm(r.text).length / 6 + 0.6 : 2), 0));
   const rec = Math.max(1, Math.round(est / 9));
-  const tot = cs.reduce((s, c) => s + (c.seconds || 0), 0);
-  const bad = cs.length && (cs.length < Math.max(1, rec - 1) || cs.length > rec + 2 || tot < est * 0.6);
+  const mains = cs.filter(c => shotOf(c)?.role !== 'cover');
+  const tot = mains.reduce((s, c) => s + (c.seconds || 0), 0);
+  const shotSc = cs.some(c => shotOf(c));
+  const bad = cs.length && (shotSc ? tot < est * 0.6 : (cs.length < Math.max(1, rec - 1) || cs.length > rec + 2 || tot < est * 0.6));
   return { est, rec, tot, bad };
 }
 const fmtMS = s => `${Math.floor(s / 60)}:${String(Math.round(s % 60)).padStart(2, '0')}`;
@@ -11051,7 +11336,11 @@ function flowView(ep, sceneNos, scenes, scText, scInfo, rate, pkgs = [], takes =
   const rows = scriptRows(scText);
   const F = flowMap(rows, scenes); S.flowMap = F; S.flowRows = rows; S.flowScenes = scenes; S.flowPkgs = pkgs; S.flowEp = ep; S.flowTakes = takes; S.flowUrls = urls;
   const ordered = sceneNos.flatMap(no => (scenes[no] || []).slice().sort((a, b) => a.cut_no - b.cut_no));
-  let t = 0; const at = {}; ordered.forEach(c => { at[c.id] = [t, t + (c.seconds || 0)]; t += c.seconds || 0; });
+  let t = 0; const at = {}; ordered.forEach(c => { if (shotOf(c)?.role === 'cover') return; at[c.id] = [t, t + (c.seconds || 0)]; t += c.seconds || 0; });
+  ordered.forEach(c => { const sh = shotOf(c); if (sh?.role !== 'cover') return;   // 덮는 쇼트: 덮을 주 화면 시작 + at
+    const host = ordered.find(x => x.code === sh.over) || ordered.slice(0, ordered.indexOf(c)).reverse().find(x => shotOf(x)?.role !== 'cover' && x.scene_no === c.scene_no);
+    const h0 = host && at[host.id] ? at[host.id][0] : 0; at[c.id] = [h0 + (+sh.at || 0), h0 + (+sh.at || 0) + (+sh.len || 2)]; c._host = host; });
+  const shotEp = (S.shotEps || []).includes(ep.id);
   const scriptScenes = new Set(rows.filter(r => r.head).map(r => r.sc));
   const nWarn = ordered.filter(c => (F.warn[c.id] || []).length).length;
   // 지금 감독이 넣고 있는 줄(컷에 넣기·씬 다시 설계 진행 중): 버튼 대신 '넣는 중'
@@ -11090,10 +11379,13 @@ function flowView(ep, sceneNos, scenes, scText, scInfo, rate, pkgs = [], takes =
       ${cs.length ? `<details class="pcd" data-pcd="${no}" ${S.flowClosed?.has(String(no)) ? '' : 'open'}><summary>컷 ${cs.length}개 — 시간·대사·장면·느낌·구도·조명·연출·연결</summary>` : ''}
       ${cs.map((c, ci) => { const [l, k] = CUT_STATUS[c.status] || [c.status, '']; const st = c.staging || {}; const w = F.warn[c.id] || [];
         const dl = parseDlg(c.dialogue).map(d => `${d.speaker}: ${d.text}`).join('\n') || (c.dialogue || '');
-        return `${ci ? flowConn(cs[ci - 1], c, 'inl') : ''}<div class="cut fcut" data-fcut="${c.id}">
-          <div class="fh"><b>C${c.cut_no}</b><span class="tm">${fmtMS(at[c.id][0])}–${fmtMS(at[c.id][1])} · ${c.seconds}초</span>${pill(l, k)}
+        const sh = shotOf(c), cov = sh?.role === 'cover';
+        const shb = sh ? `<span class="shotb${cov ? ' cover' : ''}" title="${cov ? '덮는 쇼트: 주 화면의 소리는 그대로 두고 이 구간 동안 화면만 이 쇼트로 바뀝니다(대사 없음)' : '주 화면: 이 쇼트의 소리(대사·현장음)가 끊기지 않고 흐릅니다'}">${SHOT_ICON[sh.kind] || (cov ? '🔁' : '🎬')} ${esc(sh.kind || '')}${sh.speaker && !cov ? ' · ' + esc(sh.speaker) : ''}${cov ? ` · C${c._host ? c._host.cut_no : '?'} 위 ${(+sh.at || 0).toFixed(1)}~${((+sh.at || 0) + (+sh.len || 2)).toFixed(1)}초 덮기` : ''}</span>` : '';
+        const nar = (sh?.narration || []).map(n => `🗣 ${n.speaker ? esc(n.speaker) + ': ' : ''}${esc(n.text)} <span class="quiet">(${n.path ? '목소리 준비됨' : n.error ? '⚠ ' + esc(n.error.slice(0, 80)) : '장면 준비 때 만듦'})</span>`).join('<br>');
+        return `${ci && !cov ? flowConn(cs[ci - 1], c, 'inl') : ''}<div class="cut fcut${cov ? ' cover' : ''}" data-fcut="${c.id}">
+          <div class="fh"><b>C${c.cut_no}</b>${shb}<span class="tm">${fmtMS(at[c.id][0])}–${fmtMS(at[c.id][1])} · ${c.seconds}초</span>${pill(l, k)}
             ${c.continue_prev ? '<span class="quiet" title="앞 컷 마지막 장면에서 이어 시작">↪ 앞 컷에서 이어짐</span>' : ''}${w.length ? pill('확인 ' + w.length, 'warn') : ''}</div>
-          <dl>${dl ? fld('대사', dl) : '<dt>대사</dt><dd class="none">대사 없음</dd>'}${fld('장면', c.summary)}${fld('느낌', c.emotion)}${fld('구도', st.composition || c.camera)}${fld('조명', st.lighting)}${fld('연출', st.blocking)}${fld('연결', st.connect || (c.continue_prev ? '앞 컷 마지막 장면에서 이어 시작' : ''))}</dl>
+          <dl>${dl ? fld('대사', dl) : '<dt>대사</dt><dd class="none">대사 없음</dd>'}${nar ? `<dt>내레이션</dt><dd>${nar}</dd>` : ''}${fld('장면', c.summary)}${fld('느낌', c.emotion)}${fld('구도', st.composition || c.camera)}${fld('조명', st.lighting)}${fld('연출', st.blocking)}${fld('연결', st.connect || (c.continue_prev ? '앞 컷 마지막 장면에서 이어 시작' : ''))}</dl>
           ${w.length ? `<div class="fw">${w.map(esc).join('<br>')}</div>` : ''}
           ${['designed', 'failed', 'hold'].includes(c.status) && ['fix', 'failed'].includes(c.prep_status) ? `<div class="fw">📷 장면 준비 확인 필요 — ${esc(prepWhy(c))}</div>` : ''}
           ${c.fix_request ? `<div class="quiet" style="font-size:12px;margin-top:4px">대표 요청: ${esc(c.fix_request.slice(0, 160))}</div>` : ''}
@@ -11108,7 +11400,9 @@ function flowView(ep, sceneNos, scenes, scText, scInfo, rate, pkgs = [], takes =
       ${cs.length ? '</details>' : ''}
     </div>`; }).join('');
   return `<div class="card">
-    <div class="row"><h3 style="margin:0">${ep.number}화 대본 흐름</h3><span class="quiet">${sceneNos.length}씬 · ${ordered.length}컷 · ${fmtMS(t)}</span>
+    <div class="row"><h3 style="margin:0">${ep.number}화 대본 흐름</h3><span class="quiet">${sceneNos.length}씬 · ${ordered.length}${ordered.some(c => shotOf(c)) ? '쇼트' : '컷'} · ${fmtMS(t)}</span>
+      <span class="shotmode" title="컷: 지금 방식(4~15초 컷을 이어 붙임). 쇼트: 말하는 사람 쇼트의 소리를 길게 두고, 듣는 사람 반응·손·소품 쇼트로 화면만 번갈아 바꿈(편집실에서 자동 조립)">만드는 방식
+        <span class="seg"><button data-shotmode="cut" class="${shotEp ? '' : 'on'}">컷</button><button data-shotmode="shot" class="${shotEp ? 'on' : ''}">쇼트</button></span></span>
       ${F.missing.size ? pill(`컷에 없는 대사 ${F.missing.size}줄`, 'warn') : ''}${nWarn ? pill(`확인할 컷 ${nWarn}개`, 'warn') : ''}
       ${ordered.filter(c => !c.prompt_ko && c.prompt).length ? `<button class="btn small" id="pKoAll" title="한글로 읽고 고칠 수 있게 한글 프롬프트를 만듭니다(컷마다 Claude 비용 수십 원)">한글 프롬프트 만들기 (${ordered.filter(c => !c.prompt_ko && c.prompt).length}컷)</button>` : ''}
       <span class="quiet" style="margin-left:auto;font-size:12.5px">씬·컷을 누르면 왼쪽 대본에서 그 부분이 빨갛게 표시됩니다 · 대본 줄을 누르면 해당 씬·컷으로</span></div>
@@ -11116,6 +11410,22 @@ function flowView(ep, sceneNos, scenes, scText, scInfo, rate, pkgs = [], takes =
   </div>`;
 }
 function bindFlowView(pane) {
+  pane.querySelectorAll('[data-shotmode]').forEach(b => b.onclick = guard(async () => {
+    const ep = S.flowEp; if (!ep) return;
+    const want = b.dataset.shotmode === 'shot', cur = (S.shotEps || []).includes(ep.id);
+    if (want === cur) return;
+    const row = await q(S.sb.from('app_settings').select('value').eq('key', 'shot_mode').maybeSingle()).catch(() => null);
+    const eps = new Set(((row?.value || {}).episodes || []).map(String));
+    if (want) eps.add(ep.id); else eps.delete(ep.id);
+    await q(S.sb.from('app_settings').upsert({ key: 'shot_mode', value: { ...(row?.value || {}), episodes: [...eps] }, updated_at: new Date().toISOString() }));
+    S.shotEps = [...eps];
+    const busy = (S.prodOpenTasks || []).some(t => t.kind === 'director');
+    if (S.prodConfirmedId && !busy && confirm(`${ep.number}화를 ${want ? '쇼트 방식(말하는 쇼트 + 덮는 쇼트, 편집실에서 소리는 길게·화면은 번갈아)' : '컷 방식(지금처럼 4~15초 컷을 이어 붙임)'}으로 바꿨습니다.\n\n지금 감독에게 ${want ? '쇼트로' : '컷으로'} 다시 설계를 맡길까요?\n· 승인 전인 컷은 새로 설계하고, 이미 승인·생성된 컷은 그대로 둡니다\n· Claude 비용(수백~천 원 정도)\n\n취소를 누르면 방식만 바꿔 두고, 나중에 '컷 다시 설계'를 누를 때 적용됩니다.`)) {
+      await q(S.sb.from('pipeline_tasks').insert({ kind: 'director', episode_id: ep.id, payload: { script_version_id: S.prodConfirmedId } }));
+      toast(`감독이 ${ep.number}화를 ${want ? '쇼트' : '컷'}로 다시 설계합니다`); S.prodBusy = true;
+    } else toast(`${ep.number}화 만드는 방식: ${want ? '쇼트' : '컷'}`);
+    renderProduction(ep, true).catch(() => {});
+  }));
   const sp = pane.querySelector('#pScript'); if (!sp) return;
   const pick = (id, quiet) => {
     pane.querySelectorAll('.fcut.sel, .pscene.sel').forEach(x => x.classList.remove('sel'));
@@ -11523,8 +11833,8 @@ function scenePopup(no) {
     <div class="row pphead"><b>🎬 ${esc(info)}</b><span class="quiet" style="font-size:12.5px">컷 ${cs.length}개 · ${tot}초 · 영상 ${playable.length}/${cs.length}</span><button class="btn small" id="zClose" style="margin-left:auto">닫기 (Esc)</button></div>
     <div class="ppbody" style="margin-top:10px">
       <div class="shead">
-        <div class="splay">${playable.length ? `<video id="sPlay" playsinline controls></video>
-          <div class="row" style="gap:6px;margin-top:6px"><button class="btn small primary" id="sPlayAll">▶ 씬 이어서 보기</button><span class="quiet" id="sNow" style="font-size:12.5px"></span></div>
+        <div class="splay">${playable.length ? `<div style="position:relative"><video id="sPlay" playsinline controls></video><video id="sCov" playsinline muted hidden style="position:absolute;inset:0;width:100%;height:100%;object-fit:contain;pointer-events:none;border-radius:8px;background:#000"></video></div>
+          <div class="row" style="gap:6px;margin-top:6px">${cs.some(c => shotOf(c)) ? '<button class="btn small primary" id="sDraft" title="편집실과 같은 방식으로 조립해 봅니다: 주 화면 소리는 계속, 덮는 쇼트 구간은 화면만 바뀜, 내레이션 함께">🎞 시안 재생 (쇼트 조립)</button>' : ''}<button class="btn small ${cs.some(c => shotOf(c)) ? '' : 'primary'}" id="sPlayAll">▶ ${cs.some(c => shotOf(c)) ? '쇼트 차례로 보기' : '씬 이어서 보기'}</button><span class="quiet" id="sNow" style="font-size:12.5px"></span></div>
           <div class="schips">${vids.map((x, i) => `<button class="btn small ${x.v ? '' : 'ghost'}" data-sjump="${i}" ${x.v ? '' : 'disabled title="영상 없음"'}>C${x.c.cut_no}</button>`).join('')}</div>`
           : '<div class="novid" style="aspect-ratio:auto;height:200px">아직 만든 영상이 없습니다</div>'}</div>
         <div><b style="font-size:13.5px">씬 연출 계획</b><dl class="pplan" style="padding:6px 0">${PL.map(([k, l]) => `<dt>${l}</dt><dd class="${plan[k] ? '' : 'none'}">${plan[k] ? esc(plan[k]) : '—'}</dd>`).join('')}</dl>
@@ -11540,7 +11850,7 @@ function scenePopup(no) {
       ${rows}
     </div></div>`;
   const key = ev => { if (ev.key === 'Escape' && !ev.target.closest('textarea')) close(); };
-  function close() { box.querySelectorAll('video').forEach(v => v.pause()); box.remove(); document.removeEventListener('keydown', key); }
+  function close() { box.querySelectorAll('video').forEach(v => v.pause()); box.dispatchEvent(new Event('closed')); box.remove(); document.removeEventListener('keydown', key); }
   box.onclick = ev => { if (ev.target === box) close(); };
   document.addEventListener('keydown', key); document.body.appendChild(box);
   box.querySelector('#zClose').onclick = close;
@@ -11554,9 +11864,48 @@ function scenePopup(no) {
       box.querySelectorAll('.scut').forEach(r => r.classList.toggle('on', r.dataset.scut === x.c.id));
       pv.play().catch(() => {}); };
     const first = vids.findIndex(x => x.v); go(first); pv.pause();
+    box.addEventListener('closed', () => draftStop());
     pv.onended = () => { const n = vids.findIndex((x, i) => i > k && x.v); if (n >= 0) go(n); else box.querySelector('#sNow').textContent = '씬 끝'; };
-    box.querySelector('#sPlayAll').onclick = () => go(first);
-    box.querySelectorAll('[data-sjump]').forEach(b => b.onclick = () => go(+b.dataset.sjump));
+    box.querySelector('#sPlayAll').onclick = () => { draftStop(); go(first); };
+    box.querySelectorAll('[data-sjump]').forEach(b => b.onclick = () => { draftStop(); go(+b.dataset.sjump); });
+    // 쇼트 시안: 편집실 조립과 같은 규칙(shotBuild)으로 이 씬만
+    const cov = box.querySelector('#sCov'); let D = null;
+    function draftStop() { if (!D) return; cancelAnimationFrame(D.raf); D.auds.forEach(a => a.pause()); cov.pause(); cov.hidden = true; pv.onended = D.oldEnd; D = null; }
+    const dr = box.querySelector('#sDraft');
+    if (dr) dr.onclick = guard(async () => {
+      draftStop();
+      const src = Object.fromEntries(vids.filter(x => x.v).map(x => [x.c.id, x.v]));
+      const b = shotBuild(cs, c => src[c.id] ? { id: c.id, seconds: c.seconds } : null);
+      if (!b.clips.length) return toast('주 화면 쇼트 영상이 아직 없습니다');
+      const paths = b.vo.map(v => v.path);
+      const signed = paths.length ? ((await S.sb.storage.from('takes').createSignedUrls(paths, 3600)).data || []) : [];
+      const vurl = Object.fromEntries(signed.filter(d => d.signedUrl).map(d => [d.path, d.signedUrl]));
+      D = { k: 0, b, raf: 0, auds: [], oldEnd: pv.onended, played: new Set() };
+      const cut = id => cs.find(c => c.id === id) || {};
+      const playClip = k => { D.k = k; const cl = b.clips[k]; pv.src = src[cl.take_id].src; pv.currentTime = 0; pv.play().catch(() => {});
+        box.querySelector('#sNow').textContent = `시안 ${k + 1}/${b.clips.length} · 주 화면 C${cut(cl.cut_id).cut_no}`;
+        box.querySelectorAll('.scut').forEach(r => r.classList.toggle('on', r.dataset.scut === cl.cut_id)); };
+      pv.onended = () => { if (!D) return; if (D.k + 1 < b.clips.length) playClip(D.k + 1); else { box.querySelector('#sNow').textContent = '시안 끝'; draftStop(); } };
+      const tick = () => {
+        if (!D) return;
+        const cl = b.clips[D.k], tr = pv.currentTime;
+        const o = b.covers.find(x => x.clip_id === cl.id && tr >= x.at && tr < x.at + x.len);
+        if (o && src[o.take_id]) {
+          if (cov.dataset.src !== src[o.take_id].src) { cov.src = src[o.take_id].src; cov.dataset.src = cov.src; }
+          const want = (+o.in || 0) + (tr - o.at);
+          if (Math.abs(cov.currentTime - want) > 0.3) { try { cov.currentTime = want; } catch {} }
+          cov.hidden = false; if (cov.paused && !pv.paused) cov.play().catch(() => {});
+        } else if (!cov.hidden) { cov.pause(); cov.hidden = true; }
+        for (const v of b.vo.filter(x => x.clip_id === cl.id)) {
+          const key = v.id + ':' + D.k;
+          if (tr >= v.at && !D.played.has(key) && vurl[v.path]) { D.played.add(key); const a = new Audio(vurl[v.path]); a.volume = Math.min(1, v.gain ?? 1); a.play().catch(() => {}); D.auds.push(a); }
+        }
+        if (pv.paused && !cov.paused) cov.pause();
+        D.raf = requestAnimationFrame(tick);
+      };
+      playClip(0); D.raf = requestAnimationFrame(tick);
+      toast(`시안: 주 화면 ${b.clips.length}개 · 덮는 쇼트 ${b.covers.length}개 · 내레이션 ${b.vo.length}줄`);
+    });
   }
   box.querySelectorAll('[data-sopen]').forEach(b => b.onclick = () => { close(); flowPromptPopup(b.dataset.sopen); });
   const sk = box.querySelector('#sKo'); if (sk) sk.onclick = guard(async () => {
@@ -12140,6 +12489,43 @@ async function viewRelease(main) {
 // ------------------------------------------------------------------
 // 편집실: 타임라인(영상·대사·음악·자막) 편집 → 에이전트가 ffmpeg로 조립
 // ------------------------------------------------------------------
+// ---------------- 쇼트 방식(대표 결정 2026-11-29): 소리는 길게(주 화면), 화면은 번갈아(덮는 쇼트)
+const shotOf = c => (c && c.staging && typeof c.staging.shot === 'object' && c.staging.shot) || null;
+const SHOT_ICON = { '말하기': '🎙', '넓은 화면': '🏞', '동작': '🏃', '반응': '👀', '손·소품': '✋' };
+// 쇼트 방식 타임라인: 주 화면은 순서대로(clips), 덮는 쇼트는 위층(covers), 내레이션은 따로(vo). takeFor(c) → {id, seconds} 또는 null
+function shotBuild(cuts, takeFor) {
+  const order = cuts.slice().sort((a, b) => (a.scene_no - b.scene_no) || (a.cut_no - b.cut_no));
+  const clips = [], covers = [], vo = [], subs = [], pool = [], byCode = {}, seq = [];
+  for (const c of order) {
+    const sh = shotOf(c) || {};
+    if (sh.role === 'cover') { seq.push(['cover', c, sh]); continue; }
+    const tk = takeFor(c); if (!tk) continue;
+    const len = +tk.seconds || +c.seconds || 5, id = rid('c');
+    const clip = { id, cut_id: c.id, take_id: tk.id, in: 0, out: len, src_len: len, gap: 0, voice_offset: 0, voice_gain: 1 };
+    clips.push(clip); byCode[c.code] = [clip, c]; seq.push(['main', c, clip]);
+    subs.push(...subsFromDialogue(id, c.dialogue, len));
+    for (const n of sh.narration || []) {
+      if (!n.path) continue;
+      const at = Math.max(0, +n.at || 0.5), nl = +n.seconds || Math.max(1, (n.text || '').length / 6);
+      vo.push({ id: rid('v'), clip_id: id, at: r3(at), len: r3(nl), path: n.path, text: n.text || '', speaker: n.speaker || '', gain: 1 });
+      subs.push({ id: rid('s'), clip_id: id, rs: r3(at), re: r3(at + nl), text: n.text || '' });
+    }
+  }
+  let last = null;
+  for (const [kind, c, x] of seq) {
+    if (kind === 'main') { last = [x, c]; continue; }
+    const tk = takeFor(c);
+    if (tk) pool.push({ code: c.code, cut_id: c.id, take_id: tk.id, in: 0.3, src_len: +tk.seconds || 4, kind: x.kind || '' });
+    const tgt = byCode[x.over] || (last && last[1].scene_no === c.scene_no ? last : null);
+    if (!tk || !tgt) continue;
+    const clip = tgt[0], dur = clip.out - clip.in;
+    const at = Math.min(Math.max(0.3, +x.at || 1), Math.max(0.3, dur - 1));
+    const len = Math.min(+x.len || 2, dur - at - 0.2, (+tk.seconds || 4) - 0.4);
+    if (len < 0.8) continue;
+    covers.push({ id: rid('o'), cut_id: c.id, take_id: tk.id, clip_id: clip.id, at: r3(at), len: r3(len), in: 0.3, src_len: +tk.seconds || 4, kind: x.kind || '' });
+  }
+  return { clips, covers, vo, subs, cover_pool: pool };
+}
 const ED = { tl: null, proj: null, ep: null, cuts: [], takes: {}, urls: {}, sel: null, pps: 40, t: 0, playing: false,
   hist: [], fut: [], saveTimer: null, saving: false, dirty: false, pollTimer: null, gapTimer: null, raf: 0 };
 const rid = p => p + Math.random().toString(36).slice(2, 8);
@@ -12157,8 +12543,12 @@ function edLayout(tl = ED.tl) {
     if (s.clip_id) { const x = pos[s.clip_id]; if (!x) return null; return { s, start: x.start + Math.max(0, +s.rs || 0), end: x.start + Math.min(x.dur, +s.re || x.dur) }; }
     return { s, start: +s.start || 0, end: +s.end || 0 };
   }).filter(x => x && x.end - x.start > 0.05);
-  return { clips, subs, total: t, pos };
+  const covers = (tl.covers || []).map(o => { const x = pos[o.clip_id]; if (!x) return null; const at = Math.max(0, +o.at || 0), dur = Math.min(+o.len || 0, x.dur - at);
+    return dur >= 0.3 ? { o, start: x.start + at, dur } : null; }).filter(Boolean);
+  const vo = (tl.vo || []).map(v => { const x = pos[v.clip_id]; return x && v.path ? { v, start: x.start + Math.max(0, +v.at || 0), dur: Math.max(0.5, +v.len || 2) } : null; }).filter(Boolean);
+  return { clips, subs, total: t, pos, covers, vo };
 }
+const edShotTl = (tl = ED.tl) => !!((tl.covers || []).length || (tl.vo || []).length || (tl.cover_pool || []).length);
 
 // 대사 → 자막 (화자 이름·괄호 지문 빼고, 컷 길이에 고르게)
 function subsFromDialogue(clipId, dialogue, dur) {
@@ -12193,7 +12583,7 @@ async function viewEdit(main) {
 
 async function edLoad() {
   const [cuts, proj] = await Promise.all([
-    q(S.sb.from('production_cuts').select('id,code,scene_no,cut_no,seconds,status,best_take_id,dialogue,summary,scene_heading,est_usd').eq('episode_id', ED.ep.id).order('scene_no').order('cut_no')),
+    q(S.sb.from('production_cuts').select('id,code,scene_no,cut_no,seconds,status,best_take_id,dialogue,summary,scene_heading,est_usd,staging').eq('episode_id', ED.ep.id).order('scene_no').order('cut_no')),
     q(S.sb.from('edit_projects').select('*').eq('episode_id', ED.ep.id).maybeSingle()),
   ]);
   ED.cuts = cuts;
@@ -12203,11 +12593,12 @@ async function edLoad() {
   // 다른 화에서 가져온 컷(모든 화 이어 붙이기 등)도 보이게
   const other = [...new Set((ED.tl.clips || []).map(c => c.cut_id).filter(id => id && !cuts.some(x => x.id === id)))];
   if (other.length) {
-    const oc = await q(S.sb.from('production_cuts').select('id,episode_id,code,scene_no,cut_no,seconds,status,best_take_id,dialogue,summary,scene_heading,est_usd').in('id', other));
+    const oc = await q(S.sb.from('production_cuts').select('id,episode_id,code,scene_no,cut_no,seconds,status,best_take_id,dialogue,summary,scene_heading,est_usd,staging').in('id', other));
     const ot = await q(S.sb.from('production_takes').select('id,cut_id,take_no,status,verdict,score,seconds,files,remote_url').in('cut_id', other));
     ED.cuts.push(...oc); ot.forEach(t => { ED.takes[t.id] = t; });
   }
   ['clips', 'music', 'subs'].forEach(k => ED.tl[k] = ED.tl[k] || []); ED.tl.settings = ED.tl.settings || {};
+  if (ED.tl.covers && !Array.isArray(ED.tl.covers)) ED.tl.covers = []; if (ED.tl.vo && !Array.isArray(ED.tl.vo)) ED.tl.vo = [];
   ED.hist = []; ED.fut = []; ED.sel = null; ED.t = 0;
   await edSwapPending();
   await edSign();
@@ -12309,6 +12700,7 @@ async function edSign() {
   const paths = new Set();
   Object.values(ED.takes).forEach(t => { if (t.files?.preview) paths.add(t.files.preview); if (t.files?.poster) paths.add(t.files.poster); });
   ED.tl.music.forEach(m => m.path && paths.add(m.path));
+  (ED.tl.vo || []).forEach(v => v.path && paths.add(v.path));
   const need = [...paths].filter(p => !ED.urls[p]);
   if (!need.length) return;
   const { data } = await S.sb.storage.from('takes').createSignedUrls(need, 6 * 3600);
@@ -12386,15 +12778,22 @@ async function edImport() {
     pick = eps.filter(e => nums.has(e.number)); if (!pick.length) return toast('그 번호의 화가 없습니다');
   }
   const ids = pick.map(e => e.id);
-  const cuts = await q(S.sb.from('production_cuts').select('id,episode_id,code,scene_no,cut_no,seconds,status,best_take_id,dialogue,summary,scene_heading,est_usd').in('episode_id', ids).order('scene_no').order('cut_no'));
+  const cuts = await q(S.sb.from('production_cuts').select('id,episode_id,code,scene_no,cut_no,seconds,status,best_take_id,dialogue,summary,scene_heading,est_usd,staging').in('episode_id', ids).order('scene_no').order('cut_no'));
   const takes = cuts.length ? await q(S.sb.from('production_takes').select('id,cut_id,take_no,status,verdict,score,seconds,files,remote_url').in('cut_id', cuts.map(c => c.id)).order('take_no')) : [];
   const epNo = Object.fromEntries(pick.map(e => [e.id, e.number]));
   cuts.sort((a, b) => (epNo[a.episode_id] - epNo[b.episode_id]) || (a.scene_no - b.scene_no) || (a.cut_no - b.cut_no));
   cuts.forEach(c => { if (!ED.cuts.some(x => x.id === c.id)) ED.cuts.push(c); });
   takes.forEach(t => { ED.takes[t.id] = t; });
-  const clips = [], subs = [];
-  for (const c of cuts) {
-    const tk = ED.takes[c.best_take_id] || takes.filter(t => t.cut_id === c.id && ['completed', 'stored'].includes(t.status) && t.files?.preview).at(-1);
+  const takeFor = c => ED.takes[c.best_take_id] || takes.filter(t => t.cut_id === c.id && ['completed', 'stored'].includes(t.status) && t.files?.preview).at(-1) || null;
+  let clips = [], subs = [], shot = null;
+  if (cuts.some(c => shotOf(c))) {   // 쇼트 방식: 화마다 따로 조립해 붙인다(덮는 쇼트는 같은 화의 주 화면 위에만)
+    shot = { covers: [], vo: [], cover_pool: [] };
+    for (const e of pick) {
+      const b = shotBuild(cuts.filter(c => c.episode_id === e.id), takeFor);
+      clips.push(...b.clips); subs.push(...b.subs); shot.covers.push(...b.covers); shot.vo.push(...b.vo); shot.cover_pool.push(...b.cover_pool);
+    }
+  } else for (const c of cuts) {
+    const tk = takeFor(c);
     if (!tk) continue;
     const len = +tk.seconds || +c.seconds || 5, id = rid('c');
     clips.push({ id, cut_id: c.id, take_id: tk.id, in: 0, out: len, src_len: len, gap: 0, voice_offset: 0, voice_gain: 1 });
@@ -12408,13 +12807,15 @@ async function edImport() {
       { value: 'replace', label: '새로 바꾸기', desc: '지금 타임라인을 지우고 이것으로(되돌리기 가능)' }]);
     if (!how) return;
   }
-  await edSign();
-  edChange(tl => { if (how === 'append') { tl.clips.push(...clips); tl.subs.push(...subs); } else { tl.clips = clips; tl.subs = subs; } }, { keepSel: false });
-  toast(`영상 ${clips.length}컷을 가져왔습니다`);
+  edChange(tl => { if (how === 'append') { tl.clips.push(...clips); tl.subs.push(...subs); } else { tl.clips = clips; tl.subs = subs; }
+    if (shot) { if (how !== 'append') { tl.covers = []; tl.vo = []; tl.cover_pool = []; }
+      ['covers', 'vo', 'cover_pool'].forEach(k => { tl[k] = [...(tl[k] || []), ...shot[k]]; }); } }, { keepSel: false });
+  await edSign(); edRender();
+  toast(shot ? `쇼트 방식으로 가져왔습니다: 주 화면 ${clips.length}개 · 덮는 쇼트 ${shot.covers.length}개 · 내레이션 ${shot.vo.length}줄` : `영상 ${clips.length}컷을 가져왔습니다`);
 }
 function edMissing() {
-  const inTl = new Set(ED.tl.clips.map(c => c.cut_id));
-  return ED.cuts.filter(c => c.best_take_id && ED.takes[c.best_take_id] && !inTl.has(c.id));
+  const inTl = new Set([...ED.tl.clips, ...(ED.tl.covers || [])].map(c => c.cut_id));
+  return ED.cuts.filter(c => c.best_take_id && ED.takes[c.best_take_id] && !inTl.has(c.id) && shotOf(c)?.role !== 'cover');
 }
 function edInsertMissing() {
   const miss = edMissing(); if (!miss.length) return;
@@ -12453,7 +12854,7 @@ function edRender() {
   ${miss.length ? `<div class="msg" style="background:var(--accent-soft)">타임라인에 없는 만들어진 컷 ${miss.length}개: ${esc(miss.map(c => c.code).join(', '))} <button class="btn small" id="eIns">제자리에 넣기</button></div>` : ''}
   <div class="ed-top">
     <div class="ed-player card">
-      <div class="ed-screen"><video id="eVid" playsinline preload="auto"></video><video id="eVid2" playsinline preload="auto" style="visibility:hidden"></video><div id="eBlack" class="ed-black" hidden>정적</div><div id="eSub" class="ed-sub"></div></div>
+      <div class="ed-screen"><video id="eVid" playsinline preload="auto"></video><video id="eVid2" playsinline preload="auto" style="visibility:hidden"></video><video id="eCov" class="ed-cov" playsinline muted preload="auto" hidden></video><div id="eBlack" class="ed-black" hidden>정적</div><div id="eSub" class="ed-sub"></div></div>
       <div class="ed-ctrl">
         <button class="btn small" id="ePrev" title="앞 컷">⏮</button><button class="btn small primary" id="ePlay" title="재생/멈춤 (스페이스)">▶</button><button class="btn small" id="eNext" title="다음 컷">⏭</button>
         <span id="eTime" class="ed-time">${fmtT(ED.t)} / ${fmtT(L.total)}</span>
@@ -12490,12 +12891,14 @@ function edRender() {
     <div id="eFlowBox"></div>
     <div class="ed-tl" id="eTl" style="--th:${ED.th || 46}px">
       <div class="ed-lanes">
-        <div class="ed-lane-h">시간</div><div class="ed-lane-h">영상</div><div class="ed-lane-h">대사</div><div class="ed-lane-h">음악</div><div class="ed-lane-h">자막</div>
+        <div class="ed-lane-h">시간</div>${edShotTl() ? '<div class="ed-lane-h" title="덮는 쇼트: 아래 주 화면의 소리는 그대로 두고 화면만 잠깐 바꿉니다">덮기</div>' : ''}<div class="ed-lane-h">영상</div><div class="ed-lane-h">대사</div>${edShotTl() ? '<div class="ed-lane-h">내레이션</div>' : ''}<div class="ed-lane-h">음악</div><div class="ed-lane-h">자막</div>
       </div>
       <div class="ed-scroll" id="eScroll"><div class="ed-canvas" id="eCanvas" style="width:${Math.ceil(L.total * ED.pps) + 200}px">
         <div class="ed-ruler" id="eRuler">${edRuler(L.total)}</div>
+        ${edShotTl() ? `<div class="ed-track" data-track="cover">${L.covers.map(x => edCoverBlock(x)).join('')}</div>` : ''}
         <div class="ed-track" data-track="video">${L.clips.map(x => edClipBlock(x)).join('')}</div>
         <div class="ed-track" data-track="voice">${L.clips.map(x => edVoiceBlock(x)).join('')}</div>
+        ${edShotTl() ? `<div class="ed-track" data-track="vo">${L.vo.map(x => edVoBlock(x)).join('')}</div>` : ''}
         <div class="ed-track" data-track="music">${ED.tl.music.map(m => edMusicBlock(m)).join('')}</div>
         <div class="ed-track" data-track="subs">${L.subs.map(x => edSubBlock(x)).join('')}</div>
         <div class="ed-head" id="eHead" style="left:${ED.t * ED.pps}px"><div class="grip" title="끌어서 옮기세요 — 멈춘 상태면 그 자리에 그대로 있어 자르기·나누기 위치가 되고, 재생 중이면 그 자리부터 이어서 재생됩니다"></div></div>
@@ -12543,6 +12946,16 @@ function edVoiceBlock(x) {
   return `<div class="ed-voice${sel ? ' sel' : ''}${off ? ' moved' : ''}" data-voice="${c.id}" style="left:${(x.start + off) * ED.pps}px;width:${Math.max(4, x.dur * ED.pps - 2)}px;opacity:${0.45 + Math.min(1, g) * 0.55}">
     <span>${off ? (off < 0 ? `◀ ${Math.abs(off).toFixed(1)}s 먼저` : `${off.toFixed(1)}s 나중 ▶`) : ''}${g !== 1 ? ` ${Math.round(g * 100)}%` : ''}</span></div>`;
 }
+function edCoverBlock(x) {
+  const o = x.o, tk = ED.takes[o.take_id] || {}, cut = ED.cuts.find(c => c.id === o.cut_id) || {}, poster = ED.urls[tk.files?.poster];
+  const sel = ED.sel?.type === 'cover' && ED.sel.id === o.id;
+  return `<div class="ed-cover${sel ? ' sel' : ''}" data-cover="${o.id}" title="덮는 쇼트 — 끌어서 위치, 가장자리를 끌어 길이" style="left:${x.start * ED.pps}px;width:${Math.max(4, x.dur * ED.pps - 2)}px;${poster ? `background-image:url('${poster}')` : ''}">
+    <i class="h l" data-trim="in"></i><span>${SHOT_ICON[o.kind] || '🔁'} ${esc((cut.code || '').replace(/^E\d+-/, '').replace('-', ' '))}<small>${x.dur.toFixed(1)}s</small></span><i class="h r" data-trim="out"></i></div>`;
+}
+function edVoBlock(x) {
+  const sel = ED.sel?.type === 'vo' && ED.sel.id === x.v.id;
+  return `<div class="ed-vo${sel ? ' sel' : ''}" data-vo="${x.v.id}" title="${esc(x.v.text)}" style="left:${x.start * ED.pps}px;width:${Math.max(4, x.dur * ED.pps - 2)}px;opacity:${0.5 + Math.min(1, x.v.gain ?? 1) * 0.5}"><span>🗣 ${esc(x.v.text)}</span></div>`;
+}
 function edMusicBlock(m) {
   const dur = Math.max(0.5, (+m.out || 0) - (+m.in || 0));
   const sel = ED.sel?.type === 'music' && ED.sel.id === m.id;
@@ -12583,7 +12996,16 @@ function edInspector() {
       <div class="row" style="margin-top:12px">
         <button class="btn small" id="iPlay">이 컷만 재생</button>
         <button class="btn small" id="iFix" title="지시를 최우선으로 반영해 다시 만들고, 대본(연출 메모)·바이블에도 기록합니다">감독에게 다시 요청</button>
-        <button class="btn small danger" id="iDel" style="margin-left:auto">이 컷 빼기</button></div>`;
+        <button class="btn small danger" id="iDel" style="margin-left:auto">이 컷 빼기</button></div>
+      ${(ED.tl.cover_pool || []).length ? `<div class="row" style="margin-top:10px;gap:6px"><span class="quiet">덮는 쇼트 얹기</span>
+        <select id="iCovPick" style="width:auto;flex:1">${ED.tl.cover_pool.map((p, i) => `<option value="${i}">${SHOT_ICON[p.kind] || '🔁'} ${esc((p.code || '').replace(/^E\d+-/, ''))} ${esc(p.kind || '')}</option>`).join('')}</select>
+        <button class="btn small" id="iCovAdd" title="재생 위치(이 컷 안)부터 2초 동안 화면만 그 쇼트로 바꿉니다">재생 위치에 얹기</button></div>` : ''}`;
+    const ca = $('#iCovAdd'); if (ca) ca.onclick = () => {
+      const rel = ED.t - x.start; if (rel < 0 || rel > x.dur - 0.6) return toast('재생 위치를 이 컷 안에 두세요');
+      const p = ED.tl.cover_pool[+$('#iCovPick').value]; if (!p) return;
+      edChange(tl => { const o = { ...p, id: rid('o'), clip_id: c.id, at: r3(rel), len: r3(Math.min(2, x.dur - rel, (+p.src_len || 4) - (+p.in || 0))) }; delete o.code;
+        (tl.covers = tl.covers || []).push(o); ED.sel = { type: 'cover', id: o.id }; });
+    };
     const setNum = (id, fn) => { const el = $('#' + id); el.onchange = () => edChange(() => fn(+el.value)); };
     setNum('iIn', v => { c.in = r3(Math.max(0, Math.min(+c.out - 0.3, v))); });
     setNum('iOut', v => { c.out = r3(Math.min(+c.src_len || v, Math.max(+c.in + 0.3, v))); });
@@ -12629,6 +13051,42 @@ function edInspector() {
     const g = $('#mGain'); g.oninput = () => { $('#mGainV').textContent = Math.round(+g.value * 100) + '%'; }; g.onchange = () => edChange(() => { m.gain = r3(+g.value); });
     $('#mHere').onclick = () => edChange(() => { m.start = r3(ED.t); });
     $('#mDel').onclick = () => edChange(tl => { tl.music = tl.music.filter(y => y.id !== m.id); }, { keepSel: false });
+  } else if (sel?.type === 'cover') {
+    const x = (L.covers || []).find(y => y.o.id === sel.id); if (!x) { ED.sel = null; return edInspector(); }
+    const o = x.o, cut = ED.cuts.find(c => c.id === o.cut_id) || {}, host = L.pos[o.clip_id];
+    const sh = shotOf(cut) || {};
+    box.innerHTML = `<div class="row"><b>${SHOT_ICON[o.kind] || '🔁'} 덮는 쇼트 ${esc(cut.code || '')}</b><span class="quiet">${esc(o.kind || sh.kind || '')} · 타임라인 ${fmtT(x.start)} · ${x.dur.toFixed(1)}초</span></div>
+      <div class="quiet" style="margin-top:6px">${esc(cut.summary || '')}</div>
+      <p class="quiet" style="margin:6px 0">아래 주 화면 <b>${esc(host ? clipCode(host.c) : '')}</b>의 소리는 그대로 두고, 이 구간 동안 화면만 이 쇼트로 바뀝니다.</p>
+      <div class="ed-grid2"><div><label>덮기 시작 (주 화면 시작에서 초)</label>${num('cAt', (+o.at).toFixed(2), 0.1, 0)}</div>
+        <div><label>덮는 길이 (초)</label>${num('cLen', (+o.len).toFixed(2), 0.1, 0.5)}</div></div>
+      <label>이 쇼트의 어디부터 (원본 ${(+o.src_len || 4).toFixed(1)}초 중)</label>${num('cIn', (+o.in || 0).toFixed(2), 0.1, 0)}
+      <div class="row" style="margin-top:10px"><button class="btn small" id="cHere">재생 위치에서 덮기 시작</button><button class="btn small" id="cPlay">이 구간 재생</button>
+        <button class="btn small danger" id="cDel" style="margin-left:auto">덮기 빼기</button></div>`;
+    const hd = host ? host.dur : 99;
+    const set = (id, fn) => { const el = $('#' + id); el.onchange = () => edChange(() => fn(+el.value)); };
+    set('cAt', v => { o.at = r3(Math.max(0, Math.min(hd - 0.5, v))); });
+    set('cLen', v => { o.len = r3(Math.max(0.5, Math.min((+o.src_len || 4) - (+o.in || 0), hd - +o.at, v))); });
+    set('cIn', v => { o.in = r3(Math.max(0, Math.min((+o.src_len || 4) - 0.5, v))); });
+    box.querySelectorAll('[data-nd]').forEach(b => b.onclick = () => { const el = $('#' + b.dataset.nd); el.value = r3(+el.value + +b.dataset.d); el.onchange(); });
+    $('#cHere').onclick = () => { if (!host || ED.t < host.start || ED.t > host.start + host.dur - 0.5) return toast('재생 위치를 아래 주 화면 안에 두세요'); edChange(() => { o.at = r3(ED.t - host.start); }); };
+    $('#cPlay').onclick = () => { edSeek(Math.max(0, x.start - 1)); edPlay(x.start + x.dur + 1); };
+    $('#cDel').onclick = () => edDelete();
+  } else if (sel?.type === 'vo') {
+    const x = (L.vo || []).find(y => y.v.id === sel.id); if (!x) { ED.sel = null; return edInspector(); }
+    const v = x.v, host = L.pos[v.clip_id];
+    box.innerHTML = `<div class="row"><b>🗣 내레이션</b><span class="quiet">${esc(v.speaker || '')} · 타임라인 ${fmtT(x.start)} · ${x.dur.toFixed(1)}초</span></div>
+      <div class="dlg" style="margin-top:6px">${esc(v.text || '')}</div>
+      <label>시작 (주 화면 ${esc(host ? clipCode(host.c) : '')} 시작에서 초)</label>${num('vAt', (+v.at).toFixed(2), 0.1, 0)}
+      <label>크기: <b id="vGainV">${Math.round((v.gain ?? 1) * 100)}%</b></label>
+      <input type="range" id="vGain" min="0" max="2" step="0.05" value="${v.gain ?? 1}">
+      ${ED.urls[v.path] ? `<audio src="${esc(ED.urls[v.path])}" controls style="width:100%;margin-top:8px"></audio>` : ''}
+      <div class="row" style="margin-top:10px"><button class="btn small" id="vHere">재생 위치에서 시작</button><button class="btn small danger" id="vDel" style="margin-left:auto">내레이션 빼기</button></div>`;
+    const el = $('#vAt'); el.onchange = () => edChange(() => { v.at = r3(Math.max(0, +el.value)); });
+    box.querySelectorAll('[data-nd]').forEach(b => b.onclick = () => { const e2 = $('#' + b.dataset.nd); e2.value = r3(+e2.value + +b.dataset.d); e2.onchange(); });
+    const g = $('#vGain'); g.oninput = () => { $('#vGainV').textContent = Math.round(+g.value * 100) + '%'; }; g.onchange = () => edChange(() => { v.gain = r3(+g.value); });
+    $('#vHere').onclick = () => { if (!host || ED.t < host.start) return toast('재생 위치를 주 화면 안에 두세요'); edChange(() => { v.at = r3(ED.t - host.start); }); };
+    $('#vDel').onclick = () => edDelete();
   } else if (sel?.type === 'sub') {
     const x = L.subs.find(y => y.s.id === sel.id); if (!x) { ED.sel = null; return edInspector(); }
     const s = x.s;
@@ -12656,6 +13114,7 @@ function edInspector() {
       <ol class="ed-help"><li>타임라인에서 <b>컷·대사·음악·자막 막대를 누르면</b> 여기서 자세히 고칩니다.</li>
         <li>컷을 <b>좌우로 끌면</b> 순서가 바뀌고, <b>양 끝을 끌면</b> 잘립니다.</li>
         <li><b>대사 막대를 끌면</b> 대사가 화면보다 먼저/나중에 나옵니다(감정 연결에 쓰는 기법).</li>
+        ${edShotTl() ? '<li><b>쇼트 방식</b>: 맨 위 <b>덮기</b> 줄의 막대가 있는 동안 화면만 그 쇼트로 바뀌고 소리는 아래 주 화면 것이 계속 흐릅니다. 끌어서 위치, 가장자리로 길이. 주 화면을 누르면 덮는 쇼트를 더 얹을 수 있고, <b>내레이션</b> 줄은 따로 만든 목소리입니다.</li>' : ''}
         <li>말로 시키려면 위의 <b>말로 편집</b> 칸에 적으세요.</li>
         <li>다 됐으면 아래 <b>정확한 미리보기</b>로 확인하고 <b>완성본 내보내기</b>.</li></ol>`;
     $('#sBurn').onchange = e => edChange(tl => { tl.settings.burn_subs = e.target.checked; });
@@ -12757,17 +13216,19 @@ function edBind() {
   const scroll = $('#eScroll'), canvas = $('#eCanvas');
   const toSec = ev => (ev.clientX - canvas.getBoundingClientRect().left) / ED.pps;
   canvas.onpointerdown = ev => {
-    const el = ev.target.closest('[data-clip],[data-voice],[data-music],[data-sub],[data-gap]');
+    const el = ev.target.closest('[data-clip],[data-voice],[data-music],[data-sub],[data-gap],[data-cover],[data-vo]');
     const trim = ev.target.dataset.trim;
     if (!el) { edSeek(Math.max(0, Math.min(ED.L.total, toSec(ev)))); return; }
     ev.preventDefault();
-    const kind = el.dataset.clip ? 'clip' : el.dataset.voice ? 'voice' : el.dataset.music ? 'music' : el.dataset.sub ? 'sub' : 'gap';
-    const id = el.dataset.clip || el.dataset.voice || el.dataset.music || el.dataset.sub || el.dataset.gap;
+    const kind = el.dataset.clip ? 'clip' : el.dataset.voice ? 'voice' : el.dataset.music ? 'music' : el.dataset.sub ? 'sub' : el.dataset.cover ? 'cover' : el.dataset.vo ? 'vo' : 'gap';
+    const id = el.dataset.clip || el.dataset.voice || el.dataset.music || el.dataset.sub || el.dataset.cover || el.dataset.vo || el.dataset.gap;
     ED.sel = { type: kind === 'voice' || kind === 'gap' ? 'clip' : kind, id };
     const x0 = ev.clientX, snap = JSON.stringify(ED.tl); let moved = false;
     const tl = ED.tl, L = ED.L;
     const c = tl.clips.find(y => y.id === id), m = tl.music.find(y => y.id === id), s = tl.subs.find(y => y.id === id);
-    const orig = JSON.parse(JSON.stringify(c || m || s || {}));
+    const o = (tl.covers || []).find(y => y.id === id), vv = (tl.vo || []).find(y => y.id === id);
+    const orig = JSON.parse(JSON.stringify(c || m || s || o || vv || {}));
+    const hostDur = o ? (L.pos[o.clip_id]?.dur || 0) : 0;
     const ghost = kind === 'clip' && !trim ? el : null;
     // 끌기는 다시 그려지지 않는 캔버스가 잡는다: 막대(el)는 끄는 중 다시 그려져 사라지므로 거기에 잡으면 첫 칸만 움직이고 저장도 안 됐다
     canvas.setPointerCapture(ev.pointerId);
@@ -12777,6 +13238,10 @@ function edBind() {
       else if (kind === 'clip' && trim === 'out') { c.out = r3(Math.min(+orig.src_len || 999, Math.max(+orig.in + 0.3, +orig.out + dx))); }
       else if (kind === 'clip') { ghost.style.transform = `translateX(${e2.clientX - x0}px)`; ghost.classList.add('drag'); return; }
       else if (kind === 'voice') { c.voice_offset = r3(Math.max(-3, Math.min(3, Math.round(((+orig.voice_offset || 0) + dx) * 20) / 20))); }
+      else if (kind === 'cover' && trim === 'in') { const d = Math.max(-Math.min(+orig.at, +orig.in), Math.min(+orig.len - 0.5, dx)); o.at = r3(+orig.at + d); o.in = r3(+orig.in + d); o.len = r3(+orig.len - d); }
+      else if (kind === 'cover' && trim === 'out') { o.len = r3(Math.max(0.5, Math.min((+orig.src_len || 4) - +orig.in, hostDur - +orig.at, +orig.len + dx))); }
+      else if (kind === 'cover') { o.at = r3(Math.max(0, Math.min(hostDur - +orig.len, +orig.at + dx))); }
+      else if (kind === 'vo') { vv.at = r3(Math.max(0, +orig.at + dx)); }
       else if (kind === 'gap') { c.gap = r3(Math.max(0, Math.min(10, (+orig.gap || 0) - dx))); }
       else if (kind === 'music' && trim === 'in') { const d = Math.max(-orig.in, Math.min(+orig.out - +orig.in - 0.5, dx)); m.in = r3(+orig.in + d); m.start = r3(Math.max(0, +orig.start + d)); }
       else if (kind === 'music' && trim === 'out') { m.out = r3(Math.min(+orig.src_len || 9999, Math.max(+orig.in + 0.5, +orig.out + dx))); }
@@ -12811,6 +13276,8 @@ function edLiveTracks() {
   const L = edLayout(); ED.L = L; const cv = $('#eCanvas'); if (!cv) return;
   cv.querySelector('[data-track="video"]').innerHTML = L.clips.map(x => edClipBlock(x)).join('');
   cv.querySelector('[data-track="voice"]').innerHTML = L.clips.map(x => edVoiceBlock(x)).join('');
+  const ct = cv.querySelector('[data-track="cover"]'); if (ct) ct.innerHTML = L.covers.map(x => edCoverBlock(x)).join('');
+  const vt = cv.querySelector('[data-track="vo"]'); if (vt) vt.innerHTML = L.vo.map(x => edVoBlock(x)).join('');
   cv.querySelector('[data-track="music"]').innerHTML = ED.tl.music.map(m => edMusicBlock(m)).join('');
   cv.querySelector('[data-track="subs"]').innerHTML = L.subs.map(x => edSubBlock(x)).join('');
 }
@@ -12973,14 +13440,19 @@ function edSplit() {
     tl.clips.splice(tl.clips.indexOf(c) + 1, 0, n);
     for (const s of tl.subs.filter(s => s.clip_id === c.id)) { const cut = at - +c.in;
       if (+s.rs >= cut) { s.clip_id = n.id; s.rs = r3(+s.rs - cut); s.re = r3(+s.re - cut); } }
+    for (const o of [...(tl.covers || []), ...(tl.vo || [])].filter(o => o.clip_id === c.id)) { const cut = at - +c.in;
+      if (+o.at >= cut - 0.05) { o.clip_id = n.id; o.at = r3(Math.max(0, +o.at - cut)); } }
     ED.sel = { type: 'clip', id: n.id };
   });
 }
 function edDelete() {
   const sel = ED.sel; if (!sel) return;
-  if (sel.type === 'clip') edChange(tl => { tl.clips = tl.clips.filter(y => y.id !== sel.id); tl.subs = tl.subs.filter(s => s.clip_id !== sel.id); }, { keepSel: false });
+  if (sel.type === 'clip') edChange(tl => { tl.clips = tl.clips.filter(y => y.id !== sel.id); tl.subs = tl.subs.filter(s => s.clip_id !== sel.id);
+    if (tl.covers) tl.covers = tl.covers.filter(y => y.clip_id !== sel.id); if (tl.vo) tl.vo = tl.vo.filter(y => y.clip_id !== sel.id); }, { keepSel: false });
   else if (sel.type === 'music') edChange(tl => { tl.music = tl.music.filter(y => y.id !== sel.id); }, { keepSel: false });
   else if (sel.type === 'sub') edChange(tl => { tl.subs = tl.subs.filter(y => y.id !== sel.id); }, { keepSel: false });
+  else if (sel.type === 'cover') edChange(tl => { tl.covers = (tl.covers || []).filter(y => y.id !== sel.id); }, { keepSel: false });
+  else if (sel.type === 'vo') edChange(tl => { tl.vo = (tl.vo || []).filter(y => y.id !== sel.id); }, { keepSel: false });
 }
 
 // ---------------- 빠른 재생(컷 미리보기 파일을 이어서 재생)
@@ -13024,7 +13496,7 @@ function edShowFrame() {
   if (!x) { edVids().forEach(e => { e.style.visibility = 'hidden'; e.pause(); }); edSyncSub(); return; }
   const url = edUrl(x);
   if (!url) { $('#eBlack').hidden = false; $('#eBlack').textContent = '미리보기 파일 없음'; return; }
-  if (v.dataset.src !== url && edSwapTo(x)) { edPreload(x); edSyncSub(); return; }
+  if (v.dataset.src !== url && edSwapTo(x)) { edPreload(x); edSyncSub(); edCoverSync(); return; }
   const cur = edV();
   cur.style.visibility = 'visible'; cur.style.zIndex = 1;
   if (cur.dataset.src !== url) { cur.src = url; cur.dataset.src = url; }
@@ -13033,7 +13505,7 @@ function edShowFrame() {
   if (cur.readyState >= 1) apply(); else cur.onloadedmetadata = apply;
   cur.volume = Math.min(1, x.c.voice_gain ?? 1); cur.muted = ED.mode === 'music';
   edPreload(x);
-  edSyncSub();
+  edSyncSub(); edCoverSync();
 }
 function edSyncSub() {
   const el = $('#eSub'); if (!el) return;
@@ -13117,7 +13589,7 @@ function edPlay(stopAt) {
       } else { if (v.dataset.src !== edUrl(x)) edShowFrame(); edV()?.play().catch(() => {}); }
     }
     last = now;
-    edMusicSync(); edSyncSub(); edUiTime();
+    edMusicSync(); edCoverSync(); edVoSync(); edSyncSub(); edUiTime();
     if (!ED.loop && ED.t >= (ED.stopAt ?? ED.L.total) - 0.02) { edPause(); return; }
     ED.raf = requestAnimationFrame(tick);
   };
@@ -13127,7 +13599,7 @@ function edPlay(stopAt) {
 function edPause() {
   ED.playing = false; cancelAnimationFrame(ED.raf);
   edVids().forEach(v => v.pause()); const p = $('#ePlay'); if (p) p.textContent = '▶';
-  Object.values(edMusicEls).forEach(a => a.pause());
+  Object.values(edMusicEls).forEach(a => a.pause()); Object.values(edVoEls).forEach(a => a.pause()); $('#eCov')?.pause();
 }
 // 빨간 재생선을 끌면 그 자리로 옮기고(끄는 동안 화면도 따라감), 놓으면 그 자리부터 재생
 function edBindHead() {
@@ -13152,6 +13624,31 @@ function edMusicSync() {
       a.volume = Math.min(1, ED.mode === 'music' ? Math.max(0.6, m.gain ?? 0.6) : (m.gain ?? 0.6));
       const want = (+m.in || 0) + rel;
       if (Math.abs(a.currentTime - want) > 0.35) a.currentTime = want;
+      if (a.paused) a.play().catch(() => {});
+    } else if (!a.paused) a.pause();
+  }
+}
+// 덮는 쇼트: 주 화면(아래)은 계속 재생되고 소리도 그대로, 위층 플레이어만 그 구간 동안 보인다
+function edCoverSync() {
+  const el = $('#eCov'); if (!el) return;
+  const x = (ED.L?.covers || []).find(y => ED.t >= y.start && ED.t < y.start + y.dur - 0.02);
+  const tk = x && ED.takes[x.o.take_id], url = tk && (ED.urls[tk.files?.preview] || tk.remote_url);
+  if (!x || !url || ED.mode === 'voice' || ED.mode === 'music') { if (!el.hidden) { el.pause(); el.hidden = true; } return; }
+  if (el.dataset.src !== url) { el.src = url; el.dataset.src = url; }
+  el.hidden = false; el.muted = true;
+  const want = (+x.o.in || 0) + (ED.t - x.start);
+  if (Math.abs(el.currentTime - want) > (ED.playing ? 0.3 : 0.04)) { try { el.currentTime = want; } catch {} }
+  if (ED.playing && el.paused) el.play().catch(() => {}); else if (!ED.playing && !el.paused) el.pause();
+}
+const edVoEls = {};
+function edVoSync() {
+  for (const x of ED.L?.vo || []) {
+    const url = ED.urls[x.v.path]; if (!url) continue;
+    const a = edVoEls[x.v.id] || (edVoEls[x.v.id] = Object.assign(new Audio(url), { preload: 'auto' }));
+    const rel = ED.t - x.start;
+    if (ED.playing && rel >= 0 && rel < (a.duration || x.dur) && ED.mode !== 'music') {
+      a.volume = Math.min(1, x.v.gain ?? 1);
+      if (Math.abs(a.currentTime - rel) > 0.35) a.currentTime = rel;
       if (a.paused) a.play().catch(() => {});
     } else if (!a.paused) a.pause();
   }
