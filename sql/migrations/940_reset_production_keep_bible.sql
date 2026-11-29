@@ -3,7 +3,7 @@
 -- 남기는 것: 바이블 전부(인물·장소·소품·목소리·음악·사진 후보·감수 기록), 작품·화·대본(원고·정리본·확정본), 작가실 작업,
 --            설정·가격표·비용 기록·감수 교훈·알림, 저장소 파일(영상·사진 파일은 지우지 않음 — 장면 사진 일부가 바이블 참고 사진으로 쓰임).
 -- 지우기 전에 nyx_backup 스키마에 복사해 둔다(필요하면 되살릴 수 있게).
--- (GitHub Actions 시작 실패로 한 번 다시 올림)
+-- (GitHub Actions 시작 실패로 다시 올림 ×2)
 create schema if not exists nyx_backup;
 revoke all on schema nyx_backup from public;
 do $$
