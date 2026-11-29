@@ -10,7 +10,7 @@ Supabase(중앙 기록 창고)만 바라보고 일합니다.
   새 버전이 시작에 계속 실패하면 이전 버전으로 되돌립니다.
 표준 라이브러리만 씁니다. 설정은 같은 폴더의 config.json(설치할 때 자동 생성)에 있습니다.
 """
-VERSION = "1.47.3"
+VERSION = "1.48.0"
 
 import base64
 import glob
@@ -1392,6 +1392,43 @@ SHOT_RULES = """[쇼트 방식 — EP02식 짧은 쇼트(대표 결정 2026-11-3
   서류를 들고 있는데 또 넘김(한 손으로 들기+넘기기) / 같은 인물이 둘(팔만 나오는 인물의 전신 묘사를 프롬프트에 넣음) /
   6~7초 쇼트에 0-1s·1-3s·3-6s 동작을 여러 개 넣음.
 
+
+[명감독 연출 — 대표 요청(2026-11-30): EP02·참고 유튜브를 넘어 봉준호 감독 같은 명감독의 연출. 규칙을 지키는 것만으로는 부족하다 — 쇼트마다 이유가 있어야 한다]
+EP02에서 실제로 효과가 컸던 것(대표가 준 기준 영상을 쇼트별로 본 결과):
+  - 전경 깊이: 화면 앞에 흐린 어깨·머리카락·소품·문틀이 걸린 '더러운 프레임'이 많아 실제 촬영처럼 보인다.
+  - 동기 있는 빛과 얕은 심도: 창·스탠드·촛불 같은 화면 안 광원에서 오는 빛, 85mm 얕은 심도로 배경이 녹는다.
+  - 소품이 이야기를 한다: 반지·열쇠·편지·사진 인서트가 감정의 정점에 온다.
+  - 감정 정점에서는 얼굴 클로즈업을 오래(3~4초) 붙잡고, 그 앞뒤는 짧게 — 리듬의 대비.
+  - 씬 끝은 큰 공간 속 작은 인물의 넓은 화면이나 소품 ECU로 감정에 '도장'을 찍는다.
+1화 S03(1.47)에서 부족했던 것: 정면·눈높이·고정·평평한 형광등의 깨끗하지만 밋밋한 화면이 이어졌다. 결함은 없었지만 '찍힌 영화'처럼 보이지 않았다.
+
+설계 순서:
+1) 씬 비전부터: 씬마다 plan에 아래를 먼저 정하고, 쇼트는 이것을 실행한다(한국어, 구체적으로).
+   vision 이 씬을 그림 한 장으로 — 인물 관계·힘의 차이를 공간·높이·거리로 어떻게 보여 주는가(한 문장)
+   motif 이 씬에서 의미를 실어 나르는 소품·이미지 하나와 그것이 나오는 쇼트(심고 → 거두기)
+   light 화면 안 광원·빛의 성격·색(씬 안에서 방향은 유지, 감정이 바뀌면 밝기·대비만)
+   open_image 씬 첫 쇼트 — 뻔한 설정 와이드 대신 궁금증을 만드는 이미지
+   close_image 씬 마지막 쇼트 — 감정을 도장 찍는 이미지
+   rhythm 어디서 짧게 끊고(1.5~2초) 어디서 오래 붙잡는지(3~4초)
+2) 쇼트마다 sheet.purpose에 '왜 이 크기·이 각도·이 순간인가'를 한 문장으로. 이유가 없는 쇼트는 빼거나 바꾼다.
+
+연출 도구(씬마다 적어도 셋을 쓴다):
+- 깊이와 전경: 주 화면의 절반 이상은 전경-중경-배경 층을 둔다. 전경은 우선 사물(마이크 스탠드, 물병, 명패, 문틀, 유리, 커튼, 화분)로 —
+  사람 어깨 전경은 오버숄더에서만(인원수에 센다). FRAME에 "soft out-of-focus microphone stand in the left foreground"처럼 적고 첫 장면 사진에도 같게.
+- 높이와 힘: 카메라 높이가 관계를 말한다. 평가하는 사람·힘 있는 사람은 살짝 로우앵글, 평가받는 사람·작아진 사람은 하이앵글.
+  관계가 뒤집히는 순간 앵글도 뒤집는다. 정면 눈높이 고정 쇼트를 세 번 연달아 쓰지 않는다.
+- 프레임 속 프레임: 문틀·창·거울·유리·복도로 인물을 가두면 고립·감시·거리감이 생긴다.
+- 거리와 여백: 고립·압박은 인물을 화면 가장자리에 두고 큰 빈 공간을, 친밀·흔들림은 가까운 CU와 얕은 심도로.
+- 정보의 순서: 원인보다 반응을 먼저 보여 궁금하게 하거나(놀란 얼굴 → 그 이유인 소품), 소품을 먼저 심어 두고 나중에 되돌린다.
+- 렌즈·심도: 감정 CU는 85mm 얕은 심도, 공간·관계는 24~35mm 깊은 심도. SHOT 줄에 렌즈를 적는다.
+- 동기 있는 빛: LIGHT는 화면 안 광원으로 적는다("warm window light from screen left", "cold overhead fluorescent with a soft shadow on the right cheek").
+  평평한 전면광만 쓰지 않는다 — 얼굴 한쪽에 부드러운 그늘(모델링)을 둔다. 같은 씬은 같은 광원 방향.
+- 웃음과 긴장의 박자(이 시리즈는 코미디+드라마): 웃긴 순간은 반응 쇼트를 한 박자 늦게, 어색한 정적을 화면으로 버틴다.
+  긴장은 쇼트 크기를 점점 가깝게(WS → MS → CU → ECU).
+- 카메라 움직임은 감정이 바뀔 때만: 깨달음·압박에는 아주 느린 푸시인, 고립에는 느린 풀백. 이유 없는 움직임은 고정.
+그래도 지킬 것(AI 영상의 한계): 아래 [쇼트 나누기]의 한 쇼트 한 동작, 화면 속 1명 기본, 손 동작 인서트 분리, 3명 이하는 그대로다.
+연출은 구도·각도·빛·전경·렌즈·순서로 하고, 동작을 복잡하게 하지 않는다.
+
 [쇼트 나누기]
 - 쇼트 하나 = 보이는 동작 하나 + 표정 변화 많아야 하나. 대본의 행동이 여러 비트면(본다 → 넘긴다 → 고개를 든다) 쇼트를 여러 개로 나눈다.
 - 생성 길이(seconds): 동작·넓은 화면 4~5초, 반응·손 인서트(덮는 쇼트) 4초, 말하기는 대사 길이 + 1초(최대 10초).
@@ -1443,6 +1480,7 @@ EXPRESSION: 시작 표정 → 끝 표정(보이는 근육·시선으로)
 DIALOGUE: 화자·한국어 원문 따옴표·목소리(말하기 쇼트만) / 덮는 쇼트는 none
 CONTINUITY: 시작 상태(=첫 장면 사진) 한 문장, 끝 상태(다음 쇼트가 이어받음) 한 문장
 - frame_first.prompt(첫 장면 사진): 2~4문장. 프롬프트의 FRAME과 인원수·인물 위치·자세·손에 든 것이 정확히 같게. 사진에도 화면 밖 인물은 넣지 않는다.
+  전경 사물·렌즈·심도·빛의 방향과 색도 프롬프트의 SHOT·FRAME·LIGHT와 같게 사진에 적는다(사진이 화면의 '룩'을 정한다).
 - 한국어 sheet(제작 지시서)는 지금처럼 빠짐없이 쓴다: 대본 사실·연출 의도·앞뒤 연결·시작·끝 프레임. 줄이는 것은 영상 모델에 보내는 영어 prompt뿐이다.
 - 프롬프트 끝에는 소리 규칙 문장을 붙인다.
 
@@ -1541,8 +1579,9 @@ def shot_lint(c, covers_of=None):
     cover = str(sh.get("role") or "") == "cover"
     out = []
     lim = 1100 if cover else 1400
-    if len(p) > lim:
-        out.append(f"영어 프롬프트 {len(p)}자 — {lim}자 이하로(화면에 보이는 것·움직이는 것만)")
+    core = prompt_core(p)
+    if len(core) > lim:
+        out.append(f"영어 프롬프트 {len(core)}자(고정 문장 빼고) — {lim}자 이하로(화면에 보이는 것·움직이는 것만)")
     act = head_line(p, "ACTION")
     if len(re.findall(r"\bACTION\s*\d", p)) > 1 or len(re.findall(r"\b\d+(?:\.\d+)?\s*[-–~]\s*\d+(?:\.\d+)?\s*s\b", act)) > 1:
         out.append("ACTION을 시간 구간으로 쪼갬 — 동작 하나로(여러 비트면 쇼트를 나눠야 함)")
@@ -1563,13 +1602,53 @@ def shot_lint(c, covers_of=None):
     return out
 
 
+FG_RE = re.compile(r"(?i)\b(foreground|out-of-focus|out of focus|over[- ]the[- ]shoulder|framed (?:by|through)|through (?:the|a) (?:doorway|door|window|glass))")
+FLAT_SHOT_RE = re.compile(r"(?i)\beye[- ]level\b")
+
+
+def prompt_core(p):
+    """자동 검사용 길이: 모든 쇼트에 붙는 시리즈 고정 문장(ANATOMY 줄·소리 규칙)은 빼고 잰다."""
+    return "\n".join(ln for ln in (p or "").splitlines()
+                     if not re.match(r"\s*(ANATOMY\s*:|No background music)", ln, re.I)).strip()
+
+
+def craft_lint(cuts):
+    """씬 단위 연출 검사(명감독 연출): 전경 깊이가 있는 주 화면이 절반 미만 / 정면 눈높이 고정 쇼트 3번 연속 → 씬 첫 쇼트에 적는다."""
+    out = {}
+    by = {}
+    for c in cuts:
+        by.setdefault(inum(c.get("scene_no") or 0), []).append(c)
+    for sc, cs in by.items():
+        cs = sorted(cs, key=lambda c: inum(c.get("cut_no") or 0))
+        mains = [c for c in cs if str((shot_of(c) or {}).get("role") or "main") != "cover"]
+        if len(mains) >= 3:
+            fg = [c for c in mains if FG_RE.search(head_line(c.get("prompt") or "", "FRAME") or "")]
+            if len(fg) * 2 < len(mains):
+                out.setdefault(mains[0].get("code"), []).append(
+                    f"S#{sc} 연출: 전경 깊이가 있는 주 화면이 {len(fg)}/{len(mains)}개 — 절반 이상은 흐린 전경 사물(소품·문틀·유리) 또는 오버숄더를 FRAME과 사진에 둔다")
+        run = []
+        for c in cs:
+            sh = head_line(c.get("prompt") or "", "SHOT") or ""
+            cam = head_line(c.get("prompt") or "", "CAMERA") or ""
+            flat = bool(FLAT_SHOT_RE.search(sh)) and not re.search(r"(?i)\b(low|high)[- ]angle|over[- ]the[- ]shoulder|dutch|top[- ]down|overhead", sh) \
+                and re.search(r"(?i)static|locked", cam)
+            run = run + [c] if flat else []
+            if len(run) == 3:
+                out.setdefault(c.get("code"), []).append(
+                    f"S#{sc} 연출: 정면 눈높이 고정 쇼트가 3번 연속({', '.join(x.get('code', '')[-3:] for x in run)}) — 관계에 맞게 로우·하이 앵글, 오버숄더, 프레임 속 프레임 중 하나로 바꾼다")
+    return out
+
+
 def shots_lint(cuts):
     covers = {}
     for c in cuts:
         sh = shot_of(c) or (c.get("shot") if isinstance(c.get("shot"), dict) else {}) or {}
         if str(sh.get("role") or "") == "cover" and sh.get("over"):
             covers.setdefault(sh["over"], []).append(c.get("code"))
-    return {c.get("code"): shot_lint(c, covers) for c in cuts}
+    out = {c.get("code"): shot_lint(c, covers) for c in cuts}
+    for k, v in craft_lint(cuts).items():
+        out.setdefault(k, []).extend(v)
+    return out
 
 
 SHOT_CHECK = """
@@ -1584,6 +1663,9 @@ lint(자동 검사)가 적힌 쇼트는 반드시 고친다.
 4) 할 수 있는 동작인가: 한 손에 한 가지 일, 한 쇼트에 동작 하나, 물건 상태는 쇼트 안에서 많아야 한 번 바뀜(바뀌기 전 상태가 첫 장면), 역광 실루엣 겹침 없음.
 5) 인물 중복 위험: 화면 밖 인물의 이름·묘사가 CHARACTERS·SETTING·frame_first에 없는가(있으면 모델이 그 인물을 하나 더 그린다).
 6) 프롬프트에 화면에 안 보이는 장소·인물 묘사가 없는가, 길이(주 화면 1,300자·덮는 쇼트 1,000자 이하), ACTION이 시간 구간으로 쪼개지지 않았나.
+7) 연출(명감독 연출): 씬 plan의 vision·motif·light·open_image·close_image가 실제 쇼트에 드러나는가. 쇼트마다 sheet.purpose(왜 이 크기·각도·순간인가)가 있는가.
+   밋밋한 쇼트(정면 눈높이 고정·평평한 빛·전경 없음이 이어짐)는 구도·각도·렌즈·전경 사물·광원으로 고친다 — 동작·인원·대사·길이는 그대로.
+   전경·빛을 바꾸면 frame_first.prompt도 같게 고친다.
 고칠 때: prompt·prompt_ko·frame_first.prompt·sheet_patch(start_frame·end_frame·continuity)·staging을 함께 맞춘다.
 바꾸지 않는 것: 대사 글자, 쇼트 수, 순서, seconds, shot(role·over·at·len), reference_names.
 답: 고친 쇼트만 <json>{"cuts": [{"scene_no": 1, "cut_no": 2, "issues": ["찾은 문제(한국어)"], "prompt": "영어 전체", "prompt_ko": "한국어판 전체",
@@ -1848,6 +1930,8 @@ ANATOMY: "Each person has exactly two arms and two hands with five fingers each.
         b = sysp.find("[답 형식]", a)
         if a > 0 and b > a:
             sysp = sysp[:a] + SHOT_RULES + sysp[b:]
+        sysp = sysp.replace('"transition_in": "", "transition_out": ""}', '"transition_in": "", "transition_out": "", '
+                            '"vision": "", "motif": "", "light": "", "open_image": "", "close_image": "", "rhythm": ""}')
         sysp = sysp.replace("- 표정은 2~3초마다 바뀌도록 expression_beats를 컷 길이 전체에 빈틈없이 적는다.\n", "")
         sysp = sysp.replace("- 프롬프트: 인물 고정 묘사(바이블), 의상, 장소, 조명, 카메라, 시간대별 동작·표정(0-3s, 3-5s …), 대사(화자와 한국어 원문, 톤).\n", "")
         sysp = sysp.replace("영어 prompt는 아래 [프롬프트 꼼꼼함]의 머리말 순서 그대로 쓰되,", "영어 prompt는 아래 [쇼트 프롬프트] 머리말 순서 그대로(보이는 것과 움직이는 것만) 쓰되,")
