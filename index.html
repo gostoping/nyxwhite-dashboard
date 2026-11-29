@@ -519,7 +519,7 @@ Supabase(중앙 기록 창고)만 바라보고 일합니다.
   새 버전이 시작에 계속 실패하면 이전 버전으로 되돌립니다.
 표준 라이브러리만 씁니다. 설정은 같은 폴더의 config.json(설치할 때 자동 생성)에 있습니다.
 """
-VERSION = "1.45.0"
+VERSION = "1.46.0"
 
 import base64
 import glob
@@ -1196,6 +1196,29 @@ def guard_mine():
         raise TaskLost()
 
 
+NOTE_LOCK = threading.Lock()
+
+
+def task_note(patch, t=None):
+    """이 일(pipeline_tasks.payload)에 '어디까지 했는지'를 적는다 — 다른 컴퓨터가 이어 받으면 여기서부터 한다.
+    적었으면 True. 옛 DB(함수 없음)·인터넷 문제면 False(일은 그대로 계속)."""
+    t = t or CURRENT.get("task")
+    if not t:
+        return False
+    with NOTE_LOCK:
+        if t.get("payload") is None:
+            t["payload"] = {}
+        t["payload"].update(patch)
+        try:
+            ok = rpc("agent_task_note", p_token=TOKEN, p_id=t["id"], p_patch=patch)
+        except Exception as ex:
+            log(f"이어 하기 기록 실패(일은 계속): {str(ex)[:120]}")
+            return False
+    if ok is False:
+        raise TaskLost()
+    return True
+
+
 def progress(text):
     t = CURRENT.get("task")
     log(f"  · {text}")
@@ -1222,15 +1245,8 @@ CACHE_READ_X, CACHE_WRITE_X = 0.05, 1.25
 
 def claude(model, system, content, *, max_tokens=8000, stage="other", episode_id=None, scene_no=None, cut_code=None, note=None):
     """Claude 호출. 시스템(지침·바이블)은 캐시해서 반복 비용을 줄인다. (글, 비용기록id)를 돌려준다."""
-    key = secrets("anthropic_api_key").get("anthropic_api_key")
-    if not key:
-        raise RuntimeError("Claude API 키가 없습니다. 대시보드 설정 → API 키에서 넣어 주세요")
-    if isinstance(content, str):
-        content = [{"type": "text", "text": content}]
-    body = {"model": model, "max_tokens": max_tokens,
-            "system": [{"type": "text", "text": system, "cache_control": {"type": "ephemeral"}}],
-            "messages": [{"role": "user", "content": content}]}
-    headers = {"x-api-key": key, "anthropic-version": "2023-06-01", "content-type": "application/json"}
+    body = claude_body(model, system, content, max_tokens)
+    headers = claude_headers()
     end = time.time() + 30 * 60   # 한 번의 Claude 호출은 다시 시도까지 합쳐 최대 30분(일이 45분 한도를 넘겨 두 번 돌지 않게)
     for attempt in range(6):
         try:
@@ -1249,6 +1265,26 @@ def claude(model, system, content, *, max_tokens=8000, stage="other", episode_id
         if re.search(r"credit balance|insufficient.?(credit|balance|fund)|billing", msg or "", re.I):
             raise RuntimeError(f"Claude(Anthropic API) 잔액 부족 — 충전 필요: console.anthropic.com → Plans & Billing에서 충전한 뒤 다시 시도하세요. (원문 {code}: {msg})")
         raise RuntimeError(f"Claude 호출 실패 {code}: {msg}")
+    return claude_done(model, data, stage=stage, episode_id=episode_id, scene_no=scene_no, cut_code=cut_code, note=note)
+
+
+def claude_headers():
+    key = secrets("anthropic_api_key").get("anthropic_api_key")
+    if not key:
+        raise RuntimeError("Claude API 키가 없습니다. 대시보드 설정 → API 키에서 넣어 주세요")
+    return {"x-api-key": key, "anthropic-version": "2023-06-01", "content-type": "application/json"}
+
+
+def claude_body(model, system, content, max_tokens):
+    if isinstance(content, str):
+        content = [{"type": "text", "text": content}]
+    return {"model": model, "max_tokens": max_tokens,
+            "system": [{"type": "text", "text": system, "cache_control": {"type": "ephemeral"}}],
+            "messages": [{"role": "user", "content": content}]}
+
+
+def claude_done(model, data, *, stage="other", episode_id=None, scene_no=None, cut_code=None, note=None, batch=False):
+    """Claude 답 하나를 글로 바꾸고 비용을 기록한다(Batch로 받은 답은 반값)."""
     text = "".join(b.get("text", "") for b in data.get("content", []) if b.get("type") == "text")
     u = data.get("usage") or {}
     qty = {"input_tokens": u.get("input_tokens", 0), "output_tokens": u.get("output_tokens", 0),
@@ -1256,14 +1292,108 @@ def claude(model, system, content, *, max_tokens=8000, stage="other", episode_id
     pin, pout = price("anthropic", model, "per_1m_input_tokens"), price("anthropic", model, "per_1m_output_tokens")
     usd = None
     if pin is not None and pout is not None:
-        usd = round((qty["input_tokens"] + qty["cache_write_tokens"] * CACHE_WRITE_X + qty["cache_read_tokens"] * CACHE_READ_X) * pin / 1e6
-                    + qty["output_tokens"] * pout / 1e6, 6)
+        usd = round(((qty["input_tokens"] + qty["cache_write_tokens"] * CACHE_WRITE_X + qty["cache_read_tokens"] * CACHE_READ_X) * pin / 1e6
+                     + qty["output_tokens"] * pout / 1e6) * (BATCH_X if batch else 1), 6)
+    if batch:
+        qty["batch"] = True
     cid = log_cost(stage, "anthropic", model, qty, usd=usd, episode_id=episode_id, scene_no=scene_no, cut_id=cut_code,
-                   outcome="success", note=note, job_id=(CURRENT.get("task") or {}).get("id"))
+                   outcome="success", note=(f"{note} (Batch 반값)" if batch and note else note), job_id=(CURRENT.get("task") or {}).get("id"))
     CURRENT["last_stop"] = data.get("stop_reason")
     if data.get("stop_reason") == "max_tokens":
         log("주의: Claude 답이 길이 제한에 걸려 잘렸습니다")
     return text, cid
+
+
+# ---------------- Claude Batch(대표 요청 2026-11-29): 긴 감독 설계는 Anthropic에 맡겨 두고(반값) 결과는 아무 컴퓨터나 받는다
+# 요청과 결과는 Anthropic에 29일 보관된다 → 맡긴 컴퓨터가 꺼져도(인터넷이 끊겨도) 일은 계속 돌고, 항상 켜진 서버윈도우가 이어 받는다.
+# 기다리는 동안 컴퓨터를 붙잡지 않는다: 맡긴 번호를 일(pipeline_tasks.payload)에 적고 1분 뒤 다시 확인하도록 대기열로 돌려놓는다.
+BATCH_X = 0.5
+BATCH_URL = "https://api.anthropic.com/v1/messages/batches"
+
+
+def batch_submit(reqs):
+    """reqs = [(custom_id, body)]. Batch 번호를 돌려준다."""
+    code, d = http_json(BATCH_URL, claude_headers(), "POST",
+                        {"requests": [{"custom_id": cid, "params": body} for cid, body in reqs]}, timeout=180)
+    if code == 200 and isinstance(d, dict) and d.get("id"):
+        return d["id"]
+    msg = ((d or {}).get("error") or {}).get("message", "") if isinstance(d, dict) else str(d)[:200]
+    if re.search(r"credit balance|insufficient.?(credit|balance|fund)|billing", msg or "", re.I):
+        raise RuntimeError(f"Claude(Anthropic API) 잔액 부족 — 충전 필요: console.anthropic.com → Plans & Billing에서 충전한 뒤 다시 시도하세요. (원문 {code}: {msg})")
+    raise RuntimeError(f"Claude Batch 맡기기 실패 {code}: {msg}")
+
+
+def batch_status(bid):
+    code, d = http_json(f"{BATCH_URL}/{bid}", claude_headers(), timeout=60)
+    if code != 200 or not isinstance(d, dict):
+        raise RuntimeError(f"Claude Batch 확인 실패 {code}: {str(d)[:200]}")
+    return d
+
+
+def batch_results(d):
+    """끝난 Batch의 결과 {custom_id: result}. result = {"type": "succeeded", "message": {...}} 또는 errored·canceled·expired."""
+    url = d.get("results_url") or f"{BATCH_URL}/{d['id']}/results"
+    req = urllib.request.Request(url, headers=claude_headers())
+    with urllib.request.urlopen(req, timeout=300) as r:
+        raw = r.read().decode("utf-8", "replace")
+    out = {}
+    for line in raw.splitlines():
+        line = line.strip()
+        if not line:
+            continue
+        try:
+            x = json.loads(line)
+        except ValueError:
+            continue
+        out[x.get("custom_id")] = x.get("result") or {}
+    return out
+
+
+def batch_error(res):
+    """실패한 Batch 결과의 이유 한 줄(잔액 부족이면 바로 멈춤)."""
+    e = res.get("error") or {}
+    e = e.get("error") if isinstance(e.get("error"), dict) else e
+    msg = f"{res.get('type')}: {(e or {}).get('type', '')} {(e or {}).get('message', '')}".strip()
+    if re.search(r"credit balance|insufficient.?(credit|balance|fund)|billing", msg, re.I):
+        raise RuntimeError(f"Claude(Anthropic API) 잔액 부족 — 충전 필요: console.anthropic.com → Plans & Billing에서 충전한 뒤 다시 시도하세요. (원문: {msg[:200]})")
+    return msg
+
+
+def batch_step(slot, reqs, label, wait=60):
+    """이 일의 Claude 요청 묶음을 Batch로 맡기고, 끝났으면 결과 {custom_id: result}를 돌려준다.
+    아직이면 Retry로 대기열에 돌려놓는다(컴퓨터를 붙잡지 않음, 다음 확인은 아무 컴퓨터나).
+    맡긴 번호를 일에 적지 못하면(옛 DB) 이 컴퓨터가 끝까지 기다린다(다시 맡기면 비용이 두 번 드니까)."""
+    t = CURRENT.get("task") or {}
+    p = t.setdefault("payload", {}) if t else {}
+    if p is None:
+        p = t["payload"] = {}
+    keys = [cid for cid, _ in reqs]
+    bt = p.get(slot) if isinstance(p.get(slot), dict) else None
+    saved = bool(bt and bt.get("id") and bt.get("keys") == keys)
+    if not saved:
+        bid = batch_submit(reqs)
+        bt = {"id": bid, "keys": keys, "at": int(time.time())}
+        saved = task_note({slot: bt})
+        log(f"{label}: 요청 {len(keys)}개를 Anthropic Batch에 맡김({bid}, 반값)" + ("" if saved else " — 번호를 일에 적지 못해 이 컴퓨터가 끝까지 기다립니다"))
+        if saved:
+            raise Retry(wait, f"{label}: Anthropic에 맡김(Batch·반값) — 결과가 나오면 아무 컴퓨터나 이어 받습니다(이 컴퓨터가 꺼져도 계속 돎)")
+    while True:
+        try:
+            d = batch_status(bt["id"])
+        except Exception as ex:
+            if saved:
+                raise Retry(wait, f"{label}: Batch 확인이 잠시 안 됨({str(ex)[:60]}) — 1분 뒤 다시 확인")
+            raise
+        if d.get("processing_status") == "ended":
+            return batch_results(d)
+        rc = d.get("request_counts") or {}
+        fin = sum(int(rc.get(k) or 0) for k in ("succeeded", "errored", "canceled", "expired"))
+        mins = max(0, int((time.time() - (bt.get("at") or time.time())) / 60))
+        msg = f"{label}: Anthropic Batch 처리 중 — {fin}/{len(keys)}개 끝남({mins}분째, 반값). 이 컴퓨터가 꺼져도 계속 돌고 아무 컴퓨터나 결과를 받습니다"
+        if saved:
+            raise Retry(wait, msg)
+        progress(msg)
+        time.sleep(30)
 
 
 def pick_json(text, tag="json"):
@@ -1734,7 +1864,12 @@ SHOT_RULES = """[쇼트 방식 — 이 화는 쇼트 중심으로 만든다(대�
   내레이션 동안의 화면은 넓은 화면·동작 쇼트로 설계하고, 그 쇼트 seconds는 내레이션 길이(한국어 초당 약 6자 + 1초)보다 길게(최대 15초). 대사 한 글자도 바꾸지 않는다.
 - 씬 길이 = 주 화면 쇼트 seconds의 합(덮는 쇼트는 길이에 더해지지 않는다).
 - staging.connect에는 '어디서 화면이 바뀌는지'를 적는다(예: "린 대사 '왜 그랬어' 직후 탄의 반응 쇼트로 2초 덮기").
-- 답이 길어지지 않게: 덮는 쇼트의 sheet는 purpose·characters·action·emotion·shot·angle·quality_check만 한 줄씩(나머지 칸은 빼도 된다). director_note는 짧게.
+- 답이 길어지지 않게: 덮는 쇼트의 sheet는 purpose·characters·action·emotion·shot·angle·quality_check만 한 줄씩(나머지 칸은 빼도 된다). director_note는 한 줄.
+- 덮는 쇼트는 4초짜리 말 없는 한 장면이다 → 짧게 쓴다(비용·시간 절약, 화질과 무관):
+  · 영어 prompt는 900자 안팎(최대 1,200자). 머리말(SHOT·CAMERA·FRAME·LIGHT·CHARACTERS·BODY·HANDS·ACTION·DIALOGUE·CONTINUITY)은 모두 넣되 줄마다 한 문장.
+    CHARACTERS는 화면에 보이는 인물·부분만(반응 CU면 얼굴·머리·보이는 옷깃까지, 손·소품 인서트면 손·소매·그 물건만). ACTION은 구간 나누지 말고 한 동작 한 줄.
+  · prompt_ko는 300자 안팎, expression_beats는 한 줄, 장면 사진 설명(frame_first)도 두세 문장.
+  · 같은 씬 주 화면에서 이미 정한 의상·빛·공간은 다시 길게 풀지 말고 "same wardrobe/light as E01-S02-C01"처럼 짧게 이어 받는다(바이블 고정 묘사의 핵심 단어는 남긴다).
 
 """
 
@@ -1794,7 +1929,7 @@ def missing_heads(prompt):
     return [h for h in PROMPT_HEADS if not re.search(rf"(?mi)^\s*{h}\S*\s*[:：]" if h != "ACTION" else r"(?mi)^\s*ACTION[^:\n]*:", p)]
 
 
-def continuity_pass(ctx, ep, epno, cuts, all_sc, dmodel):
+def continuity_pass(ctx, ep, epno, cuts, all_sc, dmodel, batch=False):
     """기본 단계(감수 설정과 상관없이 항상): 화 처음부터 끝까지 컷을 순서대로 이어 보며
     ① 컷과 컷(씬과 씬 경계 포함)이 자연스럽게 이어지게 시작·끝 자세·시선·동선·카메라를 맞추고
     ② 프롬프트 머리말(SHOT·CAMERA·FRAME·LIGHT·CHARACTERS·BODY·HANDS·ACTION·CONTINUITY)을 빠짐없이 자세히 채운다(손·발·몸 방향, 줌·무빙).
@@ -1811,29 +1946,59 @@ def continuity_pass(ctx, ep, epno, cuts, all_sc, dmodel):
 - 디테일: 모든 컷의 영어 프롬프트에 SHOT, CAMERA(무빙·줌의 종류·방향·속도·구간), FRAME, LIGHT, CHARACTERS, BODY(가슴·골반·다리·발 방향을 같게, 무게중심·발 위치),
   HANDS(왼손·오른손 따로), ACTION 구간별(손·발·몸 움직임), DIALOGUE(대사 있으면), CONTINUITY 줄이 있어야 한다. 빠진 줄은 채우고, 막연한 줄은 구체적으로.
 - 바꾸지 않는 것: 대사 글자, 컷 수, 컷 순서, seconds, reference_names, 장면의 뜻.
+- 덮는 쇼트(shot.role "cover", 4초·무대사)는 짧게 둔다: 빠진 머리말만 한 문장으로 채우고, 영어 prompt 1,200자를 넘기지 않는다. 고칠 게 없으면 돌려주지 않는다.
 - prompt를 고쳤으면 prompt_ko도 같은 내용으로 고친다.
 답: 고친 컷만 <json>{"cuts": [{"scene_no": 1, "cut_no": 2, "prompt": "영어 전체", "prompt_ko": "한국어판 전체", "continue_prev": true,
  "staging": {"composition": "", "lighting": "", "blocking": "", "connect": ""}}]}</json>"""
     view = lambda c: {k: c.get(k) for k in ("scene_no", "cut_no", "seconds", "summary", "dialogue", "emotion", "camera", "staging", "continue_prev", "prompt", "scene_plan", "shot") if c.get(k) is not None}
     win, changed = 5, 0
-    starts = list(range(0, len(order), win - 1))
-    def do(i0):
+    starts = [i0 for i0 in range(0, len(order), win - 1) if not (i0 and len(order[i0:i0 + win]) < 2)]
+
+    def ask_text(i0, attempt=0):
         part = order[i0:i0 + win]
-        if i0 and len(part) < 2:
-            return {}
         scs = {inum(c.get("scene_no") or 0) for c in part}
         src = "\n\n".join(b for n, _, b in all_sc if n in scs)
-        text = ""
+        return (f"{epno}화 컷 {i0 + 1}~{i0 + len(part)}번째(순서대로)\n" + json.dumps([view(c) for c in part], ensure_ascii=False)
+                + f"\n\n[대본(이 컷들의 씬)]\n{src[:20000]}" + ("\n\n[중요] 설명 없이 <json>{\"cuts\": [...]}</json> 하나만." if attempt else ""))
+
+    def read(text):
+        d = safe_json(text)
+        if isinstance(d.get("cuts"), list):
+            return {(inum(x.get("scene_no") or 0), inum(x.get("cut_no") or 0)): x for x in d["cuts"] if isinstance(x, dict) and x.get("prompt")}
+        return None
+
+    def do(i0):
+        part = order[i0:i0 + win]
         for attempt in range(2):
-            text, _ = claude(dmodel, system, f"{epno}화 컷 {i0 + 1}~{i0 + len(part)}번째(순서대로)\n" + json.dumps([view(c) for c in part], ensure_ascii=False)
-                             + f"\n\n[대본(이 컷들의 씬)]\n{src[:20000]}" + ("\n\n[중요] 설명 없이 <json>{\"cuts\": [...]}</json> 하나만." if attempt else ""),
-                             max_tokens=64000, stage="cut_card", episode_id=ep, note=f"감독 연결·디테일 다듬기 {i0 + 1}~{i0 + len(part)}")
-            d = safe_json(text)
-            if isinstance(d.get("cuts"), list):
-                return {(inum(x.get("scene_no") or 0), inum(x.get("cut_no") or 0)): x for x in d["cuts"] if isinstance(x, dict) and x.get("prompt")}
+            text, _ = claude(dmodel, system, ask_text(i0, attempt), max_tokens=64000, stage="cut_card", episode_id=ep,
+                             note=f"감독 연결·디테일 다듬기 {i0 + 1}~{i0 + len(part)}")
+            r = read(text)
+            if r is not None:
+                return r
         return {}
-    progress(f"감독이 {epno}화 컷 {len(order)}개를 처음부터 끝까지 이어 보며 연결·손발·몸·카메라 무빙을 다듬는 중")
-    for r in parallel([(lambda i0=i0: do(i0)) for i0 in starts], workers=min(4, len(starts))):
+    got = {}
+    if batch and starts:   # Batch로(반값). 받지 못한 구간만 바로 다시
+        res = batch_step("_batch_cont", [(f"c{i0}", claude_body(dmodel, system, ask_text(i0), 64000)) for i0 in starts],
+                         f"감독 {epno}화 컷 {len(order)}개 연결·디테일 다듬기")
+        for i0 in starts:
+            r = res.get(f"c{i0}") or {"type": "missing"}
+            if r.get("type") == "succeeded":
+                text, _ = claude_done(dmodel, r.get("message") or {}, stage="cut_card", episode_id=ep,
+                                      note=f"감독 연결·디테일 다듬기 {i0 + 1}~{i0 + len(order[i0:i0 + win])}", batch=True)
+                x = read(text)
+                if x is not None:
+                    got[i0] = x
+            else:
+                log(f"연결·디테일 다듬기 {i0 + 1}번째부터: Batch에서 답을 받지 못함({batch_error(r)}) → 바로 다시")
+    redo = [i0 for i0 in starts if i0 not in got]
+    if redo:
+        progress(f"감독이 {epno}화 컷 {len(order)}개를 처음부터 끝까지 이어 보며 연결·손발·몸·카메라 무빙을 다듬는 중")
+        for i0, r in zip(redo, parallel([(lambda i0=i0: do(i0)) for i0 in redo], workers=min(4, len(redo)))):
+            if isinstance(r, (TaskLost, Retry)):
+                raise r
+            got[i0] = r
+    for i0 in starts:
+        r = got.get(i0)
         if isinstance(r, Exception) or not r:
             continue
         for c in order:
@@ -1976,7 +2141,9 @@ CAMERA: 카메라 움직임과 줌을 반드시 구체적으로 — 종류(stati
         방향, 속도, 몇 초부터 몇 초까지, 시작·끝 프레이밍(예: "slow push-in from medium shot to close-up, 0-5s, very smooth, no shake"). 움직임은 한 가지만
 FRAME: 화면에 보이는 사람 수를 숫자로("Exactly 2 people in frame") + 각 인물의 위치(left third / right third / center, 앞·뒤)와 얼굴 방향
 LIGHT: 빛이 들어오는 방향·시간대·색(씬 안에서 같은 방향 유지)
-CHARACTERS: 바이블 고정 묘사(얼굴·머리·의상) — 인물마다
+CHARACTERS: 바이블 고정 묘사(얼굴·머리·의상) — 인물마다. 화면에 보이는 부분만 적는다: 얼굴·바스트(CU·MCU) 컷에는 체형 묘사
+        (허리·배·엉덩이·허벅지·다리·팔 굵기·이중턱·몸무게 등)를 넣지 않는다 — 몸매 묘사가 많으면 영상 안전 검사(nsfw)에 걸려 차단된다(1화 시범에서 실제로 차단).
+        입술·피부·몸을 강조하는 표현도 쓰지 않는다. 체형이 이야기의 핵심인 넓은 화면에서만 "heavier build"처럼 짧고 중립적으로
 BODY: 인물마다 몸 전체 자세 — 가슴·골반·다리·발이 향하는 방향(서로 같게, 몸을 돌릴 때는 어깨·골반·발이 함께 돈다), 서 있는지 앉아 있는지,
       무게중심, 두 발의 위치(바닥에 붙어 있음), 걷는다면 어느 방향으로 몇 걸음
 HANDS: 인물마다 왼손·오른손을 따로 — 무엇을 하는지·무엇을 들고 있는지·어디에 있는지(빈손이면 "left hand relaxed at side")
@@ -2229,7 +2396,7 @@ def t_director(t):
 [이 화 전체 씬 목록(흐름 참고)]
 {heads or '-'}"""
 
-    def ask(group, tight=False):
+    def ask_user(group, tight=False):
         nos = [n for n, _, _ in group]
         i0 = next((i for i, s in enumerate(all_sc) if s is group[0]), 0)
         prev = all_sc[i0 - 1][2] if i0 > 0 else ""
@@ -2248,9 +2415,9 @@ JSON 최상위에 "end_state"도 함께 준다: 이 씬들이 끝났을 때 주�
 {chr(10).join(b for _, _, b in group)}"""
         if tight:
             user += "\n\n[중요] 지난번 답이 너무 길어 잘렸거나 형식이 깨졌다. 설명 없이 <json>{\"cuts\": [...], \"end_state\": [...]}</json> 하나만. 프롬프트·메모는 짧고 핵심만."
-        progress(f"감독이 {epno}화 {label}을(를) 컷으로 나누는 중")
-        text, _ = claude(dmodel, director_system(ctx), user, max_tokens=64000, stage="cut_card", episode_id=ep,
-                         note=f"감독 컷 설계 {label}")
+        return user, label, nos
+
+    def ask_parse(text, stop, nos):
         d = safe_json(text)
         cuts = [c for c in (d.get("cuts") or []) if isinstance(c, dict)]
         if nos != [0]:
@@ -2258,13 +2425,20 @@ JSON 최상위에 "end_state"도 함께 준다: 이 씬들이 끝났을 때 주�
         attach_scene_plans(cuts, d.get("scenes"))
         if cuts:
             return cuts, d.get("end_state") or [], None
-        if CURRENT.get("last_stop") == "max_tokens":
+        if stop == "max_tokens":
             why = "감독 답이 길이 제한에 걸려 중간에 잘렸습니다(이 씬의 컷 설계가 너무 길어짐)"
         elif not d:
             why = f"감독이 정해진 형식(JSON) 대신 다른 답을 했습니다. 감독 답 앞부분(대본 아님): {text.strip()[:120]!r}"
         else:
             why = "감독 답에 이 씬의 컷이 비어 있었습니다(씬 번호를 다르게 적었을 수 있음)"
         return [], [], why
+
+    def ask(group, tight=False):
+        user, label, nos = ask_user(group, tight)
+        progress(f"감독이 {epno}화 {label}을(를) 컷으로 나누는 중")
+        text, _ = claude(dmodel, director_system(ctx), user, max_tokens=64000, stage="cut_card", episode_id=ep,
+                         note=f"감독 컷 설계 {label}")
+        return ask_parse(text, CURRENT.get("last_stop"), nos)
 
     def one_scene(one):   # 씬 하나로 다시, 그래도 안 되면 더 짧게 한 번 더
         cs1, es1, why1 = ask([one])
@@ -2276,15 +2450,22 @@ JSON 최상위에 "end_state"도 함께 준다: 이 씬들이 끝났을 때 주�
         return [], [], (n, "길이 제한" in (why1 or ""), f"{epno}화 {h.split('|')[0].strip() or f'S#{n}'} 「{h.split('|')[2].strip() if h.count('|') >= 2 else h}」"
                         f"(첫 줄: {first_line_of(b) or '-'}) — 원인: {why1}. 씬 하나로 줄여 두 번 더 시도했지만 같았습니다.")
 
-    def design_group(g):   # 묶음 설계 → 실패하면 그 묶음의 씬들을 동시에(예전엔 하나씩 차례로) 다시
-        try:
-            cs, es, why = ask(g)
-        except Exception as ex:
-            cs, es, why = [], [], f"감독 요청 오류: {ex}"
+    def design_group(g, first=None):   # 묶음 설계 → 실패하면 그 묶음의 씬들을 동시에(예전엔 하나씩 차례로) 다시. first = Batch에서 받은 첫 결과
+        if first is not None:
+            cs, es, why = first
+        else:
+            try:
+                cs, es, why = ask(g)
+            except (TaskLost, Retry):
+                raise
+            except Exception as ex:
+                cs, es, why = [], [], f"감독 요청 오류: {ex}"
         if cs:
             return cs, es, []
         out_c, out_e, out_f = [], [], []
         for r, one in zip(parallel([(lambda one=one: one_scene(one)) for one in g], workers=len(g)), g):
+            if isinstance(r, (TaskLost, Retry)):
+                raise r
             if isinstance(r, Exception):
                 n, h, _b = one
                 out_f.append((n, False, f"{epno}화 S#{n} — 원인: 감독 요청 오류: {r}"))
@@ -2297,13 +2478,56 @@ JSON 최상위에 "end_state"도 함께 준다: 이 씬들이 끝났을 때 주�
 
     cuts, end_state, failed = [], [], []
     groups = scene_groups(todo, max_n=1 if shot_mode(ctx, ep) else 2)   # 컷마다 한국어 제작 지시서가 붙어 답이 길어짐 → 묶음을 작게(동시에 설계). 쇼트 방식은 쇼트가 많아 씬 하나씩
-    progress(f"감독이 {epno}화 씬 묶음 {len(groups)}개를 동시에 설계하는 중")
-    for g, r in zip(groups, parallel([(lambda g=g: design_group(g)) for g in groups], workers=min(8, max(1, len(groups))))):
-        if isinstance(r, Exception):
-            for n, h, _b in g:
-                failed.append((n, False, f"{epno}화 S#{n} — 원인: 감독 요청 오류: {r}"))
-            continue
-        cuts += r[0]; end_state += r[1]; failed += r[2]
+    gkey = lambda g: "d" + "_".join(str(n) for n, _, _ in g)   # Batch custom_id(영문·숫자·_ 만)이자 이어 하기 이름
+    # 씬 묶음 하나가 끝나면 바로 일에 적는다: 컴퓨터가 꺼져 다른 컴퓨터가 이어 받아도 끝난 묶음은 다시 설계하지 않는다(비용 두 번 방지)
+    ck = dict(p.get("_design") or {}) if isinstance(p.get("_design"), dict) else {}
+
+    def keep(g, r):
+        if any("잔액 부족" in x for _, _, x in r[2]):   # 충전 뒤 다시 할 수 있게 적지 않는다
+            return
+        ck[gkey(g)] = {"c": r[0], "e": r[1], "f": [list(x) for x in r[2]]}
+        task_note({"_design": dict(ck)})
+    left = [g for g in groups if gkey(g) not in ck]
+    if ck and len(left) < len(groups):
+        log(f"이어 하기: {epno}화 씬 묶음 {len(groups) - len(left)}개는 이미 설계됨 → 남은 {len(left)}개만 설계")
+    firsts = {}
+    if left and setting(ctx, "generation", "claude_batch", True):
+        # 감독 설계는 Anthropic Batch로(반값). 맡긴 뒤 이 컴퓨터는 놓아주고, 결과가 나오면 아무 컴퓨터나 이어 받는다
+        res = batch_step("_batch_design", [(gkey(g), claude_body(dmodel, director_system(ctx), ask_user(g)[0], 64000)) for g in left],
+                         f"감독 {epno}화 씬 묶음 {len(left)}개 컷 설계")
+        for g in left:
+            r = res.get(gkey(g)) or {"type": "missing"}
+            _u, label, nos = ask_user(g)
+            if r.get("type") == "succeeded":
+                msg = r.get("message") or {}
+                text, _ = claude_done(dmodel, msg, stage="cut_card", episode_id=ep, note=f"감독 컷 설계 {label}", batch=True)
+                first = ask_parse(text, msg.get("stop_reason"), nos)
+            else:
+                first = ([], [], f"Batch에서 답을 받지 못함({batch_error(r)})")
+            if first[0]:
+                keep(g, (first[0], first[1], []))
+            else:
+                firsts[gkey(g)] = first
+        left = [g for g in left if gkey(g) in firsts]
+        if left:
+            log(f"Batch에서 설계가 안 된 씬 묶음 {len(left)}개는 바로 다시 설계(스트리밍): " + "; ".join(f"{gkey(g)} {firsts[gkey(g)][2][:80]}" for g in left))
+    if left:
+        progress(f"감독이 {epno}화 씬 묶음 {len(left)}개를 동시에 설계하는 중")
+
+        def run_g(g):
+            r = design_group(g, firsts.get(gkey(g)))
+            keep(g, r)
+            return r
+        for g, r in zip(left, parallel([(lambda g=g: run_g(g)) for g in left], workers=min(8, max(1, len(left))))):
+            if isinstance(r, (TaskLost, Retry)):
+                raise r
+            if isinstance(r, Exception):
+                for n, h, _b in g:
+                    failed.append((n, False, f"{epno}화 S#{n} — 원인: 감독 요청 오류: {r}"))
+    for g in groups:
+        r = ck.get(gkey(g))
+        if r:
+            cuts += r.get("c") or []; end_state += r.get("e") or []; failed += [tuple(x) for x in r.get("f") or []]
     # 실패 처리: 씬 나누기는 설계 전에 작가실이 끝냈다(긴 씬은 먼저 나눔) → 감독은 작가실에 나누기를 요청하지 않고, 실패한 씬만 한 번 더(짧게) 시도한다
     bal = next((x for _, _, x in failed if "잔액 부족" in x), None)
     if bal:   # 잔액이 없으면 다시 시도해도 같다: 씬별 재시도 없이 바로 '충전 필요'로 끝낸다
@@ -2390,8 +2614,11 @@ JSON 최상위에 "end_state"도 함께 준다: 이 씬들이 끝났을 때 주�
             if (inum(c["scene_no"]), inum(c["cut_no"])) in fixed else c for c in cuts]   # 고친 컷도 번호·코드는 그대로
     # 기본: 화 처음부터 끝까지 컷 연결·손발·몸·카메라 무빙 디테일 다듬기(감수 설정과 상관없이 항상)
     try:
-        nfix = continuity_pass(ctx, ep, epno, cuts, all_sc, setting(ctx, "generation", "claude_detailer", "claude-sonnet-5-5"))
+        nfix = continuity_pass(ctx, ep, epno, cuts, all_sc, setting(ctx, "generation", "claude_detailer", "claude-sonnet-5-5"),
+                               batch=bool(setting(ctx, "generation", "claude_batch", True)) and not auto_rv)
         log(f"연결·디테일 다듬기: 컷 {nfix}개 보강")
+    except (TaskLost, Retry):
+        raise
     except Exception as ex:
         log(f"연결·디테일 다듬기 실패(설계는 저장): {ex}")
     by_scene = {}
@@ -11091,12 +11318,44 @@ async function viewProduction(main) {
   }, 8000);
 }
 
+// 제작 탭: 이 화에 실제로 든 비용을 단계별로(대표 요청 2026-11-29 — 어디서 돈이 드는지·버려진 비용이 얼마인지 바로 보이게)
+const COST_STEPS = [
+  ['작가실', c => c.stage === 'script_revision' || /^작가실/.test(c.note || '')],
+  ['감독 컷 설계', c => /감독 컷 설계/.test(c.note || '')],
+  ['연결·디테일 다듬기', c => /연결·디테일/.test(c.note || '')],
+  ['감독 수정·감수', c => c.stage === 'cut_card' || /감수|감독/.test(c.note || '')],
+  ['장면 사진', c => c.stage === 'keyframe'],
+  ['영상 생성', c => c.stage === 'video'],
+  ['목소리·음악', c => c.provider === 'elevenlabs' || ['audio', 'bgm', 'voice'].includes(c.stage)],
+  ['기타', () => true],
+];
+function prodCostBox(rows, rate) {
+  if (!rows.length) return '';
+  const g = COST_STEPS.map(([t]) => ({ t, n: 0, usd: 0, lost: 0, nLost: 0, batch: 0 }));
+  for (const c of rows) {
+    const i = COST_STEPS.findIndex(([, f]) => f(c)); const a = g[i]; const u = Number(c.usd || 0);
+    a.n++; a.usd += u;
+    if (c.outcome === 'failed') { a.lost += u; a.nLost++; }
+    if (c.qty?.batch) a.batch++;
+  }
+  const rowsOn = g.filter(a => a.n);
+  const total = rowsOn.reduce((s, a) => s + a.usd, 0), lost = rowsOn.reduce((s, a) => s + a.lost, 0);
+  const nBatch = rowsOn.reduce((s, a) => s + a.batch, 0);
+  const top = [...rowsOn].sort((a, b) => b.usd - a.usd).slice(0, 3).map(a => `${a.t} ${usdKrw(a.usd, rate)}`).join(' · ');
+  return `<details class="srbox costbox"><summary><b>이 화 실제 비용</b> ${pill(usdKrw(total, rate), 'accent')} <span class="quiet">${esc(top)}${lost ? ` · 실패로 버려진 비용 ${usdKrw(lost, rate)}` : ''}</span></summary>
+    <table style="margin-top:6px"><tr><th>단계</th><th>건수</th><th>비용</th><th>실패로 버려짐</th><th>반값(Batch)</th></tr>
+    ${rowsOn.map(a => `<tr><td>${esc(a.t)}</td><td>${a.n}</td><td>${usdKrw(a.usd, rate)} <span class="quiet">$${a.usd.toFixed(2)}</span></td>
+      <td>${a.nLost ? `${a.nLost}건 · ${usdKrw(a.lost, rate)}` : '<span class="quiet">-</span>'}</td><td>${a.batch ? `${a.batch}건` : '<span class="quiet">-</span>'}</td></tr>`).join('')}
+    <tr><td><b>합계</b></td><td>${rows.length}</td><td><b>${usdKrw(total, rate)}</b> <span class="quiet">$${total.toFixed(2)}</span></td><td>${lost ? usdKrw(lost, rate) : '-'}</td><td>${nBatch ? `${nBatch}건` : '-'}</td></tr></table>
+    <div class="quiet" style="margin-top:4px;font-size:12.5px">이 화에 기록된 모든 시도(다시 설계·다시 생성 포함)의 합입니다. 감독 설계·연결 다듬기는 Anthropic Batch로 맡겨 반값이고, 맡긴 컴퓨터가 꺼져도 다른 컴퓨터가 결과를 이어 받습니다.</div></details>`;
+}
+
 async function renderProduction(ep, quietRefresh = false) {
   const pane = $('#prodPane'); if (!pane || !ep) return;
   const seq = S.prodSeq = (S.prodSeq || 0) + 1;   // 늦게 끝난 옛 그리기가 새 화면을 덮어쓰지 않게
   const open = new Set([...pane.querySelectorAll('details[data-scene][open]')].map(d => d.dataset.scene));
   { const sp0 = pane.querySelector('#pScript'); if (sp0) S.flowSpTop = sp0.scrollTop; }
-  const [versions, cuts, tasks, pkgs, props, agents, costSet, gen] = await Promise.all([
+  const [versions, cuts, tasks, pkgs, props, agents, costSet, gen, costRows] = await Promise.all([
     q(S.sb.from('script_versions').select('id,status,version_no,created_at,note').eq('episode_id', ep.id).order('created_at', { ascending: false })),
     q(S.sb.from('production_cuts').select('*').eq('episode_id', ep.id).order('scene_no').order('cut_no')),
     q(S.sb.from('pipeline_tasks').select('id,kind,status,progress,progress_log,result,error,scene_no,cut_id,take_id,payload,platform,series_id,episode_id,created_at,started_at,finished_at,devices(name)').eq('episode_id', ep.id).order('created_at', { ascending: false }).limit(40))
@@ -11106,6 +11365,7 @@ async function renderProduction(ep, quietRefresh = false) {
     agentRows(),
     q(S.sb.from('cost_settings').select('krw_per_usd').eq('id', 1).maybeSingle()),
     q(S.sb.from('app_settings').select('key,value').in('key', ['generation', 'storage', 'shot_mode'])),
+    q(S.sb.from('cost_events').select('stage,provider,usd,note,outcome,qty').eq('episode_id', ep.id).limit(5000)).catch(() => []),
   ]);
   const rate = costSet?.krw_per_usd || 1340; S.prodRate = rate; S.prodCuts = cuts;
   S.shotEps = ((gen.find(r => r.key === 'shot_mode') || {}).value || {}).episodes || [];
@@ -11214,6 +11474,7 @@ async function renderProduction(ep, quietRefresh = false) {
   const others = ['wr', 'scr', 'ap', 'ed'].filter(k => k !== next.k && !(apInNext && k === 'ap')).map(k => B[k](false)).join('')
     + (more.length ? `<details class="cmore pmore"><summary title="자주 쓰지 않는 것">⋯</summary><div>${more.join('')}</div></details>` : '');
 
+  const costBox = prodCostBox(costRows || [], rate);
   pane.innerHTML = `
   ${stale.length ? `<div class="msg warn"><b>PPL 수정 전에 만든 컷 ${stale.length}개</b> — ${[...new Set(stale.map(c => c.scene_no))].map(s => 'S' + s).join(', ')}에 PPL이 들어갔지만 이 컷들은 그 전에 설계·생성됐습니다(비용 때문에 자동으로 다시 만들지 않음).
     PPL 수정본을 확정했다면 해당 씬을 다시 설계하세요: ${[...new Set(stale.map(c => c.scene_no))].map(s => `<button class="btn small" data-pplredo="${s}">S${s} PPL 반영해 다시 설계</button>`).join(' ')}</div>` : ''}
@@ -11232,6 +11493,7 @@ async function renderProduction(ep, quietRefresh = false) {
     <div class="row" style="margin-top:10px;gap:6px">${others}
       <span class="quiet" style="margin-left:auto;font-size:12.5px">${G.generation?.video_model === 'kling-4.0' ? 'Kling 4.0' : 'Seedance 2.5'} · 대사 ${G.generation?.dialogue_tool === 'elevenlabs' ? 'ElevenLabs' : 'Higgsfield'} · ${esc(G.generation?.resolution || '480p')} · ${esc(G.generation?.aspect_ratio || '9:16')}
         · 보관 ${hasWin ? '집 PC(OneDrive)' : '<b>집 PC 에이전트 미설치</b>'} · <a href="#settings" id="pSet">바꾸기</a></span></div>
+    ${costBox}
     ${srTask && (srRes || srTask.status === 'failed' || srBusy) ? `<details class="srbox" ${srRes?.verdict === 'fix' ? 'open' : ''}><summary><b>대본 감수</b> ${srBusy ? '<span class="spin"></span> 대본감수자가 원고·정리본을 대조하는 중'
       : srTask.status === 'failed' ? pill('실패', 'bad') + ' ' + esc(srTask.error || '')
       : srAp ? (srAp.st === 'run' ? `<span class="spin"></span> ${pill('반영 중', 'warn')} <span class="quiet">${esc(srAp.msg)}</span>` : srAp.st === 'done' ? `${pill(`반영 완료 · ${srRes.issues.length}건`, 'good')} <span class="quiet">고친 정리본이 확정됐고 감독이 컷을 다시 설계했습니다</span>
