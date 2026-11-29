@@ -400,6 +400,10 @@
   .ed-voice.moved { background: rgba(43,89,195,.22); border-color: var(--accent); color: var(--accent); }
   .ed-music { background: rgba(183,121,31,.22); border: 1px solid var(--warn); color: var(--warn); }
   .ed-subb { background: var(--panel); border: 1px solid var(--line); color: var(--ink); }
+  .ed-track > div.ed-prompt { background: rgba(43,89,195,.07); border: 1px dashed var(--accent); color: var(--ink); cursor: pointer; }
+  .ed-track > div.ed-prompt:hover { background: rgba(43,89,195,.16); }
+  .ed-track > div.ed-prompt.busy { border-style: solid; background: rgba(183,121,31,.14); border-color: var(--warn); }
+  .ed-cover .pbtn { position: absolute; right: 4px; bottom: 2px; font-size: 13px; line-height: 1; cursor: pointer; background: rgba(255,255,255,.85); border-radius: 4px; padding: 1px 3px; z-index: 2; }
   .ed-cover { background: #5b3b8a center / cover no-repeat; color: #fff; border: 1px solid #8a63c9; }
   .ed-cover span { background: rgba(0,0,0,.55); border-radius: 4px; margin: 0 6px; padding: 1px 6px !important; display: flex; gap: 6px; }
   .ed-vo { background: rgba(138,99,201,.18); border: 1px solid #8a63c9; color: #6b45a8; }
@@ -12933,7 +12937,7 @@ async function viewEdit(main) {
 
 async function edLoad() {
   const [cuts, proj] = await Promise.all([
-    q(S.sb.from('production_cuts').select('id,code,scene_no,cut_no,seconds,status,best_take_id,dialogue,summary,scene_heading,est_usd,staging').eq('episode_id', ED.ep.id).order('scene_no').order('cut_no')),
+    q(S.sb.from('production_cuts').select('id,episode_id,code,scene_no,cut_no,seconds,status,best_take_id,dialogue,summary,scene_heading,est_usd,staging,prompt,prompt_ko').eq('episode_id', ED.ep.id).order('scene_no').order('cut_no')),
     q(S.sb.from('edit_projects').select('*').eq('episode_id', ED.ep.id).maybeSingle()),
   ]);
   ED.cuts = cuts;
@@ -12943,7 +12947,7 @@ async function edLoad() {
   // 다른 화에서 가져온 컷(모든 화 이어 붙이기 등)도 보이게
   const other = [...new Set((ED.tl.clips || []).map(c => c.cut_id).filter(id => id && !cuts.some(x => x.id === id)))];
   if (other.length) {
-    const oc = await q(S.sb.from('production_cuts').select('id,episode_id,code,scene_no,cut_no,seconds,status,best_take_id,dialogue,summary,scene_heading,est_usd,staging').in('id', other));
+    const oc = await q(S.sb.from('production_cuts').select('id,episode_id,code,scene_no,cut_no,seconds,status,best_take_id,dialogue,summary,scene_heading,est_usd,staging,prompt,prompt_ko').in('id', other));
     const ot = await q(S.sb.from('production_takes').select('id,cut_id,take_no,status,verdict,score,seconds,files,remote_url').in('cut_id', other));
     ED.cuts.push(...oc); ot.forEach(t => { ED.takes[t.id] = t; });
   }
@@ -13241,12 +13245,13 @@ function edRender() {
     <div id="eFlowBox"></div>
     <div class="ed-tl" id="eTl" style="--th:${ED.th || 46}px">
       <div class="ed-lanes">
-        <div class="ed-lane-h">시간</div>${edShotTl() ? '<div class="ed-lane-h" title="덮는 쇼트: 아래 주 화면의 소리는 그대로 두고 화면만 잠깐 바꿉니다">덮기</div>' : ''}<div class="ed-lane-h">영상</div><div class="ed-lane-h">대사</div>${edShotTl() ? '<div class="ed-lane-h">내레이션</div>' : ''}<div class="ed-lane-h">음악</div><div class="ed-lane-h">자막</div>
+        <div class="ed-lane-h">시간</div>${edShotTl() ? '<div class="ed-lane-h" title="덮는 쇼트: 아래 주 화면의 소리는 그대로 두고 화면만 잠깐 바꿉니다">덮기</div>' : ''}<div class="ed-lane-h">영상</div><div class="ed-lane-h" title="컷의 프롬프트 — 누르면 제작 탭과 같은 프롬프트 창이 열려 바로 고칠 수 있습니다">프롬프트</div><div class="ed-lane-h">대사</div>${edShotTl() ? '<div class="ed-lane-h">내레이션</div>' : ''}<div class="ed-lane-h">음악</div><div class="ed-lane-h">자막</div>
       </div>
       <div class="ed-scroll" id="eScroll"><div class="ed-canvas" id="eCanvas" style="width:${Math.ceil(L.total * ED.pps) + 200}px">
         <div class="ed-ruler" id="eRuler">${edRuler(L.total)}</div>
         ${edShotTl() ? `<div class="ed-track" data-track="cover">${L.covers.map(x => edCoverBlock(x)).join('')}</div>` : ''}
         <div class="ed-track" data-track="video">${L.clips.map(x => edClipBlock(x)).join('')}</div>
+        <div class="ed-track" data-track="prompt">${L.clips.map(x => edPromptBlock(x)).join('')}</div>
         <div class="ed-track" data-track="voice">${L.clips.map(x => edVoiceBlock(x)).join('')}</div>
         ${edShotTl() ? `<div class="ed-track" data-track="vo">${L.vo.map(x => edVoBlock(x)).join('')}</div>` : ''}
         <div class="ed-track" data-track="music">${ED.tl.music.map(m => edMusicBlock(m)).join('')}</div>
@@ -13290,6 +13295,64 @@ function edClipBlock(x) {
     <div class="ed-clip${sel ? ' sel' : ''}${warn}${ED.loop === c.id ? ' loop' : ''}" data-clip="${c.id}" style="left:${x.start * ED.pps}px;width:${Math.max(4, x.dur * ED.pps - 2)}px;${poster ? `background-image:url('${poster}')` : ''}">
       <i class="h l" data-trim="in"></i><span>${esc(clipCode(c))}<small>${pend ? '🔄 다시 만드는 중' : x.dur.toFixed(1) + 's'}</small></span><i class="h r" data-trim="out"></i></div>`;
 }
+// 프롬프트 줄: 영상 칸과 같은 자리·같은 길이. 누르면 제작 탭의 프롬프트 창(한글·영어·지시서·대표 지시·영상 만들기)을 그대로 연다
+function edPromptBlock(x) {
+  const cut = cutOf(x.c); if (!cut.id) return '';
+  const P = promptSections(cut.prompt_ko || cut.prompt || '');
+  const line = (P.ACTION || P.SHOT || cut.summary || '').replace(/\s+/g, ' ').trim();
+  const busy = ED.promptBusy?.[cut.id];
+  return `<div class="ed-prompt${busy ? ' busy' : ''}" data-pcut="${cut.id}" title="${esc(cut.code || '')} 프롬프트 — 눌러서 보고 고치기" style="left:${x.start * ED.pps}px;width:${Math.max(4, x.dur * ED.pps - 2)}px">
+    <span>${busy ? '🔄 ' + esc(busy) : '📝 ' + esc(line || (cut.prompt ? '프롬프트' : '프롬프트 없음'))}</span></div>`;
+}
+// 편집실에서 프롬프트 창 열기: 제작 탭이 쓰는 자료(그 화의 컷·씬 계획·영상·바이블)를 불러와 같은 창을 연다.
+// 창을 닫으면 감독이 고친 내용·새 영상을 편집실에도 반영한다(새 영상은 클립의 "바꾸기"로 교체)
+async function edOpenPrompt(cutId) {
+  const cut0 = ED.cuts.find(c => c.id === cutId) || {};
+  const epId = cut0.episode_id || ED.ep.id;
+  const [ep, cuts, pkgs, chars] = await Promise.all([
+    epId === ED.ep.id ? ED.ep : q(S.sb.from('episodes').select('*').eq('id', epId).maybeSingle()),
+    q(S.sb.from('production_cuts').select('*').eq('episode_id', epId).neq('status', 'cancelled').order('scene_no').order('cut_no')),
+    q(S.sb.from('scene_packages').select('*').eq('episode_id', epId)).catch(() => []),
+    q(S.sb.from('bible_entries').select('name,category,origin,bible_versions(image_paths,status)').eq('series_id', S.seriesId).in('category', ['character', 'prop', 'location', 'background'])).catch(() => []),
+  ]);
+  if (!cuts.some(c => c.id === cutId)) return toast('이 컷을 찾지 못했습니다(빠졌거나 다른 화일 수 있음)');
+  const takes = await q(S.sb.from('production_takes').select('*').in('cut_id', cuts.map(c => c.id)).order('take_no')).catch(() => []);
+  const scenes = {}; cuts.forEach(c => (scenes[c.scene_no] ||= []).push(c));
+  const act = c => (c.bible_versions || []).find(v => v.status === 'active');
+  S.bibleInfo = Object.fromEntries((chars || []).map(c => [c.name, { cat: c.category, photo: (act(c)?.image_paths || []).length > 0, sponsor: c.origin === 'sponsor' }]));
+  S.flowScenes = scenes; S.flowPkgs = pkgs || []; S.flowEp = ep; S.flowTakes = takes || [];
+  S.flowUrls = await signTakeUrls(takes || [], cuts).catch(() => ({}));
+  if (!S.prodRate) { const cs = await q(S.sb.from('cost_settings').select('krw_per_usd').eq('id', 1).maybeSingle()).catch(() => null); S.prodRate = cs?.krw_per_usd || 1340; }
+  flowPromptPopup(cutId);
+  // 창이 닫히면: 이 컷의 새 프롬프트·상태를 편집실에 반영하고, 감독이 아직 고치는 중이면 프롬프트 줄에 표시
+  const watch = setInterval(async () => {
+    if (document.getElementById('zoomBox')) return;
+    clearInterval(watch);
+    const r = (await q(S.sb.from('production_cuts').select('*').eq('id', cutId)).catch(() => []))?.[0];
+    if (r) { const i = ED.cuts.findIndex(c => c.id === cutId); if (i >= 0) ED.cuts[i] = { ...ED.cuts[i], ...r }; }
+    const open = await q(S.sb.from('pipeline_tasks').select('id,progress').eq('cut_id', cutId).in('kind', ['director', 'generate']).in('status', ['queued', 'running'])).catch(() => []);
+    ED.promptBusy ||= {};
+    if (open?.length) { ED.promptBusy[cutId] = '감독 반영·영상 만드는 중'; edPromptWatch(cutId); } else delete ED.promptBusy[cutId];
+    if ($('#edPane') && ED.tl?.clips?.length) edRender();
+  }, 600);
+}
+// 감독이 고치는 중인 컷: 끝나면 프롬프트 줄을 새 내용으로(새 영상이 나오면 클립에 "새로 채택된 테이크" 표시)
+function edPromptWatch(cutId) {
+  const t = setInterval(async () => {
+    if (!ED.promptBusy?.[cutId] || !$('#edPane')) return clearInterval(t);
+    const open = await q(S.sb.from('pipeline_tasks').select('id').eq('cut_id', cutId).in('kind', ['director', 'generate']).in('status', ['queued', 'running'])).catch(() => null);
+    if (open == null || open.length) return;
+    clearInterval(t); delete ED.promptBusy[cutId];
+    const r = (await q(S.sb.from('production_cuts').select('*').eq('id', cutId)).catch(() => []))?.[0];
+    if (r) { const i = ED.cuts.findIndex(c => c.id === cutId); if (i >= 0) ED.cuts[i] = { ...ED.cuts[i], ...r }; }
+    if (r?.best_take_id && !ED.takes[r.best_take_id]) {
+      const tk = await q(S.sb.from('production_takes').select('id,cut_id,take_no,status,verdict,score,seconds,files,remote_url').eq('cut_id', cutId)).catch(() => []);
+      (tk || []).forEach(x => { ED.takes[x.id] = x; });
+      Object.assign(ED.urls, await signTakeUrls(tk || [], [r]).catch(() => ({})));
+    }
+    toast(`${r?.code || '컷'} 감독 반영이 끝났습니다`); edRender();
+  }, 8000);
+}
 function edVoiceBlock(x) {
   const c = x.c, off = +c.voice_offset || 0, g = c.voice_gain ?? 1;
   const sel = ED.sel?.type === 'clip' && ED.sel.id === c.id;
@@ -13300,7 +13363,7 @@ function edCoverBlock(x) {
   const o = x.o, tk = ED.takes[o.take_id] || {}, cut = ED.cuts.find(c => c.id === o.cut_id) || {}, poster = ED.urls[tk.files?.poster];
   const sel = ED.sel?.type === 'cover' && ED.sel.id === o.id;
   return `<div class="ed-cover${sel ? ' sel' : ''}" data-cover="${o.id}" title="덮는 쇼트 — 끌어서 위치, 가장자리를 끌어 길이" style="left:${x.start * ED.pps}px;width:${Math.max(4, x.dur * ED.pps - 2)}px;${poster ? `background-image:url('${poster}')` : ''}">
-    <i class="h l" data-trim="in"></i><span>${SHOT_ICON[o.kind] || '🔁'} ${esc((cut.code || '').replace(/^E\d+-/, '').replace('-', ' '))}<small>${x.dur.toFixed(1)}s</small></span><i class="h r" data-trim="out"></i></div>`;
+    <i class="h l" data-trim="in"></i><span>${SHOT_ICON[o.kind] || '🔁'} ${esc((cut.code || '').replace(/^E\d+-/, '').replace('-', ' '))}<small>${x.dur.toFixed(1)}s</small></span>${cut.id ? `<b class="pbtn" data-pcut="${cut.id}" title="이 덮는 쇼트의 프롬프트 열기·고치기">📝</b>` : ''}<i class="h r" data-trim="out"></i></div>`;
 }
 function edVoBlock(x) {
   const sel = ED.sel?.type === 'vo' && ED.sel.id === x.v.id;
@@ -13566,6 +13629,8 @@ function edBind() {
   const scroll = $('#eScroll'), canvas = $('#eCanvas');
   const toSec = ev => (ev.clientX - canvas.getBoundingClientRect().left) / ED.pps;
   canvas.onpointerdown = ev => {
+    const pc = ev.target.closest('[data-pcut]');
+    if (pc) { ev.preventDefault(); ev.stopPropagation(); guard(() => edOpenPrompt(pc.dataset.pcut))(); return; }
     const el = ev.target.closest('[data-clip],[data-voice],[data-music],[data-sub],[data-gap],[data-cover],[data-vo]');
     const trim = ev.target.dataset.trim;
     if (!el) { edSeek(Math.max(0, Math.min(ED.L.total, toSec(ev)))); return; }
