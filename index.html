@@ -10980,11 +10980,16 @@ function scriptRows(text) {
     const sm = !tm && renum && line.match(/^[*#>\[\s]*S#\s*\d+(?:\s*-\s*\d+)*\s*(.*)$/);
     const m = tm ? [null, String(++tn)] : sm ? [null, String(++tn)] : line.match(/^[*#>\[\s]*S#\s*(\d+)\s*(.*)$/);
     if (m) { sc = +m[1]; out.push({ i: out.length, sc, head: true, text: line.replace(/\*\*/g, '') }); continue; }
-    const dlg = /^[^:：\s(\[][^:：]{0,14}[:：]\s*\S/.test(line) && !/^(등장|장소|시간|배경)\s*[:：]/.test(line);
-    out.push({ i: out.length, sc, head: false, dlg, text: line, n: flowNorm(line) });
+    // 컷 시트 형식 대본의 항목 줄(캐릭터:·구도/무빙:·행동:·연속성: …)은 대사가 아니다. '대사/음향: 스태프: 린 씨' 처럼 항목 안에 대사가 있으면 그 대사만 본다
+    const fld = line.match(FLOW_FIELD);
+    const said = fld && /^대사/.test(fld[1]) ? fld[2].trim() : '';
+    const dl = fld ? said : line;
+    const dlg = /^[^:：\s(\[][^:：]{0,14}[:：]\s*\S/.test(dl) && !/^(등장|장소|시간|배경)\s*[:：]/.test(dl);
+    out.push({ i: out.length, sc, head: false, dlg, text: line, n: flowNorm(dlg ? dl : line) });
   }
   return out;
 }
+const FLOW_FIELD = /^(캐릭터|인물|등장인물|장소|시간|배경|구도\s*\/\s*무빙|구도|무빙|카메라|앵글|샷|행동|동작|액션|연속성|연결|장면|느낌|감정|조명|연출|소품|의상|헤어|메이크업|음향|사운드|효과음|현장음|음악|BGM|자막|화면|비고|메모|참고|목적|대사\s*\/\s*음향|대사\s*\/\s*내레이션|대사)\s*[:：]\s*(.*)$/i;
 function flowNorm(s) { return String(s || '').replace(/^\s*[^:：]{1,15}[:：]/, '').replace(/\([^)]*\)|\[[^\]]*\]/g, '').replace(/[\s.,!?…~"'“”‘’·\-—–]/g, '').toLowerCase(); }
 // 컷 ↔ 대본 줄 맞추기: 컷 대사를 대본 순서대로 찾아 컷마다 대본 구간(지문 포함)을 정하고, 순서가 뒤바뀐 곳·대본에 없는 대사·컷에 없는 대사를 찾는다
 function flowMap(rows, scenes) {
