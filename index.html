@@ -519,7 +519,7 @@ Supabase(중앙 기록 창고)만 바라보고 일합니다.
   새 버전이 시작에 계속 실패하면 이전 버전으로 되돌립니다.
 표준 라이브러리만 씁니다. 설정은 같은 폴더의 config.json(설치할 때 자동 생성)에 있습니다.
 """
-VERSION = "1.44.1"
+VERSION = "1.45.0"
 
 import base64
 import glob
@@ -799,6 +799,51 @@ def http_json(url, headers, method="GET", body=None, timeout=60):
             return e.code, json.loads(raw)
         except Exception:
             return e.code, {"raw": raw[:300].decode("utf-8", "replace")}
+
+
+def http_sse_message(url, headers, body, idle=180):
+    """Claude 답을 스트리밍으로 받는다(긴 답도 HTTP 시간 제한에 안 걸리고, 인터넷이 끊기면 idle초 안에 알아챔).
+    돌려주는 모양은 스트리밍이 아닌 답과 같다: (상태 코드, {"content": [{"type": "text", "text": ...}], "usage": {...}, "stop_reason": ...})."""
+    req = urllib.request.Request(url, data=json.dumps({**body, "stream": True}).encode(), method="POST", headers=headers)
+    try:
+        r = urllib.request.urlopen(req, timeout=idle)   # timeout은 읽기 한 번마다 적용 → 조용히 끊긴 연결을 idle초 안에 끊는다
+    except urllib.error.HTTPError as e:
+        raw = e.read()
+        try:
+            return e.code, json.loads(raw)
+        except Exception:
+            return e.code, {"raw": raw[:300].decode("utf-8", "replace")}
+    parts, usage, stop, err, ev = [], {}, None, None, None
+    with r:
+        for line in r:
+            line = line.decode("utf-8", "replace").rstrip("\r\n")
+            if line.startswith("event:"):
+                ev = line[6:].strip()
+                continue
+            if not line.startswith("data:"):
+                continue
+            try:
+                d = json.loads(line[5:].strip())
+            except Exception:
+                continue
+            t = d.get("type") or ev
+            if t == "message_start":
+                usage.update((d.get("message") or {}).get("usage") or {})
+            elif t == "content_block_delta" and (d.get("delta") or {}).get("type") == "text_delta":
+                parts.append(d["delta"].get("text") or "")
+            elif t == "message_delta":
+                stop = (d.get("delta") or {}).get("stop_reason") or stop
+                usage.update({k: v for k, v in (d.get("usage") or {}).items() if v is not None})
+            elif t == "error":
+                err = d.get("error") or d
+            elif t == "message_stop":
+                break
+    if err:
+        et = (err or {}).get("type") or ""
+        return (529 if "overloaded" in et else 500 if "api_error" in et else 400), {"error": err}
+    if stop is None:
+        raise RuntimeError("Claude 스트리밍이 끝나기 전에 연결이 끊겼습니다")
+    return 200, {"content": [{"type": "text", "text": "".join(parts)}], "usage": usage, "stop_reason": stop}
 
 
 def higgsfield_cred(k):
@@ -1131,6 +1176,26 @@ def pulse():
             log(f"살아 있음 신호 실패(다시 시도): {e}")
 
 
+class TaskLost(Exception):
+    """이 컴퓨터가 잠시 끊긴 사이 다른 컴퓨터가 같은 일을 다시 맡았다 → 여기서 한 결과는 버린다(덮어쓰기·이중 비용 방지)."""
+
+
+def still_mine(t=None):
+    """이 일이 아직 이 컴퓨터 것인가. 확인을 못 하면(옛 DB·인터넷 문제) 내 것으로 본다."""
+    t = t or CURRENT.get("task")
+    if not t:
+        return True
+    try:
+        return rpc("agent_task_mine", p_token=TOKEN, p_id=t["id"]) is not False
+    except Exception:
+        return True
+
+
+def guard_mine():
+    if not still_mine():
+        raise TaskLost()
+
+
 def progress(text):
     t = CURRENT.get("task")
     log(f"  · {text}")
@@ -1139,6 +1204,9 @@ def progress(text):
             rpc("agent_task_update", p_token=TOKEN, p_id=t["id"], p_status="running", p_progress=str(text)[:300])
         except Exception:
             pass
+        if time.time() - (t.get("_mine_at") or 0) > 60:   # 1분에 한 번: 다른 컴퓨터가 다시 맡았으면 바로 멈춘다
+            t["_mine_at"] = time.time()
+            guard_mine()
 
 
 def notify(title, body, level="info"):
@@ -1166,7 +1234,8 @@ def claude(model, system, content, *, max_tokens=8000, stage="other", episode_id
     end = time.time() + 30 * 60   # 한 번의 Claude 호출은 다시 시도까지 합쳐 최대 30분(일이 45분 한도를 넘겨 두 번 돌지 않게)
     for attempt in range(6):
         try:
-            code, data = http_json("https://api.anthropic.com/v1/messages", headers, "POST", body, timeout=max(60, min(900, end - time.time())))
+            # 스트리밍으로 받는다: 생각(thinking) 토큰까지 max_tokens에 들어가 큰 한도가 필요하고, 긴 답이 HTTP 시간 제한·조용한 연결 끊김에 걸리지 않게
+            code, data = http_sse_message("https://api.anthropic.com/v1/messages", headers, body, idle=180)
         except Exception as e:
             code, data = 0, {"error": {"message": str(e)}}
         if code == 200:
@@ -1746,7 +1815,7 @@ def continuity_pass(ctx, ep, epno, cuts, all_sc, dmodel):
 답: 고친 컷만 <json>{"cuts": [{"scene_no": 1, "cut_no": 2, "prompt": "영어 전체", "prompt_ko": "한국어판 전체", "continue_prev": true,
  "staging": {"composition": "", "lighting": "", "blocking": "", "connect": ""}}]}</json>"""
     view = lambda c: {k: c.get(k) for k in ("scene_no", "cut_no", "seconds", "summary", "dialogue", "emotion", "camera", "staging", "continue_prev", "prompt", "scene_plan", "shot") if c.get(k) is not None}
-    win, changed = 7, 0
+    win, changed = 5, 0
     starts = list(range(0, len(order), win - 1))
     def do(i0):
         part = order[i0:i0 + win]
@@ -1758,7 +1827,7 @@ def continuity_pass(ctx, ep, epno, cuts, all_sc, dmodel):
         for attempt in range(2):
             text, _ = claude(dmodel, system, f"{epno}화 컷 {i0 + 1}~{i0 + len(part)}번째(순서대로)\n" + json.dumps([view(c) for c in part], ensure_ascii=False)
                              + f"\n\n[대본(이 컷들의 씬)]\n{src[:20000]}" + ("\n\n[중요] 설명 없이 <json>{\"cuts\": [...]}</json> 하나만." if attempt else ""),
-                             max_tokens=24000, stage="cut_card", episode_id=ep, note=f"감독 연결·디테일 다듬기 {i0 + 1}~{i0 + len(part)}")
+                             max_tokens=64000, stage="cut_card", episode_id=ep, note=f"감독 연결·디테일 다듬기 {i0 + 1}~{i0 + len(part)}")
             d = safe_json(text)
             if isinstance(d.get("cuts"), list):
                 return {(inum(x.get("scene_no") or 0), inum(x.get("cut_no") or 0)): x for x in d["cuts"] if isinstance(x, dict) and x.get("prompt")}
@@ -1843,7 +1912,7 @@ def prompt_ko_task(t, cut, ctx):
     r = {}
     for attempt in range(2):
         text, _ = claude(dmodel, system, user + ("" if not attempt else "\n\n[중요] 설명 없이 <json>{\"prompt\": \"...\", \"summary\": \"...\"}</json> 하나만."),
-                         max_tokens=10000, stage="cut_card", episode_id=cut.get("episode_id"), scene_no=cut.get("scene_no"),
+                         max_tokens=24000, stage="cut_card", episode_id=cut.get("episode_id"), scene_no=cut.get("scene_no"),
                          cut_code=cut.get("code"), note="한글 프롬프트 반영" + (" (다시)" if attempt else ""))
         r = safe_json(text)
         if r.get("prompt"):
@@ -2180,7 +2249,7 @@ JSON 최상위에 "end_state"도 함께 준다: 이 씬들이 끝났을 때 주�
         if tight:
             user += "\n\n[중요] 지난번 답이 너무 길어 잘렸거나 형식이 깨졌다. 설명 없이 <json>{\"cuts\": [...], \"end_state\": [...]}</json> 하나만. 프롬프트·메모는 짧고 핵심만."
         progress(f"감독이 {epno}화 {label}을(를) 컷으로 나누는 중")
-        text, _ = claude(dmodel, director_system(ctx), user, max_tokens=32000, stage="cut_card", episode_id=ep,
+        text, _ = claude(dmodel, director_system(ctx), user, max_tokens=64000, stage="cut_card", episode_id=ep,
                          note=f"감독 컷 설계 {label}")
         d = safe_json(text)
         cuts = [c for c in (d.get("cuts") or []) if isinstance(c, dict)]
@@ -2270,7 +2339,7 @@ JSON 최상위에 "end_state"도 함께 준다: 이 씬들이 끝났을 때 주�
         scs = {inum(c["scene_no"]) for c in part}
         src = "\n\n".join(b for n, _, b in all_sc if n in scs or n == 0)
         text, _ = claude(dmodel, director_system(ctx), f"감정감수자 의견을 반영해 아래 컷들만 고쳐서 같은 형식으로 다시 주세요.\n{fix_text}\n\n[대본]\n{src}",
-                         max_tokens=12000, stage="cut_card", episode_id=ep, note="감독 감수 반영")
+                         max_tokens=32000, stage="cut_card", episode_id=ep, note="감독 감수 반영")
         return {(inum(c.get("scene_no") or 0), inum(c.get("cut_no") or 0)): c for c in safe_json(text).get("cuts") or [] if isinstance(c, dict)}
 
     def review_fix(chunk):   # 이 묶음만 감수하고, 고칠 컷이 있으면 곧바로 고친다
@@ -2341,6 +2410,7 @@ JSON 최상위에 "end_state"도 함께 준다: 이 씬들이 끝났을 때 주�
         c["est_usd"] = est_cut_usd(ctx, c["seconds"], c["reference_names"])
         by_scene.setdefault(k[0], []).append(c)
     n = 0
+    guard_mine()   # 저장 직전: 다른 컴퓨터가 다시 맡은 일이면 저장하지 않는다(그쪽 설계를 덮어쓰지 않게)
     for sc, cs in sorted(by_scene.items()):
         n += rpc("agent_save_cuts", p_token=TOKEN, p_episode=ep, p_version=script["id"], p_scene=sc, p_cuts=cs) or 0
     total = sum(c.get("est_usd") or 0 for c in cuts)
@@ -2439,7 +2509,7 @@ def director_revise(t, cut_id):
     new, why = None, ""
     for attempt in range(2):   # 답이 길어 잘리거나 형식이 깨지면 한 번 더(짧게)
         u = user if attempt == 0 else user + "\n\n[중요] 지난 답이 길이 제한에 잘렸거나 형식이 깨졌다. 설명 없이 <json>{\"cuts\": [컷 1개]}</json> 하나만, voice_lines·expression_beats는 짧게."
-        text, _ = claude(dmodel, director_system(ctx), u, max_tokens=12000, stage="cut_card", episode_id=ep,
+        text, _ = claude(dmodel, director_system(ctx), u, max_tokens=32000, stage="cut_card", episode_id=ep,
                          scene_no=cut.get("scene_no"), cut_code=cut.get("code"), note="감독 컷 수정" + (" (다시)" if attempt else ""))
         d = safe_json(text) or {}
         new = (d.get("cuts") or [None])[0] if isinstance(d.get("cuts"), list) else None
@@ -2457,7 +2527,7 @@ def director_revise(t, cut_id):
         if lost:
             log(f"{cut.get('code')} 범위 대사 {len(lost)}줄 빠짐 → 다시 요청")
             text2, _ = claude(dmodel, director_system(ctx), user + "\n\n[중요] 지난 답에서 범위의 대사가 빠졌다. dialogue에 범위의 대사를 하나도 빠짐없이 원문 그대로 넣는다: "
-                              + " / ".join(lost), max_tokens=12000, stage="cut_card", episode_id=ep, scene_no=cut.get("scene_no"), cut_code=cut.get("code"), note="감독 컷 수정 (대사 누락 보완)")
+                              + " / ".join(lost), max_tokens=32000, stage="cut_card", episode_id=ep, scene_no=cut.get("scene_no"), cut_code=cut.get("code"), note="감독 컷 수정 (대사 누락 보완)")
             d2 = safe_json(text2) or {}
             n2 = (d2.get("cuts") or [None])[0] if isinstance(d2.get("cuts"), list) else None
             if isinstance(n2, dict) and n2.get("prompt"):
@@ -3294,8 +3364,9 @@ def hf_image(prompt, refs, aspect, model_path):
             continue
         s = (st or {}).get("status") if isinstance(st, dict) else None
         if s in ("failed", "nsfw", "canceled"):
-            hf_cost_end(cid, False, f"사진 생성 {s}")
-            raise RuntimeError(f"사진 생성 {s}")
+            why = next((str(st.get(k))[:160] for k in ("error", "message", "reason", "detail") if st.get(k)), "")
+            hf_cost_end(cid, False, f"사진 생성 {s}" + (f": {why}" if why else ""))
+            raise RuntimeError(f"사진 생성 {s}" + (f": {why}" if why else ""))
         if s == "completed":
             url = find_image_url(st)
             if not url:
@@ -3568,14 +3639,27 @@ def t_prep_cut(t):
                 fp = (fprompt + " Photorealistic live-action film still shot on a cinema camera, natural skin texture, realistic lighting."
                       " Keep each person's face, hair and outfit exactly as in the reference photos."
                       + (PLACE_MOOD_NOTE if has_place_ref(ctx, c.get("reference_names")) else "") + " No text, no subtitles.")
-                try:
-                    url = hf_image(fp, refs, aspect, imodel)
-                except Exception as ex1:
-                    if image_base(imodel) == SEEDREAM5:
-                        raise
-                    log(f"{model_label(imodel)} 실패, Seedream 5.0 Pro로 다시: {ex1}")
-                    imodel = SEEDREAM5
-                    url = hf_image(fp, refs, aspect, imodel)
+                url = None
+                # 1화 시범(2026-11-29): 장면 사진이 4장에 1장꼴로 이유 없이 'failed' → 한 번 실패로 끝내지 않는다.
+                # ① 같은 조건으로 한 번 더 ② 참고 사진을 3장으로 줄이고 프롬프트를 짧게 ③ (다른 모델이었으면) Seedream 5.0 Pro로
+                tries = [(fp, refs, imodel), (fp, refs, imodel),
+                         ((fprompt[:700] + " Photorealistic live-action film still. Keep each person's face, hair and outfit as in the reference photos. No text."), refs[:3], imodel)]
+                if image_base(imodel) != SEEDREAM5:
+                    tries.append((fp, refs, SEEDREAM5))
+                last = None
+                for i, (pp, rr, mm) in enumerate(tries):
+                    try:
+                        url = hf_image(pp, rr, aspect, mm)
+                        imodel = mm
+                        break
+                    except Exception as ex1:
+                        last = ex1
+                        if re.search(r"잔액|credit|402|키가 없|401|403", str(ex1)):
+                            raise
+                        log(f"{code} 장면 사진 {i + 1}번째 시도 실패({str(ex1)[:120]}) → {'다시' if i + 1 < len(tries) else '포기'}")
+                        time.sleep(3)
+                if not url:
+                    raise last
                 local = os.path.join(HOME, "work", f"kf_{c['id']}_{key}.img")
                 fetch_to(url, local)
                 jpg = local + ".jpg"
@@ -6558,8 +6642,12 @@ def run_task(tk):
     log(f"제작 작업 시작: {kind} ({tk['id']})")
     try:
         result = TASKS[kind](tk)
+        if not still_mine(tk):
+            raise TaskLost()
         rpc("agent_task_update", p_token=TOKEN, p_id=tk["id"], p_status="done", p_progress="완료", p_result=str(result or "완료"))
         log(f"제작 작업 완료: {kind} · {result}")
+    except TaskLost:
+        log(f"이 컴퓨터가 잠시 끊긴 사이 다른 컴퓨터가 이 일({kind})을 다시 맡았습니다 → 여기서 한 결과는 저장하지 않고 멈춥니다")
     except Retry as r:
         log(f"잠시 뒤 다시: {kind}: {r.why}")
         try:   # 기다림은 시도 횟수에 세지 않는다(DB 650 이후). 옛 DB면 예전 방식으로
