@@ -519,7 +519,7 @@ Supabase(중앙 기록 창고)만 바라보고 일합니다.
   새 버전이 시작에 계속 실패하면 이전 버전으로 되돌립니다.
 표준 라이브러리만 씁니다. 설정은 같은 폴더의 config.json(설치할 때 자동 생성)에 있습니다.
 """
-VERSION = "1.44.0"
+VERSION = "1.44.1"
 
 import base64
 import glob
@@ -6250,7 +6250,7 @@ def t_assemble(t):
                 g = max(0.0, min(3.0, float(c.get("voice_gain") if c.get("voice_gain") is not None else 1)))
                 ms = int(at * 1000)
                 fc.append(f"[{i}:a]atrim=start={a:.3f}:end={b:.3f},asetpts=PTS-STARTPTS,aresample=48000,aformat=channel_layouts=stereo,"
-                          f"volume={g:.2f},adelay={ms}|{ms}[a{i}]")
+                          f"volume={g:.2f},adelay={ms}|{ms},apad=whole_dur={total:.3f}[a{i}]")
                 alab.append(f"[a{i}]")
         n, nc = len(clips), len(covers)
         fc.append("".join(f"[v{i}]" for i in range(n)) + f"concat=n={n}:v=1:a=0" + ("[vbase]" if nc else "[vcat]"))
@@ -6275,7 +6275,7 @@ def t_assemble(t):
             k = n + nc + len(musics) + j
             g = max(0.0, min(3.0, float(v.get("gain") if v.get("gain") is not None else 1)))
             ms = int(float(v["start"]) * 1000)
-            fc.append(f"[{k}:a]asetpts=PTS-STARTPTS,aresample=48000,aformat=channel_layouts=stereo,volume={g:.2f},adelay={ms}|{ms}[vo{j}]")
+            fc.append(f"[{k}:a]asetpts=PTS-STARTPTS,aresample=48000,aformat=channel_layouts=stereo,volume={g:.2f},adelay={ms}|{ms},apad=whole_dur={total:.3f}[vo{j}]")
             alab.append(f"[vo{j}]")
         sub_ok = bool(subs) and bool((tl.get("settings") or {}).get("burn_subs"))
         if sub_ok:
@@ -6287,7 +6287,7 @@ def t_assemble(t):
             if not labels:
                 fc.append(f"anullsrc=r=48000:cl=stereo,atrim=end={total:.3f}[{name}]")
             else:
-                fc.append("".join(labels) + f"amix=inputs={len(labels)}:normalize=0:dropout_transition=0,apad,atrim=end={total:.3f}[{name}]")
+                fc.append("".join(labels) + f"amix=inputs={len(labels)}:normalize=0:dropout_transition=0,apad=whole_dur={total:.3f},atrim=end={total:.3f}[{name}]")
         mixdown(alab, "dlg")
         mlab = []
         for j, (m, local) in enumerate(musics):
@@ -6300,7 +6300,7 @@ def t_assemble(t):
             fades = (f",afade=t=in:d={fi:.2f}" if fi > 0 else "") + (f",afade=t=out:st={max(0, (dur or 0) - fo):.2f}:d={fo:.2f}" if fo > 0 and dur else "")
             g = max(0.0, min(3.0, float(m.get("gain") if m.get("gain") is not None else 0.6)))
             ms = int(max(0.0, float(m.get("start") or 0)) * 1000)
-            fc.append(f"[{k}:a]{trim},asetpts=PTS-STARTPTS,aresample=48000,aformat=channel_layouts=stereo{fades},volume={g:.2f},adelay={ms}|{ms}[m{j}]")
+            fc.append(f"[{k}:a]{trim},asetpts=PTS-STARTPTS,aresample=48000,aformat=channel_layouts=stereo{fades},volume={g:.2f},adelay={ms}|{ms},apad=whole_dur={total:.3f}[m{j}]")
             mlab.append(f"[m{j}]")
         mixdown(mlab, "mus")
         args += vo_args
