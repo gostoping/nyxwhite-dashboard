@@ -529,7 +529,7 @@ Supabase(중앙 기록 창고)만 바라보고 일합니다.
   새 버전이 시작에 계속 실패하면 이전 버전으로 되돌립니다.
 표준 라이브러리만 씁니다. 설정은 같은 폴더의 config.json(설치할 때 자동 생성)에 있습니다.
 """
-VERSION = "1.50.1"
+VERSION = "1.50.2"
 
 import base64
 import glob
@@ -4842,10 +4842,10 @@ def _generate(t):
         raise RuntimeError("컷을 찾지 못했습니다")
     if (t.get("payload") or {}).get("after_director") and cut.get("fix_request"):   # '보완해서 다시 만들기': 감독이 보완을 끝낼 때까지 기다렸다가 만든다
         try:
-            waited = time.time() - datetime.fromisoformat(str(t.get("created_at")).replace("Z", "+00:00")).timestamp()
+            w_dir = time.time() - datetime.fromisoformat(str(t.get("created_at")).replace("Z", "+00:00")).timestamp()
         except Exception:
-            waited = 0
-        if waited > 25 * 60:
+            w_dir = 0
+        if w_dir > 25 * 60:
             rpc("agent_update_cut", p_token=TOKEN, p_id=cut["id"], p={"status": "designed"})
             raise RuntimeError("감독 보완이 25분 넘게 끝나지 않아 생성을 멈췄습니다(감독 일이 실패했을 수 있음). 제작 탭에서 확인하고 다시 눌러 주세요")
         raise Retry(30, "감독이 보완하는 중 — 끝나면 바로 만듭니다")
