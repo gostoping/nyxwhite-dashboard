@@ -10,7 +10,7 @@ Supabase(중앙 기록 창고)만 바라보고 일합니다.
   새 버전이 시작에 계속 실패하면 이전 버전으로 되돌립니다.
 표준 라이브러리만 씁니다. 설정은 같은 폴더의 config.json(설치할 때 자동 생성)에 있습니다.
 """
-VERSION = "1.50.3"
+VERSION = "1.50.4"
 
 import base64
 import glob
@@ -3977,7 +3977,8 @@ def t_prep_cut(t):
     cuts = [rpc("agent_get_cut", p_token=TOKEN, p_id=t["cut_id"])] if t.get("cut_id") else \
         rpc("agent_list_cuts", p_token=TOKEN, p_episode=ep, p_scene=t.get("scene_no"))
     retried = (t.get("attempts") or 1) > 1   # 끊긴 뒤 다시 집힌 일: 그때 '준비 중'에 멈춘 컷도 다시 한다
-    cuts = [c for c in cuts if c and c.get("status") in ("designed", "failed", "hold")
+    # 생성 승인(approved)된 컷도 준비한다: 감독 보완 → 생성(재제작 승인·자동 재시도)에서 사진이 다시 만들어지지 않고 '준비할 컷 없음'으로 건너뛰던 문제
+    cuts = [c for c in cuts if c and c.get("status") in ("designed", "failed", "hold", "approved")
             and (p.get("force") or c.get("prep_status") in ("none", "failed", "fix") or (retried and c.get("prep_status") == "preparing"))]
     if not cuts:
         return "준비할 컷이 없습니다"
