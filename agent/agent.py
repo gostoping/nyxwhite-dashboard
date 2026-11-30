@@ -10,7 +10,7 @@ Supabase(중앙 기록 창고)만 바라보고 일합니다.
   새 버전이 시작에 계속 실패하면 이전 버전으로 되돌립니다.
 표준 라이브러리만 씁니다. 설정은 같은 폴더의 config.json(설치할 때 자동 생성)에 있습니다.
 """
-VERSION = "1.50.0"
+VERSION = "1.50.1"
 
 import base64
 import glob
@@ -4337,6 +4337,9 @@ def _generate(t):
         log(f"{cut.get('code')} 대표 승인 유지 — 감독 보완이 끝나 바로 만듭니다")
     if cut["status"] not in ("approved", "generating"):
         return f"생성 승인 상태가 아니어서 건너뜀 ({cut['status']})"
+    # 감독이 고친 뒤 장면 사진을 다시 만드는 중이면 기다린다(예전엔 새 사진이 나오기 전에 옛 사진·사진 없이 만들어 고친 보람이 없었다)
+    if cut.get("prep_status") in ("none", "preparing") and not cut.get("continue_prev") and waited(t) < 20 * 60:
+        raise Retry(30, "장면 사진을 다시 준비하는 중 — 끝나면 바로 만듭니다")
     ep = cut["episode_id"]
     ctx = rpc("agent_context", p_token=TOKEN, p_episode=ep, p_version=cut.get("script_version_id"))
     gen = (ctx.get("settings") or {}).get("generation") or {}
