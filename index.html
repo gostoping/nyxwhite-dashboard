@@ -529,7 +529,7 @@ Supabase(중앙 기록 창고)만 바라보고 일합니다.
   새 버전이 시작에 계속 실패하면 이전 버전으로 되돌립니다.
 표준 라이브러리만 씁니다. 설정은 같은 폴더의 config.json(설치할 때 자동 생성)에 있습니다.
 """
-VERSION = "1.50.4"
+VERSION = "1.50.5"
 
 import base64
 import glob
@@ -3608,8 +3608,21 @@ def media_secs(src):
 
 
 def has_audio(src):
-    r = subprocess.run([ffmpeg(), "-hide_banner", "-i", src], capture_output=True, text=True, timeout=60)
-    return "Audio:" in (r.stderr or "")
+    """소리 줄이 있는가: 실제로 소리를 0.2초 풀어 보고 판단한다.
+    예전엔 ffmpeg 안내 글에서 'Audio:'를 찾았는데, 윈도우(한글 경로·콘솔 글자 인코딩)에서 늘 '없음'으로 나와
+    편집 완성본의 대사·현장음이 모두 빠지고 보관 때 대사 파일도 만들어지지 않았다(2026-11-30 1화 미리보기)."""
+    try:
+        r = subprocess.run([ffmpeg(), "-hide_banner", "-loglevel", "error", "-i", src, "-map", "0:a:0", "-t", "0.2", "-f", "null", "-"],
+                           capture_output=True, timeout=60)
+        if r.returncode == 0:
+            return True
+    except Exception:
+        pass
+    try:   # 예비: 안내 글을 바이트로 받아 글자 인코딩과 상관없이 찾는다
+        r = subprocess.run([ffmpeg(), "-hide_banner", "-i", src], capture_output=True, timeout=60)
+        return b"Audio:" in (r.stderr or b"")
+    except Exception:
+        return False
 
 
 def split_streams(src, video_out, audio_out):
