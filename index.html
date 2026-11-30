@@ -8377,9 +8377,15 @@ async function remakeBanner(tab) {
   });
   if (tab === 'production' && S.rmkFocus) {   // 제작 탭 그림이 늦게 끝나도 그 컷으로 내려간다
     const id = S.rmkFocus; S.rmkFocus = null;
-    for (let i = 0; i < 20; i++) {
-      const card = document.querySelector(`[data-fcut="${CSS.escape(id)}"]`);
-      if (card) { const d = card.closest('details'); if (d) d.open = true; card.scrollIntoView({ behavior: 'smooth', block: 'center' }); break; }
+    for (let i = 0; i < 60 && S.tab === 'production'; i++) {   // 제작 탭 아래쪽(컷 카드)은 몇 초 늦게 그려진다
+      const card = document.querySelector(`#prodPane [data-fcut="${CSS.escape(id)}"]`) || document.querySelector(`[data-fcut="${CSS.escape(id)}"]`);
+      if (card) {
+        await new Promise(res => setTimeout(res, 400));   // 그리기가 끝나 자리가 잡힌 뒤
+        const d = card.closest('details'); if (d) d.open = true;
+        card.scrollIntoView({ behavior: 'smooth', block: 'center' }); card.style.outline = '2px solid var(--warn, #d68c14)';
+        setTimeout(() => { card.style.outline = ''; }, 6000);
+        break;
+      }
       await new Promise(res => setTimeout(res, 500));
     }
   }
