@@ -10,7 +10,7 @@ Supabase(중앙 기록 창고)만 바라보고 일합니다.
   새 버전이 시작에 계속 실패하면 이전 버전으로 되돌립니다.
 표준 라이브러리만 씁니다. 설정은 같은 폴더의 config.json(설치할 때 자동 생성)에 있습니다.
 """
-VERSION = "1.49.0"
+VERSION = "1.49.1"
 
 import base64
 import glob
@@ -4408,6 +4408,14 @@ def _generate(t):
         rpc("agent_update_cut", p_token=TOKEN, p_id=cut["id"], p={"status": "failed"})
         set_cost_outcome([cost_id], "failed", f"생성 {s or '시간 초과'}", "tool")
         notify(f"{cut['code']} 생성 실패", f"상태: {s or '40분 시간 초과'}. 제작 탭에서 감독에게 수정 요청하거나 다시 승인해 주세요", "warning")
+        # 다시 만들어야 하는 컷: 홈·제작·편집·지시 탭의 재제작 승인 요청으로도 올린다(대표 승인 뒤 감독 보완 → 생성)
+        if s == "nsfw":
+            request_remake(cut.get("episode_id"), cut, "영상 생성 실패(안전 검사)", "Seedance 안전 검사(nsfw)에 걸려 영상이 만들어지지 않았습니다(내용 오판일 수 있음)",
+                           "영상 안전 검사(nsfw)에 걸렸다. 몸·피부·체형·어두운 실루엣과 그림자 등 오해받을 만한 표현을 중립적으로 순화해 다시 쓴다. "
+                           "구도·동작·연결·길이는 그대로.", kind="quality")
+        else:
+            request_remake(cut.get("episode_id"), cut, "영상 생성 실패", f"영상 생성이 끝나지 않았습니다({s or '40분 시간 초과'}) — 서버 쪽 일시 문제일 수 있음",
+                           "생성 서버 실패로 영상이 없다. 프롬프트는 크게 바꾸지 말고 같은 연출로 다시 만든다.", kind="quality")
         raise RuntimeError(f"생성 {s or '시간 초과'}")
     url = st.get("_url") or find_video_url(st)
     if not url:
