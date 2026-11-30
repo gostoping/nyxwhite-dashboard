@@ -529,7 +529,7 @@ Supabase(중앙 기록 창고)만 바라보고 일합니다.
   새 버전이 시작에 계속 실패하면 이전 버전으로 되돌립니다.
 표준 라이브러리만 씁니다. 설정은 같은 폴더의 config.json(설치할 때 자동 생성)에 있습니다.
 """
-VERSION = "1.50.2"
+VERSION = "1.50.3"
 
 import base64
 import glob
@@ -4936,7 +4936,9 @@ def _generate(t):
         rpc("agent_update_cut", p_token=TOKEN, p_id=cut["id"], p={"status": "generating"})
         progress(f"{cut['code']} {vm['name']} {res} {cut['seconds']}초 생성 요청 · " + ("첫 장면 사진" + (" + 끝 장면" if last_url else "") if first_url else f"참고 사진 {len(refs)}장" if refs else "글로만"))
         # 같은 컷·같은 시도·같은 프롬프트면 같은 열쇠: 응답을 못 받고 다시 보내도 Higgsfield가 같은 요청으로 처리(두 번 결제 방지)
-        idem = f"nyx-{cut['id']}-{len(cut.get('takes') or []) + 1}-{uuid.uuid5(uuid.NAMESPACE_URL, json.dumps({k: v for k, v in body.items() if 'url' not in k}, sort_keys=True) + route).hex[:12]}"   # 서명 주소는 매번 달라 빼고
+        idem = f"nyx-{cut['id']}-{len(cut.get('takes') or []) + 1}-{uuid.uuid5(uuid.NAMESPACE_URL, json.dumps({k: v for k, v in body.items() if 'url' not in k}, sort_keys=True) + route
+                 + str((cut.get("frame_first") or {}).get("path") if first_url else "") + str((cut.get("frame_last") or {}).get("path") if last_url else "")
+                 + ("refs" + str(len(refs)) if not first_url and refs else "")).hex[:12]}"   # 서명 주소는 매번 달라 빼고, 대신 사진 파일 경로를 넣는다(사진이 바뀌었는데 같은 열쇠라 422가 나던 문제)
         try:
             code, data = http_json(f"https://api.higgsfield.ai/{vm['base']}/{route}",
                                    {**hf_auth_headers(), "Content-Type": "application/json", "Accept": "application/json", "Idempotency-Key": idem},
