@@ -529,7 +529,7 @@ Supabase(중앙 기록 창고)만 바라보고 일합니다.
   새 버전이 시작에 계속 실패하면 이전 버전으로 되돌립니다.
 표준 라이브러리만 씁니다. 설정은 같은 폴더의 config.json(설치할 때 자동 생성)에 있습니다.
 """
-VERSION = "1.49.1"
+VERSION = "1.50.0"
 
 import base64
 import glob
@@ -1983,8 +1983,11 @@ EP02에서 실제로 효과가 컸던 것(대표가 준 기준 영상을 쇼트�
 - staging.connect에는 '어디서 화면이 바뀌는지'를 적는다(예: "심사위원 대사 '녹음은' 직후 서류 넘기는 손 인서트로 2초 덮기").
 - 표정(expression_beats): 쇼트마다 1~2개(시작 → 끝). 2~3초마다 바꾸지 않는다.
 
-[쇼트 프롬프트 — 보이는 것과 움직이는 것만(얼굴·의상·장소는 첫 장면 사진이 고정한다)]
-영어 prompt는 아래 머리말 순서로, 줄마다 짧게. 주 화면 600~1,300자(넘지 않는다), 덮는 쇼트 500~1,000자.
+[쇼트 프롬프트 — 첫 문단(장면)부터, 그다음 보이는 것과 움직이는 것(대표 지적 2026-11-30: 프롬프트에 앞부분이 없어 장면·인물이 전달되지 않았다)]
+영어 prompt는 아래 머리말 순서로. 주 화면 900~1,800자, 덮는 쇼트 700~1,400자.
+SCENE: 첫 문단(2~3문장). "Photorealistic live-action Korean drama scene, cinematic film still quality, natural skin texture." + 장소·시간·분위기 한 줄 +
+  화면 속 인물마다 누구인지(이름 없이: 나이·성별·얼굴형·머리·의상의 핵심, 바이블 그대로) + 이 순간의 이야기와 감정 한 문장(왜 이 표정·동작인지).
+  화면 밖 인물은 적지 않는다.
 SHOT: 샷 크기·카메라 높이·앵글·렌즈(한 문장)
 CAMERA: 고정 또는 움직임 하나(종류·방향·속도, 예: "static locked-off, no zoom, no shake")
 FRAME: 화면에 보이는 사람 수를 숫자로("Exactly 1 person in frame") + 각자의 화면 위치·얼굴 방향. 흐린 전경 어깨도 사람 수에 센다.
@@ -2002,6 +2005,21 @@ CONTINUITY: 시작 상태(=첫 장면 사진) 한 문장, 끝 상태(다음 쇼�
   전경 사물·렌즈·심도·빛의 방향과 색도 프롬프트의 SHOT·FRAME·LIGHT와 같게 사진에 적는다(사진이 화면의 '룩'을 정한다).
 - 한국어 sheet(제작 지시서)는 지금처럼 빠짐없이 쓴다: 대본 사실·연출 의도·앞뒤 연결·시작·끝 프레임. 줄이는 것은 영상 모델에 보내는 영어 prompt뿐이다.
 - 프롬프트 끝에는 소리 규칙 문장을 붙인다.
+
+[감독이 끝까지 책임진다 — 대표 마지막 지시(2026-11-30): EP02·참고 유튜브처럼 영화·드라마 같은 시선·동작·구도·무빙·대화·내레이션]
+1화 1~3씬(1.48)에서 실제로 나온 실수 — 다시 하지 않는다:
+  - 숨 고르는 동작 하나를 같은 뒷모습 쇼트 두 개(크기만 다름)로 쪼갰다 → 같은 그림 반복. 작은 비트(숨·어깨·눈 깜빡임)는 쇼트 안에서 끝낸다.
+  - '정체불명'을 위해 얼굴을 윗입술 선에서 잘랐다 → 미완성 화면. 얼굴은 역광 실루엣·그림자·초점 밖·뒷모습·오버숄더로 숨긴다. 화면 가장자리가 얼굴 가운데를 지나가지 않는다.
+  - 왼손목 팔찌를 오른손 엄지로 쓸게 했다 → 오른손이 두 개. 손 인서트는 손 하나만 움직이고, 카메라 위치·어느 손·손등/손바닥·엄지 방향을 적는다.
+  - 대본에 없는 바닥 그림자 쇼트를 끼웠다 → 안전 검사에 걸리고 흐름이 끊김. 대본에 없는 장면을 만들지 않는다(연출은 대본 사실 위에서).
+원칙:
+1) 원고(대본)의 사실(누가·어디서·무엇을·대사)이 기준이다. 작가실 정리본의 '화면 처리'(자르기·새 장소·세부 손동작)는 제안이다 — 장면 의도에 맞으면 쓰고, 화면을 해치면 감독이 더 좋은 방법을 고른다.
+2) 드라마 대화 문법: 주고받는 대화는 오버숄더·리버스로, 시선(eyeline)이 서로 맞게(왼쪽 인물은 오른쪽을, 오른쪽 인물은 왼쪽을). 듣는 사람의 반응 쇼트로 리듬을 만든다.
+3) 내레이션·화면 밖 목소리(스태프 호출·전화·V.O.)는 shot.narration에 넣고, 화면은 그 목소리에 반응하는 연기(목소리가 들리는 순간 멈칫·고개)를 ACTION에 적는다.
+   narration.at은 화면의 그 반응 순간에 맞춘다. 목소리가 화면 반응보다 먼저 들리게(0.2~0.5초).
+4) 카메라 무빙은 감정이 움직일 때 아주 느리게 하나(푸시인·풀백·패닝). 무빙이 있는 쇼트는 시작·끝 프레이밍을 적는다.
+5) 쇼트 수는 대본의 정보량에 맞춘다: 정보가 없는 쇼트(같은 그림 반복·장식용 인서트)는 만들지 않는다. 모든 쇼트는 새로운 정보나 감정을 준다.
+6) 영상이 나온 뒤에는 감독이 직접 판정한다: 검사원은 사실만 보고하고, 다시 만들지·어떻게 고칠지는 감독이 씬 비전에 맞춰 정한다.
 
 """
 
@@ -2077,7 +2095,7 @@ def frame_count(text):
     return int(v) if v.isdigit() else _COUNT.get(v)
 
 
-HEADS_RE = r"(?:^|(?<=[\s.]))(?:SHOT|CAMERA|FRAME|LIGHT|CHARACTERS|SETTING|BODY|HANDS|ACTION|EXPRESSION|DIALOGUE|CONTINUITY|ANATOMY|SOUND|LOOK|BACKGROUND|LOCATION)\b[^:\n]{0,20}[:：]"
+HEADS_RE = r"(?:^|(?<=[\s.]))(?:SCENE|SHOT|CAMERA|FRAME|LIGHT|CHARACTERS|SETTING|BODY|HANDS|ACTION|EXPRESSION|DIALOGUE|CONTINUITY|ANATOMY|SOUND|LOOK|BACKGROUND|LOCATION)\b[^:\n]{0,20}[:：]"
 
 
 def head_line(prompt, head):
@@ -2097,7 +2115,7 @@ def shot_lint(c, covers_of=None):
     sh = shot_of(c) or (c.get("shot") if isinstance(c.get("shot"), dict) else {}) or {}
     cover = str(sh.get("role") or "") == "cover"
     out = []
-    lim = 1100 if cover else 1400
+    lim = 1500 if cover else 1900
     core = prompt_core(p)
     if len(core) > lim:
         out.append(f"영어 프롬프트 {len(core)}자(고정 문장 빼고) — {lim}자 이하로(화면에 보이는 것·움직이는 것만)")
@@ -2116,6 +2134,18 @@ def shot_lint(c, covers_of=None):
         seg = " ".join(re.findall(rf"(?i){side} hand[^.;]*", hands))
         if re.search(r"(?i)\b(holds?|holding|grips?|clutch)", seg) and re.search(r"(?i)\b(turns?|flips?|writes?|types?|scrolls?|opens?)\b", seg):
             out.append(f"{'왼' if side == 'left' else '오른'}손이 물건을 든 채 다른 일까지 함 — 한 손에 한 가지 일")
+    if not head_line(p, "SCENE"):
+        out.append("프롬프트 첫 문단 SCENE 줄이 없음 — 실사 드라마 화면·장소·시간·화면 속 인물(누구·나이·생김새 핵심·의상)·이 순간의 이야기와 감정을 먼저 적는다")
+    fr = (head_line(p, "FRAME") + " " + head_line(p, "SHOT")).lower()
+    if re.search(r"(top|upper|frame|bottom)[- ]?edge[^.]{0,40}(cut|crop|at|through)[^.]{0,40}(lip|nose|mouth|eye|cheek|brow|forehead|chin)", fr) or \
+            re.search(r"(eyes?|nose|face)[^.]{0,30}(never|not|out of|outside)[^.]{0,20}(enter|in|of)?[^.]{0,10}frame", fr):
+        out.append("얼굴을 화면 가장자리로 자름 — 미완성 화면처럼 보인다. 얼굴을 숨기려면 역광 실루엣·그림자·초점 밖·뒷모습·오버숄더로(얼굴은 다 들어오거나 다 빠지게)")
+    if kind == "손·소품":
+        moving = [sd for sd in ("left", "right") if re.search(rf"(?i){sd} (hand|thumb|fingers?)[^.;]*\b(moves?|slides?|glides?|lifts?|drops?|pulls?|rubs?|touch\w*|strok\w*|twist\w*|reach\w*|grip\w*)", hands + " " + act)]
+        if len(moving) == 2:
+            out.append("손 인서트에서 두 손이 함께 움직임(엇갈림) — 손 하나만 움직이고 다른 손은 정지·화면 밖으로(오른손 두 개 같은 결함의 원인)")
+        if not re.search(r"(?i)palm|back of (the|her|his) hand|knuckles|thumb (points?|on the|side)|seen from|viewed from|camera (is )?(in front|behind|above|beside)", hands + " " + head_line(p, "SHOT") + " " + head_line(p, "FRAME")):
+            out.append("손 인서트에 보는 방향이 없음 — 카메라 위치(앞·옆·위), 어느 손인지, 손등/손바닥이 보이는지, 엄지 방향을 적는다")
     if not cover and kind == "말하기" and float(c.get("seconds") or 0) > 5.5 and covers_of is not None and not covers_of.get(c.get("code")):
         out.append(f"말하기 쇼트 {c.get('seconds')}초인데 덮는 쇼트가 없음 — 화면이 4초 넘게 머묾(반응·손 인서트로 덮기)")
     return out
@@ -2145,6 +2175,13 @@ def craft_lint(cuts):
             if len(fg) * 2 < len(mains):
                 out.setdefault(mains[0].get("code"), []).append(
                     f"S#{sc} 연출: 전경 깊이가 있는 주 화면이 {len(fg)}/{len(mains)}개 — 절반 이상은 흐린 전경 사물(소품·문틀·유리) 또는 오버숄더를 FRAME과 사진에 둔다")
+        for a, b in zip(mains, mains[1:]):   # 같은 인물·같은 방향·같은 자세의 주 화면이 연달아(크기만 다른 같은 그림)
+            ra, rb = set(a.get("reference_names") or []), set(b.get("reference_names") or [])
+            sa, sb = (head_line(a.get("prompt") or "", "SHOT") or "").lower(), (head_line(b.get("prompt") or "", "SHOT") or "").lower()
+            side = lambda x: "behind" if re.search(r"behind|from the back|rear", x) else "profile" if "profile" in x else "front" if re.search(r"front|frontal|facing camera", x) else ""
+            if ra and ra == rb and side(sa) and side(sa) == side(sb) and not (a.get("dialogue") or "").strip() and not (b.get("dialogue") or "").strip():
+                out.setdefault(b.get("code"), []).append(
+                    f"S#{sc} 반복: {a.get('code')}와 같은 인물·같은 방향({side(sa)})·대사 없는 화면이 연달아 옴 — 같은 그림을 크기만 바꿔 반복하지 말고, 그 동작은 앞 쇼트 안에서 끝내거나 전혀 다른 정보(손·얼굴·공간)를 보여 준다")
         run = []
         for c in cs:
             sh = head_line(c.get("prompt") or "", "SHOT") or ""
@@ -3209,6 +3246,8 @@ JSON 최상위에 "end_state"도 함께 준다: 이 씬들이 끝났을 때 주�
         c["reference_names"] = has_images(ctx, c.get("reference_names"))
         if shotm:
             shot_fix(c)
+        if p.get("auto_go"):   # 대표 지시: 설계부터 영상까지 맡김 → 준비가 끝나면 바로 생성
+            c["staging"] = {**(c.get("staging") or {}), "auto_go": True}
         c["prompt"] = tidy_prompt(c.get("prompt"))
         c["seconds"] = max(4, min(15, inum(c.get("seconds"), 10) or 10))
         c["resolution"] = setting(ctx, "generation", "resolution", "480p")
@@ -3361,7 +3400,10 @@ def director_revise(t, cut_id):
     if pmode in ("ko", "from_ko"):
         return prompt_ko_task(t, cut, ctx)
     last = (cut.get("takes") or [{}])[-1] if cut.get("takes") else {}
-    dmodel = setting(ctx, "generation", "claude_detailer", "claude-sonnet-5-5")   # 컷 하나 고치기는 다듬기 모델
+    pl = t.get("payload") or {}
+    # 감독이 끝까지 책임진다(대표 결정 2026-11-30): 감수 뒤 다시 만들기·연결 고치기·재제작은 감독 모델이 직접 고친다(연출 의도를 아는 사람)
+    dmodel = setting(ctx, "generation", "claude_director" if (pl.get("auto_retry") or pl.get("edge_fix") or pl.get("director_fix")) else "claude_detailer",
+                     "claude-opus-5-5" if (pl.get("auto_retry") or pl.get("edge_fix") or pl.get("director_fix")) else "claude-sonnet-5-5")
     progress(f"감독이 {cut.get('code')} 프롬프트를 고치는 중")
     rng = ((t.get("payload") or {}).get("script_range") or "").strip()   # 대표가 제작 탭에서 대본 범위를 늘리거나 줄임
     head = ("아래 컷 하나를 고쳐서 같은 형식(cuts 배열에 1개)으로 주세요. 이 컷이 맡을 대본 범위를 대표가 새로 정했습니다:\n"
@@ -3374,8 +3416,10 @@ def director_revise(t, cut_id):
 (지금 컷의 shot_sheet가 제작 지시서다. 고친 내용은 sheet의 해당 항목과 영어 prompt에 함께 반영하고, sheet 전체를 다시 준다)
 [대표 지시 — 최우선. 아래를 빠짐없이 프롬프트에 반영한다. 바이블·감수 의견과 부딪히면 대표 지시를 따른다]
 {cut.get('fix_request') or '(없음)'}
-[지난 영상 감수 결과(참고, 대표 지시보다 뒤)]
-{json.dumps(last.get('review') or {}, ensure_ascii=False)}
+[지난 영상 — 검사원이 본 사실과 감독 판정(참고, 대표 지시보다 뒤)]
+{json.dumps({k: (last.get('review') or {}).get(k) for k in ('summary', 'inspection', 'director', 'issues', 'fix_for_director')}, ensure_ascii=False)[:6000]}
+[고치는 원칙] 씬 비전·이 쇼트의 목적(sheet.purpose)을 지키며 고친다. 결함을 피하려고 얼굴을 화면 가장자리로 자르거나, 동작·감정을 지워 버리거나, 화면을 밋밋하게 만들지 않는다.
+얼굴을 숨겨야 하면 역광 실루엣·그림자·초점 밖·뒷모습으로. 손 결함이면 손 하나만 움직이게 하고 카메라 위치·어느 손·손등/손바닥·엄지 방향을 분명히.
 [같은 씬의 다른 컷]
 {json.dumps(cut.get('scene_cuts') or [], ensure_ascii=False)}"""
     try:   # 부드러운 연결: 씬 첫·마지막 쇼트면 앞뒤 씬의 실제 화면에 맞춘다(대표 기준 1순위)
@@ -4702,6 +4746,16 @@ def t_prep_cut(t):
             except Exception as ex:
                 rpc("agent_update_cut", p_token=TOKEN, p_id=c["id"], p={"status": "designed"})
                 log(f"{code} 자동 재시도 못 함(대표 승인 필요): {ex}")
+        elif (c.get("staging") or {}).get("auto_go") and c.get("status") in ("designed", "failed"):
+            # 대표가 '영상까지 맡김'으로 지시한 설계(그 지시로 승인됨): 사진·목소리 준비가 끝나면 바로 생성한다
+            try:
+                rpc("agent_update_cut", p_token=TOKEN, p_id=c["id"], p={"status": "approved"})
+                rpc("agent_add_task", p_token=TOKEN, p={"kind": "generate", "episode_id": ep, "scene_no": c["scene_no"], "cut_id": c["id"],
+                                                       "payload": {"auto_go": True}})
+                log(f"{code} 대표가 맡긴 제작: 준비 끝 → 바로 생성")
+            except Exception as ex:
+                rpc("agent_update_cut", p_token=TOKEN, p_id=c["id"], p={"status": "designed"})
+                log(f"{code} 바로 생성 못 함(대표 승인 필요): {ex}")
         why = "; ".join(problems)[:200] if problems else ("감수 지적: " + str(review.get("summary") or "")[:120] if status == "fix" else "")
         progress(f"{code} 준비 끝 — {'다시 준비' if fixed else PREP_KO.get(status, status)}" + (f" ({why})" if why else "") + (" · 앞 컷에서 이어 시작이라 사진 없음" if chained else ""))
         return f"{code}:{'다시 준비' if fixed else status}" + (f" ({why})" if why else "")
@@ -5107,33 +5161,69 @@ def review_take(take_id, local_mp4=None):
 [감독 교훈]
 {lessons_text(ctx)}
 
-[보는 법] 0.5초 간격 장면 사진과 컷 설계를 비교한다. 소리는 들을 수 없으니 판단하지 않는다(대표 확인).
-영상감수자는 '화면 속 연기와 일관성'의 책임자다. 먼저 장면마다 사람 수·팔·손·소품 개수를 세어 본다(1화 시범에서 실제로 나온 결함:
-팔이 4개, 펜을 쥔 채 펜이 또 떨어짐, 서류를 든 손으로 또 넘김, 같은 인물이 두 명). 각 항목 0~100점:
-anatomy(사람 수가 설계와 같고 같은 인물이 두 번 나오지 않는가, 팔·손·손가락·다리 개수, 몸이 합쳐지거나 꼬이지 않는가, 소품이 두 개가 되거나 갑자기 생기거나 사라지지 않는가),
-face_consistency(바이블 얼굴과 같은 사람인가), costume_background(의상·소품·배경이 바이블·앞뒤 컷과 같은가),
-expression_changes(2~3초마다 감정에 맞게 표정이 바뀌는가), gesture_action(손짓·몸짓·동작이 대사와 감정에 맞고 자연스러운가),
-pace(움직임·카메라 속도가 감정 템포에 맞는가: 너무 빠르거나 느리지 않은가), emotion(화면 전체가 이 컷의 감정선을 전달하는가),
-motion_quality(손·몸 왜곡, 깜빡임, AI 티), prompt_match(설계대로인가).
-치명 문제(얼굴이 다른 사람, 의상이 바뀜, 심한 왜곡, 화면 글자, 사람·팔·손·소품이 늘거나 같은 인물이 둘)가 있으면 verdict는 fail이고 anatomy는 40점 이하.
-감정감수자는 '소리 분석'이 있으면 함께 판정한다(소리 분석이 없으면 이 두 항목은 빼고 답한다):
-voice_emotion(들린 대사의 크기·높낮이 흐름이 감정선·목표 미리 듣기와 맞는가, 대사가 대본과 같은가, 배경음악이 섞이지 않았는가),
-voice_consistency(같은 인물 목소리 높이·음색이 목표 미리 듣기·다른 컷과 비슷한가 — 높낮이 중앙값이 크게 다르면 감점).
-대사가 대본과 다르게 들리거나 다른 사람 목소리면 치명.
+[이번 역할: 검사원 — 대표 결정(2026-11-30). 판정·수정 방향은 감독이 정한다. 너는 사실만 정확히 보고한다]
+0.5초 간격 장면 사진과 컷 설계를 비교한다. 장면마다 아래를 직접 세고 확인해 '무엇이 몇 초에 어떻게' 보였는지 적는다:
+- 사람 수(설계와 같은가, 같은 인물이 둘인가), 사람마다 팔·손·손가락 개수, 몸이 합쳐지거나 꼬였는가
+- 손 좌우: 보이는 손이 왼손인지 오른손인지(엄지 위치·손등/손바닥·팔이 어느 어깨에서 오는지로 판단). 한 사람에게 같은 쪽 손이 둘이면 치명
+- 소품 개수·모양(두 개가 되거나 생기거나 사라지는가), 의상·머리·얼굴이 바이블·설계와 같은가
+- 화면 가장자리가 얼굴 가운데(눈·코·입)를 지나가 얼굴이 잘려 보이는가(미완성 화면) — 치명
+- 시작이 굳어 있는가(첫 0.5초와 1초가 같음), 끝에서 동작이 멈추는가, 깜빡임·녹아내림·AI 티
+- 시선 방향·몸 방향이 설계(왼쪽/오른쪽)와 같은가, 카메라 무빙이 설계와 같은가
+- 소리 분석이 있으면: 들린 대사가 대본과 같은가, 다른 사람 목소리인가, 배경음악이 섞였는가(치명), 입 모양이 대사와 맞는가
+severity: 치명(그대로 쓰면 시청자가 바로 알아챔) / 보통 / 가벼움. 추측하지 말고 본 것만.
+scores(0~100)는 기록용으로 매긴다: anatomy, face_consistency, costume_background, expression_changes, gesture_action, pace, emotion, motion_quality, prompt_match, voice_emotion, voice_consistency.
 
 [답 형식]
-<json>{{"verdict": "pass|fail", "scores": {{"anatomy": 0, "face_consistency": 0, "costume_background": 0, "expression_changes": 0, "gesture_action": 0, "pace": 0, "emotion": 0, "motion_quality": 0, "prompt_match": 0, "voice_emotion": 0, "voice_consistency": 0}},
- "issues": [{{"t": "3초", "problem": "", "fix": ""}}], "fix_for_director": "다음 생성에서 고칠 프롬프트 방향",
- "summary": "대표용 한두 줄",
+<json>{{"findings": [{{"t": "1.5초", "kind": "anatomy|hands_lr|face_crop|prop|face_identity|costume|background|direction|expression|motion|frozen|lip_sync|dialogue|music|other", "what": "본 사실(한국어)", "severity": "치명|보통|가벼움"}}],
+ "scores": {{"anatomy": 0, "face_consistency": 0, "costume_background": 0, "expression_changes": 0, "gesture_action": 0, "pace": 0, "emotion": 0, "motion_quality": 0, "prompt_match": 0, "voice_emotion": 0, "voice_consistency": 0}},
+ "summary": "본 것 요약 한두 줄",
  "lessons": [{{"fingerprint": "", "category": "face|costume|location|prop|continuity|expression|emotion_tone|dialogue|camera|motion|prompt|other", "problem": "", "rule": "", "bad_example": "", "severity": "보통|치명"}}]}}</json>"""
-    text, rcost = claude(model, system, content, max_tokens=4000, stage="video_review", episode_id=ep,
-                         scene_no=cut.get("scene_no"), cut_code=cut.get("code"), note="영상·소리 감수")
+    text, rcost = claude(model, system, content, max_tokens=5000, stage="video_review", episode_id=ep,
+                         scene_no=cut.get("scene_no"), cut_code=cut.get("code"), note="검사원: 영상·소리 사실 확인")
     try:
         rv = pick_json(text)
     except Exception:   # 답이 잘리거나 형식이 깨졌을 때 한 번 더(결과만 짧게)
-        text, rcost2 = claude(model, system, content + [{"type": "text", "text": "답을 <json>…</json> 하나로만, issues·lessons는 3개 이하로 짧게 다시 써라."}],
-                              max_tokens=6000, stage="video_review", episode_id=ep, scene_no=cut.get("scene_no"), cut_code=cut.get("code"), note="영상 감수(형식 재요청)")
+        text, rcost2 = claude(model, system, content + [{"type": "text", "text": "답을 <json>…</json> 하나로만, findings·lessons는 짧게 다시 써라."}],
+                              max_tokens=6000, stage="video_review", episode_id=ep, scene_no=cut.get("scene_no"), cut_code=cut.get("code"), note="검사원(형식 재요청)")
         rv = pick_json(text)
+    insp = {"findings": [f for f in (rv.get("findings") or []) if isinstance(f, dict)][:20], "summary": rv.get("summary") or ""}
+    # 감독 최종 판정(대표 결정 2026-11-30): 연출 의도를 아는 감독이 검사 사실과 장면을 씬 비전에 대조해 통과·다시 만들기를 정하고, 고칠 방법도 직접 정한다
+    plan = {}
+    try:
+        plan = next((x.get("plan") or {} for x in rpc("agent_scene_plans", p_token=TOKEN, p_episode=ep) or [] if inum(x.get("scene_no") or 0) == inum(cut.get("scene_no") or 0)), {}) or {}
+    except Exception:
+        pass
+    dmodel = setting(ctx, "generation", "claude_director", "claude-opus-5-5")
+    dcontent = [x for i, x in enumerate(content) if x.get("type") != "image" or (i // 2) % 2 == 0][:40]   # 장면은 1초 간격만(비용)
+    dcontent.append({"type": "text", "text": "[이 쇼트의 제작 지시서]\n" + json.dumps(cut.get("shot_sheet") or {}, ensure_ascii=False)[:5000]
+                     + "\n[씬 연출 계획]\n" + json.dumps(plan, ensure_ascii=False)[:3000]
+                     + "\n[검사원이 본 사실]\n" + json.dumps(insp, ensure_ascii=False)[:5000]})
+    dsys = director_system(ctx) + """
+
+[이번 일: 생성된 영상의 감독 최종 판정 — 감독이 끝까지 책임진다]
+장면(1초 간격)과 검사원이 본 사실을 이 쇼트의 목적·씬 비전과 대조해 정한다. 기준은 'EP02·참고 유튜브 같은 드라마 화면으로 그대로 쓸 수 있는가'.
+- pass: 시청자가 이질감·결함을 느끼지 않고, 이 쇼트의 연출 목적(시선·동작·구도·무빙·감정)이 산다. 결함이 일부 구간뿐이고 편집으로 그 구간을 빼고 써도 목적이 살면 pass + edit_note(쓸 구간 '0.4~3.2초').
+- remake: 치명 결함(사람·팔·손 개수, 같은 쪽 손 둘, 소품 중복, 다른 얼굴, 얼굴이 화면 가장자리에 잘림, 배경음악, 대사 다름)이 쓸 구간에 있거나, 연출 목적이 살지 않음(밋밋함·시선 틀림·감정 없음).
+- remake면 fix에 다음 테이크를 어떻게 바꿀지 감독이 직접 쓴다: 연출 의도는 지키고 결함의 원인을 없앤다. 얼굴을 자르거나 동작·감정을 지워 결함을 피하지 않는다.
+  (예: 손 좌우 결함 → 손 하나만 움직이게, 카메라 위치·손등/손바닥·엄지 방향 명시 / 얼굴 노출 → 역광 실루엣·초점 밖으로)
+- quality: 0~100(드라마 화면으로서의 완성도). 검사원의 가벼운 지적은 무시해도 된다.
+답: <json>{"verdict": "pass|remake", "quality": 0, "why": "대표용 한두 줄(한국어)", "fix": "remake일 때 다음 테이크 지시(한국어, 구체적으로)", "edit_note": ""}</json>"""
+    dec = {}
+    try:
+        dtext, dcost = claude(dmodel, dsys, dcontent, max_tokens=16000, stage="video_review", episode_id=ep,
+                              scene_no=cut.get("scene_no"), cut_code=cut.get("code"), note="감독 최종 판정")
+        dec = pick_json(dtext) or {}
+    except Exception as ex:
+        log(f"감독 판정 실패 → 검사 결과로 판정: {ex}")
+    crit = [f for f in insp["findings"] if f.get("severity") == "치명"]
+    if dec.get("verdict") not in ("pass", "remake"):
+        dec = {"verdict": "remake" if crit else "pass", "quality": None, "why": insp["summary"], "fix": "; ".join(f.get("what", "") for f in crit)[:600]}
+    rv["inspection"] = insp
+    rv["director"] = dec
+    rv["verdict"] = "pass" if dec["verdict"] == "pass" else "fail"
+    rv["summary"] = (dec.get("why") or insp["summary"] or "")[:400]
+    rv["fix_for_director"] = dec.get("fix") or ""
+    rv["issues"] = [{"t": f.get("t"), "problem": f"[{f.get('severity')}] {f.get('what')}", "fix": ""} for f in insp["findings"]][:12]
     if sound:
         rv["sound"] = {"heard_text": sound["heard_text"], "curve": sound["curve"]}
     sc = {k: num(v) for k, v in (rv.get("scores") or {}).items()}
@@ -5141,7 +5231,9 @@ voice_consistency(같은 인물 목소리 높이·음색이 목표 미리 듣기
         sc.pop("voice_emotion", None); sc.pop("voice_consistency", None)
     got = {k: w for k, w in WEIGHTS.items() if sc.get(k) is not None}
     score = round(sum(sc[k] * w for k, w in got.items()) / (sum(got.values()) or 1), 1)
-    passed = rv.get("verdict") == "pass" and score >= 70 and (sc.get("anatomy") is None or sc["anatomy"] >= 70)
+    if num(dec.get("quality")) is not None:   # 점수는 감독이 본 드라마 화면 완성도
+        score = round(float(num(dec.get("quality"))), 1)
+    passed = rv.get("verdict") == "pass"   # 판정은 감독(검사원 점수로 떨어뜨리지 않음)
     verdict = "pass" if passed else "fail"
     rv["score"] = score
     rpc("agent_save_take", p_token=TOKEN, p={"id": take_id, "review": rv, "score": score, "verdict": verdict})
@@ -5184,8 +5276,9 @@ def maybe_auto_retry(ctx, ep, cut, take, rv):
         return
     why = (rv.get("fix_for_director") or rv.get("summary") or "")[:500]
     if n == mx and mx >= 2:   # 마지막 기회: 대체 쇼트
-        why = ("이번이 마지막 재시도다. 지시서 fallback(대체 쇼트)으로 더 단순하게 바꾼다: 손·소품 동작을 빼고(손 인서트가 필요하면 손만 화면에), 화면 속 인물 1명, "
-               "고정 카메라, 동작 하나. 대사·쇼트 길이·쇼트의 역할은 그대로. 지난 감수: " + why)[:700]
+        why = ("이번이 마지막 재시도다. 이 쇼트의 연출 목적(sheet.purpose·씬 비전)은 지키면서 AI가 망가뜨리기 쉬운 요소만 더 단순하게 바꾼다: "
+               "손은 하나만 움직이고, 화면 속 인물 1명, 카메라 고정 또는 아주 느린 무빙 하나, 동작 하나. 얼굴을 자르거나 감정·시선을 지우지 않는다. "
+               "대사·쇼트 길이·쇼트의 역할은 그대로. 감독 판정: " + why)[:800]
     rpc("agent_update_cut", p_token=TOKEN, p_id=cut["id"], p={"fix_request": f"[자동 재시도 {n}/{mx}] " + why})
     rpc("agent_add_task", p_token=TOKEN, p={"kind": "director", "episode_id": ep, "scene_no": cut.get("scene_no"), "cut_id": cut["id"],
                                            "payload": {"cut_id": cut["id"], "auto_retry": True}})
@@ -14072,22 +14165,43 @@ async function edImport() {
   toast(shot ? `쇼트 방식으로 가져왔습니다: 주 화면 ${clips.length}개 · 덮는 쇼트 ${shot.covers.length}개 · 내레이션 ${shot.vo.length}줄` : `영상 ${clips.length}컷을 가져왔습니다`);
 }
 function edMissing() {
-  const inTl = new Set([...ED.tl.clips, ...(ED.tl.covers || [])].map(c => c.cut_id));
-  return ED.cuts.filter(c => c.best_take_id && ED.takes[c.best_take_id] && !inTl.has(c.id) && shotOf(c)?.role !== 'cover');
+  const inTl = new Set([...ED.tl.clips, ...(ED.tl.covers || []), ...(ED.tl.cover_pool || [])].map(c => c.cut_id));
+  return ED.cuts.filter(c => c.best_take_id && ED.takes[c.best_take_id] && !inTl.has(c.id));   // 덮는 쇼트도(내레이션·덮기가 빠지지 않게)
 }
 function edInsertMissing() {
   const miss = edMissing(); if (!miss.length) return;
+  let nVo = 0, nCov = 0;
   edChange(tl => {
-    for (const c of miss) {
+    const mains = miss.filter(c => shotOf(c)?.role !== 'cover'), covs = miss.filter(c => shotOf(c)?.role === 'cover');
+    for (const c of mains) {
       const tk = ED.takes[c.best_take_id]; const len = +tk.seconds || +c.seconds || 5; const id = rid('c');
       const key = x => { const cc = ED.cuts.find(y => y.id === x.cut_id) || {}; return (cc.scene_no || 0) * 1000 + (cc.cut_no || 0); };
       const me = c.scene_no * 1000 + c.cut_no;
       let idx = tl.clips.findIndex(x => key(x) > me); if (idx < 0) idx = tl.clips.length;
       tl.clips.splice(idx, 0, { id, cut_id: c.id, take_id: tk.id, in: 0, out: len, src_len: len, gap: 0, voice_offset: 0, voice_gain: 1 });
       tl.subs.push(...subsFromDialogue(id, c.dialogue, len));
+      // 쇼트 방식: 이 주 화면의 내레이션(화면 밖 목소리·V.O.)도 함께(예전엔 빠져서 1화 1·2씬 내레이션이 없었다)
+      for (const n of shotOf(c)?.narration || []) {
+        if (!n.path) continue;
+        const at = Math.max(0, +n.at || 0.5), nl = +n.seconds || Math.max(1, (n.text || '').length / 6);
+        tl.vo = tl.vo || []; tl.vo.push({ id: rid('v'), clip_id: id, at: r3(at), len: r3(nl), path: n.path, text: n.text || '', speaker: n.speaker || '', gain: 1 });
+        tl.subs.push({ id: rid('s'), clip_id: id, rs: r3(at), re: r3(at + nl), text: n.text || '' }); nVo++;
+      }
+    }
+    // 덮는 쇼트: 덮을 주 화면이 타임라인에 있으면 그 위에, 없으면 다시 얹을 수 있게 목록에
+    for (const c of covs) {
+      const sh = shotOf(c) || {}, tk = ED.takes[c.best_take_id]; const src = +tk.seconds || 4;
+      const tgtCut = ED.cuts.find(x => x.code === sh.over); const clip = tgtCut && tl.clips.find(x => x.cut_id === tgtCut.id);
+      tl.cover_pool = tl.cover_pool || []; tl.covers = tl.covers || [];
+      if (!clip) { tl.cover_pool.push({ code: c.code, cut_id: c.id, take_id: tk.id, in: 0.3, src_len: src, kind: sh.kind || '' }); continue; }
+      const dur = +clip.out - +clip.in; const at = Math.min(Math.max(0.3, +sh.at || 1), Math.max(0.3, dur - 1));
+      const ln = Math.min(+sh.len || 2, dur - at - 0.2, src - 0.4);
+      if (ln < 0.8) { tl.cover_pool.push({ code: c.code, cut_id: c.id, take_id: tk.id, in: 0.3, src_len: src, kind: sh.kind || '' }); continue; }
+      tl.covers.push({ id: rid('o'), cut_id: c.id, take_id: tk.id, clip_id: clip.id, at: r3(at), len: r3(ln), in: 0.3, src_len: src, kind: sh.kind || '' }); nCov++;
     }
   });
-  toast(`통과 컷 ${miss.length}개를 제자리에 넣었습니다`);
+  edSign().then(edRender).catch(() => {});
+  toast(`통과 컷 ${miss.length}개를 제자리에 넣었습니다` + (nCov || nVo ? ` (덮는 쇼트 ${nCov}개 · 내레이션 ${nVo}줄 포함)` : ''));
 }
 
 // ---------------- 화면
