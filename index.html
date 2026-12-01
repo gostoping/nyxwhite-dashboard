@@ -15727,10 +15727,10 @@ function edMusicMenu(id, x, y) {
       if (fi2 === null) fi2 = Math.min(+m.fade_in || 0, dd - fo2);
       if (fo2 === null) fo2 = Math.min(+m.fade_out || 0, dd - fi2);
       apply(fi2, fo2); draw(); toast('반영했습니다 — 정확한 미리보기에서 들어 보세요'); });
-    $('#cmFi').onchange = e => { apply(+e.target.value, +m.fade_out || 0); draw(); };
-    $('#cmFo').onchange = e => { apply(Math.min(+m.fade_in || 0, dur() - +e.target.value), +e.target.value); draw(); };
-    const g = $('#cmG'); g.oninput = () => { $('#cmGv').textContent = Math.round(+g.value * 100) + '%'; }; g.onchange = () => edChange(() => { m.gain = r3(+g.value); });
-    $('#cmX').onclick = () => menu.remove();
+    menu.querySelector('#cmFi').onchange = e => { apply(+e.target.value, +m.fade_out || 0); draw(); };
+    menu.querySelector('#cmFo').onchange = e => { apply(Math.min(+m.fade_in || 0, dur() - +e.target.value), +e.target.value); draw(); };
+    const g = menu.querySelector('#cmG'); g.oninput = () => { menu.querySelector('#cmGv').textContent = Math.round(+g.value * 100) + '%'; }; g.onchange = () => edChange(() => { m.gain = r3(+g.value); });
+    menu.querySelector('#cmX').onclick = () => menu.remove();
   };
   draw(); document.body.append(menu);
   const r = menu.getBoundingClientRect();
