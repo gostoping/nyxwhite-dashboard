@@ -406,6 +406,14 @@
   .ed-voice { background: rgba(31,138,76,.25); border: 1px solid var(--good); color: var(--good); }
   .ed-voice.moved { background: rgba(43,89,195,.22); border-color: var(--accent); color: var(--accent); }
   .ed-music { background: rgba(183,121,31,.22); border: 1px solid var(--warn); color: var(--warn); }
+  .ed-music .ed-env { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; }
+  .ed-music .ed-env polygon { fill: rgba(183,121,31,.28); } .ed-music .ed-env polyline { fill: none; stroke: var(--warn); stroke-width: 1.5; vector-effect: non-scaling-stroke; }
+  .ed-cmenu { position: fixed; z-index: 1000; background: var(--card, #fff); border: 1px solid var(--line); border-radius: 10px; box-shadow: 0 8px 28px rgba(0,0,0,.18); padding: 6px; min-width: 230px; font-size: 13px; }
+  .ed-cmenu .cm-h { font-size: 11.5px; color: var(--muted, #888); padding: 6px 8px 2px; }
+  .ed-cmenu button.cm { display: block; width: 100%; text-align: left; background: none; border: 0; padding: 6px 8px; border-radius: 6px; cursor: pointer; font: inherit; color: inherit; }
+  .ed-cmenu button.cm:hover, .ed-cmenu button.cm.on { background: var(--accent-soft); }
+  .ed-cmenu .cm-row { display: flex; gap: 6px; align-items: center; padding: 4px 8px; }
+  .ed-cmenu .cm-row input[type=number] { width: 64px; } .ed-cmenu hr { border: 0; border-top: 1px solid var(--line); margin: 6px 0; }
   .ed-subb { background: var(--panel); border: 1px solid var(--line); color: var(--ink); }
   .ed-track > div.ed-prompt { background: rgba(43,89,195,.07); border: 1px dashed var(--accent); color: var(--ink); cursor: pointer; }
   .ed-track > div.ed-prompt:hover { background: rgba(43,89,195,.16); }
@@ -14620,7 +14628,7 @@ function edRender() {
       <button class="btn small" id="eNavHead" title="빨간 선이 있는 곳으로 화면을 옮깁니다">📍 빨간 선으로</button>
       <label class="quiet" style="min-width:0"><input type="checkbox" id="eFollow" ${ED.follow === false ? '' : 'checked'}> 빨간 선 따라가기</label>
     </div>
-    <div class="quiet ed-keys">단축키: 스페이스 재생 · ←/→ 0.1초 이동(⇧ 1초) · +/− 크게·작게 · S 나누기 · Q 앞 잘라내기 · W 뒤 잘라내기 · Delete 빼기 · ⌘Z 되돌리기 · 컷을 끌어 순서 변경 · 가장자리를 끌어 자르기 · 대사 막대를 끌어 대사 위치 조정</div>
+    <div class="quiet ed-keys">단축키: 스페이스 재생 · ←/→ 0.1초 이동(⇧ 1초) · +/− 크게·작게 · S 나누기 · Q 앞 잘라내기 · W 뒤 잘라내기 · Delete 빼기 · ⌘Z 되돌리기 · 컷을 끌어 순서 변경 · 가장자리를 끌어 자르기 · 대사 막대를 끌어 대사 위치 조정 · 음악 막대 오른쪽 클릭: 점점 커지게·작아지게</div>
   </div>
   <div class="card" id="eNb"></div>
   <div class="card ed-ask">
@@ -14724,8 +14732,10 @@ function edVoBlock(x) {
 function edMusicBlock(m) {
   const dur = Math.max(0.5, (+m.out || 0) - (+m.in || 0));
   const sel = ED.sel?.type === 'music' && ED.sel.id === m.id;
-  return `<div class="ed-music${sel ? ' sel' : ''}" data-music="${m.id}" style="left:${(+m.start || 0) * ED.pps}px;width:${dur * ED.pps}px">
-    <i class="h l" data-trim="in"></i><span>♪ ${esc(m.name || '음악')} ${Math.round((m.gain ?? 0.6) * 100)}%</span><i class="h r" data-trim="out"></i></div>`;
+  const fi = Math.min(100, (+m.fade_in || 0) / dur * 100), fo = Math.min(100 - fi, (+m.fade_out || 0) / dur * 100);
+  const env = fi > 0 || fo > 0 ? `<svg class="ed-env" viewBox="0 0 100 100" preserveAspectRatio="none"><polygon points="0,100 ${fi},8 ${100 - fo},8 100,100" /><polyline points="0,100 ${fi},8 ${100 - fo},8 100,100" /></svg>` : '';
+  return `<div class="ed-music${sel ? ' sel' : ''}" data-music="${m.id}" title="오른쪽 클릭(길게 누르기): 점점 커지게·작아지게" style="left:${(+m.start || 0) * ED.pps}px;width:${dur * ED.pps}px">
+    ${env}<i class="h l" data-trim="in"></i><span>♪ ${esc(m.name || '음악')} ${Math.round((m.gain ?? 0.6) * 100)}%${fi || fo ? ` · ${fi ? '↗' : ''}${fo ? '↘' : ''}` : ''}</span><i class="h r" data-trim="out"></i></div>`;
 }
 function edSubBlock(x) {
   const sel = ED.sel?.type === 'sub' && ED.sel.id === x.s.id;
@@ -14805,13 +14815,14 @@ function edInspector() {
       <label>음악의 어디까지 (초)</label>${num('mOut', (+m.out).toFixed(1), 0.5, 0, m.src_len || '')}
       <label>크기: <b id="mGainV">${Math.round((m.gain ?? 0.6) * 100)}%</b> <span class="quiet">(대사 밑에 깔리면 30~50% 권장)</span></label>
       <input type="range" id="mGain" min="0" max="1.5" step="0.05" value="${m.gain ?? 0.6}">
-      <div class="ed-grid2"><div><label>시작 페이드 (초)</label>${num('mFi', (+m.fade_in || 0).toFixed(1), 0.5, 0, 10)}</div>
-        <div><label>끝 페이드 (초)</label>${num('mFo', (+m.fade_out || 0).toFixed(1), 0.5, 0, 10)}</div></div>
+      <div class="ed-grid2"><div><label>시작 페이드 (초)</label>${num('mFi', (+m.fade_in || 0).toFixed(1), 0.5, 0)}</div>
+        <div><label>끝 페이드 (초)</label>${num('mFo', (+m.fade_out || 0).toFixed(1), 0.5, 0)}</div></div>
       <div class="row" style="margin-top:10px"><button class="btn small" id="mHere">재생 위치에서 시작</button><button class="btn small danger" id="mDel" style="margin-left:auto">음악 빼기</button></div>`;
     const set = (id, fn) => { const el = $('#' + id); el.onchange = () => edChange(() => fn(+el.value)); };
     set('mStart', v => { m.start = Math.max(0, r3(v)); }); set('mIn', v => { m.in = Math.max(0, Math.min(+m.out - 0.5, r3(v))); });
     set('mOut', v => { m.out = Math.max(+m.in + 0.5, Math.min(+m.src_len || v, r3(v))); });
-    set('mFi', v => { m.fade_in = Math.max(0, v); }); set('mFo', v => { m.fade_out = Math.max(0, v); });
+    set('mFi', v => { const d = +m.out - +m.in; m.fade_in = r3(Math.max(0, Math.min(d, v))); m.fade_out = r3(Math.min(+m.fade_out || 0, d - m.fade_in)); });
+    set('mFo', v => { const d = +m.out - +m.in; m.fade_out = r3(Math.max(0, Math.min(d, v))); m.fade_in = r3(Math.min(+m.fade_in || 0, d - m.fade_out)); });
     box.querySelectorAll('[data-nd]').forEach(b => b.onclick = () => { const el = $('#' + b.dataset.nd); el.value = r3(+el.value + +b.dataset.d); el.onchange(); });
     const g = $('#mGain'); g.oninput = () => { $('#mGainV').textContent = Math.round(+g.value * 100) + '%'; }; g.onchange = () => edChange(() => { m.gain = r3(+g.value); });
     $('#mHere').onclick = () => edChange(() => { m.start = r3(ED.t); });
@@ -15692,6 +15703,50 @@ async function edSongSync() {
   edChange(tl => { tl.music = tl.music.filter(m => !stale.includes(m)); add.forEach(a => { tl.music.push(a.m); const c = tl.clips.find(y => y.id === a.clip); if (c) c.voice_gain = 0; }); });
   await edSign(); if (add.length) toast(`노래하는 쇼트 ${add.length}개 자리에 원곡을 깔았습니다(쇼트 소리는 끔)`);
 }
+// ---------------- 음악 막대 오른쪽 클릭(길게 누르기) 메뉴: 고르면 바로 반영, 아래 칸에서 초·크기를 더 다듬음(대표 요청 12/1)
+function edMusicMenu(id, x, y) {
+  document.querySelector('.ed-cmenu')?.remove();
+  const m = ED.tl.music.find(v => v.id === id); if (!m) return;
+  ED.sel = { type: 'music', id }; edLiveTracks(); edInspector();
+  const dur = () => Math.max(0.5, +m.out - +m.in);
+  const apply = (fi, fo) => edChange(() => { const d = dur(); m.fade_in = r3(Math.max(0, Math.min(d, fi))); m.fade_out = r3(Math.max(0, Math.min(d - m.fade_in, fo))); });
+  const P = [['기본 (같은 크기)', 0, 0], null, ['점점 커지게 · 2초', 2, null], ['점점 커지게 · 4초', 4, null], ['점점 커지게 · 끝까지', 'all', null], null,
+    ['점점 작아지게 · 2초', null, 2], ['점점 작아지게 · 4초', null, 4], ['점점 작아지게 · 끝까지', null, 'all'], null, ['둘 다 · 시작 2초 커지고 끝 2초 작아지게', 2, 2]];
+  const menu = document.createElement('div'); menu.className = 'ed-cmenu';
+  const draw = () => {
+    const fi = +m.fade_in || 0, fo = +m.fade_out || 0, d = dur();
+    menu.innerHTML = `<div class="cm-h">♪ ${esc(m.name || '음악')} · ${d.toFixed(1)}초 — 누르면 바로 반영</div>
+      ${P.map((p, i) => p ? `<button class="cm" data-cm="${i}">${p[0]}</button>` : '<hr>').join('')}
+      <hr><div class="cm-h">더 다듬기</div>
+      <div class="cm-row">↗ 커지는 시간 <input type="number" id="cmFi" min="0" max="${d.toFixed(1)}" step="0.5" value="${fi.toFixed(1)}"> 초</div>
+      <div class="cm-row">↘ 작아지는 시간 <input type="number" id="cmFo" min="0" max="${d.toFixed(1)}" step="0.5" value="${fo.toFixed(1)}"> 초</div>
+      <div class="cm-row">크기 <input type="range" id="cmG" min="0" max="1.5" step="0.05" value="${m.gain ?? 0.6}" style="flex:1"> <b id="cmGv">${Math.round((m.gain ?? 0.6) * 100)}%</b></div>
+      <div class="cm-row" style="justify-content:flex-end"><button class="btn small" id="cmX">닫기</button></div>`;
+    menu.querySelectorAll('[data-cm]').forEach(b => b.onclick = () => { const p = P[+b.dataset.cm], dd = dur();
+      let fi2 = p[1] === 'all' ? dd : p[1], fo2 = p[2] === 'all' ? dd : p[2];   // null = 다른 쪽은 그대로 둔다(길이 안에서)
+      if (fi2 === null) fi2 = Math.min(+m.fade_in || 0, dd - fo2);
+      if (fo2 === null) fo2 = Math.min(+m.fade_out || 0, dd - fi2);
+      apply(fi2, fo2); draw(); toast('반영했습니다 — 정확한 미리보기에서 들어 보세요'); });
+    $('#cmFi').onchange = e => { apply(+e.target.value, +m.fade_out || 0); draw(); };
+    $('#cmFo').onchange = e => { apply(Math.min(+m.fade_in || 0, dur() - +e.target.value), +e.target.value); draw(); };
+    const g = $('#cmG'); g.oninput = () => { $('#cmGv').textContent = Math.round(+g.value * 100) + '%'; }; g.onchange = () => edChange(() => { m.gain = r3(+g.value); });
+    $('#cmX').onclick = () => menu.remove();
+  };
+  draw(); document.body.append(menu);
+  const r = menu.getBoundingClientRect();
+  menu.style.left = Math.max(8, Math.min(x, innerWidth - r.width - 8)) + 'px'; menu.style.top = Math.max(8, Math.min(y, innerHeight - r.height - 8)) + 'px';
+}
+document.addEventListener('contextmenu', e => { const el = e.target.closest('#eCanvas [data-music]'); if (!el) return; e.preventDefault(); edMusicMenu(el.dataset.music, e.clientX, e.clientY); });
+document.addEventListener('pointerdown', e => {
+  if (!e.target.closest('.ed-cmenu')) document.querySelector('.ed-cmenu')?.remove();
+  const el = e.target.closest('#eCanvas [data-music]'); if (!el || e.pointerType === 'mouse') return;   // 터치: 길게 누르면 같은 메뉴
+  const x0 = e.clientX, y0 = e.clientY;
+  const tm = setTimeout(() => { done(); edMusicMenu(el.dataset.music, x0, y0); }, 600);
+  const mv = ev => { if (Math.abs(ev.clientX - x0) > 6 || Math.abs(ev.clientY - y0) > 6) done(); };
+  const done = () => { clearTimeout(tm); removeEventListener('pointermove', mv, true); removeEventListener('pointerup', done, true); removeEventListener('pointercancel', done, true); };
+  addEventListener('pointermove', mv, true); addEventListener('pointerup', done, true); addEventListener('pointercancel', done, true);
+}, true);
+document.addEventListener('keydown', e => { if (e.key === 'Escape') document.querySelector('.ed-cmenu')?.remove(); });
 async function edRenderOut() {
   const box = $('#eOut'); if (!box || !ED.proj) { if (box) box.innerHTML = '<b>결과물</b><p class="quiet">편집하면 자동 저장되고, 여기서 미리보기·완성본을 만듭니다.</p>'; return; }
   const renders = await q(S.sb.from('edit_renders').select('id,kind,rev,status,progress,files,error,created_at,finished_at').eq('project_id', ED.proj.id).order('created_at', { ascending: false }).limit(8));
