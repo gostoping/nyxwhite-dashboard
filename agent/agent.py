@@ -10,7 +10,7 @@ Supabase(중앙 기록 창고)만 바라보고 일합니다.
   새 버전이 시작에 계속 실패하면 이전 버전으로 되돌립니다.
 표준 라이브러리만 씁니다. 설정은 같은 폴더의 config.json(설치할 때 자동 생성)에 있습니다.
 """
-VERSION = "1.53.1"
+VERSION = "1.54.0"
 
 import base64
 import glob
@@ -2947,8 +2947,8 @@ def director_revise(t, cut_id):
     last = (cut.get("takes") or [{}])[-1] if cut.get("takes") else {}
     pl = t.get("payload") or {}
     # 감독이 끝까지 책임진다(대표 결정 2026-11-30): 감수 뒤 다시 만들기·연결 고치기·재제작은 감독 모델이 직접 고친다(연출 의도를 아는 사람)
-    dmodel = setting(ctx, "generation", "claude_director" if (pl.get("auto_retry") or pl.get("edge_fix") or pl.get("director_fix")) else "claude_detailer",
-                     "claude-opus-5-5" if (pl.get("auto_retry") or pl.get("edge_fix") or pl.get("director_fix")) else "claude-sonnet-5-5")
+    dmodel = setting(ctx, "generation", "claude_fixer" if (pl.get("auto_retry") or pl.get("edge_fix") or pl.get("director_fix")) else "claude_detailer",
+                     "claude-sonnet-5-5")   # 비용(12/1): 컷 고치기는 Sonnet 기본(설정 '컷 고치기 모델'에서 Opus로)
     progress(f"감독이 {cut.get('code')} 프롬프트를 고치는 중")
     rng = ((t.get("payload") or {}).get("script_range") or "").strip()   # 대표가 제작 탭에서 대본 범위를 늘리거나 줄임
     head = ("아래 컷 하나를 고쳐서 같은 형식(cuts 배열에 1개)으로 주세요. 이 컷이 맡을 대본 범위를 대표가 새로 정했습니다:\n"
@@ -4858,13 +4858,15 @@ scores(0~100)는 기록용으로 매긴다: anatomy, face_consistency, costume_b
  "scores": {{"anatomy": 0, "face_consistency": 0, "costume_background": 0, "expression_changes": 0, "gesture_action": 0, "pace": 0, "emotion": 0, "motion_quality": 0, "prompt_match": 0, "voice_emotion": 0, "voice_consistency": 0}},
  "summary": "본 것 요약 한두 줄",
  "lessons": [{{"fingerprint": "", "category": "face|costume|location|prop|continuity|expression|emotion_tone|dialogue|camera|motion|prompt|other", "problem": "", "rule": "", "bad_example": "", "severity": "보통|치명"}}]}}</json>"""
-    text, rcost = claude(model, system, content, max_tokens=5000, stage="video_review", episode_id=ep,
+    text, rcost = claude(model, system, content + [{"type": "text", "text": "답은 <json> 하나만. findings는 실제로 본 결함만(최대 12개, 한 줄씩), lessons는 새로 배울 것이 있을 때만 0~2개."}],
+                         max_tokens=10000, stage="video_review", episode_id=ep,
                          scene_no=cut.get("scene_no"), cut_code=cut.get("code"), note="검사원: 영상·소리 사실 확인")
     try:
         rv = pick_json(text)
-    except Exception:   # 답이 잘리거나 형식이 깨졌을 때 한 번 더(결과만 짧게)
-        text, rcost2 = claude(model, system, content + [{"type": "text", "text": "답을 <json>…</json> 하나로만, findings·lessons는 짧게 다시 써라."}],
-                              max_tokens=6000, stage="video_review", episode_id=ep, scene_no=cut.get("scene_no"), cut_code=cut.get("code"), note="검사원(형식 재요청)")
+    except Exception:   # 비용(12/1): 예전엔 사진 16장을 다시 보내 다시 봤다(거의 매번). 이제 사진 없이 쓴 답만 형식에 맞춰 다시 정리
+        text, rcost2 = claude("claude-haiku-5-5", "너는 형식 정리 담당이다. 받은 검사 기록을 내용을 바꾸지 말고 요청한 JSON 하나로만 옮긴다.",
+                              "아래 검사 기록(잘렸을 수 있음)을 <json>{\"findings\": [{\"t\": \"\", \"kind\": \"\", \"what\": \"\", \"severity\": \"치명|보통|가벼움\"}], \"scores\": {}, \"summary\": \"\", \"lessons\": []}</json> 하나로 옮겨라.\n\n" + (text or "")[-12000:],
+                              max_tokens=4000, stage="video_review", episode_id=ep, scene_no=cut.get("scene_no"), cut_code=cut.get("code"), note="검사원(형식 정리)")
         rv = pick_json(text)
     insp = {"findings": [f for f in (rv.get("findings") or []) if isinstance(f, dict)][:20], "summary": rv.get("summary") or ""}
     # 감독 최종 판정(대표 결정 2026-11-30): 연출 의도를 아는 감독이 검사 사실과 장면을 씬 비전에 대조해 통과·다시 만들기를 정하고, 고칠 방법도 직접 정한다
@@ -4873,7 +4875,7 @@ scores(0~100)는 기록용으로 매긴다: anatomy, face_consistency, costume_b
         plan = next((x.get("plan") or {} for x in rpc("agent_scene_plans", p_token=TOKEN, p_episode=ep) or [] if inum(x.get("scene_no") or 0) == inum(cut.get("scene_no") or 0)), {}) or {}
     except Exception:
         pass
-    dmodel = setting(ctx, "generation", "claude_director", "claude-opus-5-5")
+    dmodel = setting(ctx, "generation", "claude_judge", "claude-sonnet-5-5")   # 비용(12/1): 판정은 Sonnet 기본(설정에서 Opus로 바꿀 수 있음)
     dcontent = [x for i, x in enumerate(content) if x.get("type") != "image" or (i // 2) % 2 == 0][:40]   # 장면은 1초 간격만(비용)
     dcontent.append({"type": "text", "text": "[이 쇼트의 제작 지시서]\n" + json.dumps(cut.get("shot_sheet") or {}, ensure_ascii=False)[:5000]
                      + "\n[씬 연출 계획]\n" + json.dumps(plan, ensure_ascii=False)[:3000]
