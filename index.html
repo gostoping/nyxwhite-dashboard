@@ -538,7 +538,7 @@ Supabase(중앙 기록 창고)만 바라보고 일합니다.
   새 버전이 시작에 계속 실패하면 이전 버전으로 되돌립니다.
 표준 라이브러리만 씁니다. 설정은 같은 폴더의 config.json(설치할 때 자동 생성)에 있습니다.
 """
-VERSION = "1.54.0"
+VERSION = "1.54.1"
 
 import base64
 import glob
@@ -1190,6 +1190,14 @@ def pulse():
                      p_state="busy" if lanes_busy() else "idle", p_current_job=lanes_busy(), p_last_error=None,
                      p_info={"hostname": socket.gethostname(), "tasks": sorted(TASKS), "started_at": STARTED})
             PULSE["last"] = time.time()
+            if time.time() - PULSE.get("orphan", 0) > 600:   # 10분마다: 생성 일이 없는데 묶여 있는 컷을 '실패'로(다시 승인할 수 있게)
+                PULSE["orphan"] = time.time()
+                try:
+                    n = rpc("agent_fix_orphan_cuts", p_token=TOKEN)
+                    if n:
+                        log(f"생성 일이 없어 묶여 있던 컷 {n}개를 '실패'로 돌림(다시 승인 가능)")
+                except Exception:
+                    pass
             for c in hb.get("commands") or []:
                 if c["command"] in ("restart", "update"):
                     PULSE["restart"] = c["command"]
@@ -4965,7 +4973,7 @@ def t_generate(t):
             raise   # run_task가 잠시 뒤 다시 맡김 → inflight_take로 이어서
         try:
             cut = rpc("agent_get_cut", p_token=TOKEN, p_id=t["cut_id"]) or {}
-            if cut.get("status") == "generating":
+            if cut.get("status") in ("generating", "approved"):
                 k = inflight_take(cut)
                 if k:
                     rpc("agent_save_take", p_token=TOKEN, p={"id": k["id"], "status": "failed", "error": str(e)[:300]})
