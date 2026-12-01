@@ -10,7 +10,7 @@ Supabase(중앙 기록 창고)만 바라보고 일합니다.
   새 버전이 시작에 계속 실패하면 이전 버전으로 되돌립니다.
 표준 라이브러리만 씁니다. 설정은 같은 폴더의 config.json(설치할 때 자동 생성)에 있습니다.
 """
-VERSION = "1.52.1"
+VERSION = "1.53.0"
 
 import base64
 import glob
@@ -2253,7 +2253,17 @@ ANATOMY: "Each person has exactly two arms and two hands with five fingers each.
         sysp = sysp.replace("- 씬 번호는 대본에 나온 순서대로 1부터. 컷은 4~15초.", "- 씬 번호는 대본에 나온 순서대로 1부터. 쇼트는 주 화면 4~15초, 덮는 쇼트 4초.")
         sysp = sysp.replace("- continue_prev: 같은 씬에서 앞 컷과 동작이 바로 이어지면 true(앞 컷 마지막 장면에서 시작).", "- continue_prev: 쇼트 방식에서는 늘 false.")
         sysp = sysp.replace('"continue_prev": false, "sheet":', '"continue_prev": false, "shot": ' + SHOT_FIELD + ', "sheet":')
-    return sysp + songs_text(ctx)
+    return sysp + REALTIME_RULES + songs_text(ctx)
+
+
+REALTIME_RULES = """
+
+[실제 속도 — 대표 지시(12/1): 대본이나 대표가 따로 지시하지 않으면 슬로 모션·느린 동작 금지]
+- 모든 동작은 실제 사람의 보통 속도(real-time). 마이크를 뽑기·들기·내리기, 손 잡기, 주먹 펴기, 한 걸음 같은 동작은 0.5~1초 안에 끝낸다.
+- 영어 프롬프트에 slowly / slow / very slowly / gradually / gently / over the full shot / across the whole shot / languid 를 쓰지 않는다. 대신 at natural real-time speed, briskly, in one quick natural motion, within about one second.
+- 남는 시간은 동작을 늘이지 말고 '동작 → 멈춘 반응(표정·숨·시선)'으로 채운다. 한 쇼트에 동작 하나를 몇 초에 걸쳐 늘이지 않는다.
+- 카메라도 마찬가지: 아주 느린 밀기(very slow push-in) 대신 고정 또는 짧은 밀기.
+- 예외: 대본·대표 지시에 '슬로 모션' '천천히'가 명시된 장면만."""
 
 
 _SONGS = {}
@@ -4530,6 +4540,8 @@ def _generate(t):
         body["image_urls"] = refs
         if has_place_ref(ctx, cut.get("reference_names")):   # 참고 사진으로 만들 때: 장소 사진은 무드만, 구도는 프롬프트대로
             body["prompt"] = body["prompt"].rstrip() + PLACE_MOOD_NOTE
+    body["prompt"] = realtime_prompt(body.get("prompt") or "", ctx, cut)
+    cut = {**cut, "prompt": realtime_prompt(cut.get("prompt") or "", ctx, cut)}
     song_note = ""
     sg_shot = (shot_of(cut) or {}).get("song") if shot_of(cut) else None
     if sg_shot and "ref" in vm["routes"] and not inflight_take(cut):
@@ -4869,6 +4881,8 @@ scores(0~100)는 기록용으로 매긴다: anatomy, face_consistency, costume_b
 - remake: 치명 결함(사람·팔·손 개수, 같은 쪽 손 둘, 소품 중복, 다른 얼굴, 얼굴이 화면 가장자리에 잘림, 배경음악, 대사 다름)이 쓸 구간에 있거나, 연출 목적이 살지 않음(밋밋함·시선 틀림·감정 없음).
 - remake면 fix에 다음 테이크를 어떻게 바꿀지 감독이 직접 쓴다: 연출 의도는 지키고 결함의 원인을 없앤다. 얼굴을 자르거나 동작·감정을 지워 결함을 피하지 않는다.
   (예: 손 좌우 결함 → 손 하나만 움직이게, 카메라 위치·손등/손바닥·엄지 방향 명시 / 얼굴 노출 → 역광 실루엣·초점 밖으로)
+- 속도(대표 지시 12/1): 지시에 없는 슬로 모션·늘어진 동작은 결함. 1초 간격 장면에서 한 동작(마이크 들기·손 잡기 등)이 2초 넘게 이어지면 느린 것.
+  편집에서 빠르게(1.25~2배) 하면 자연스러워지면 pass + edit_note에 '속도 1.5배'처럼 적고, 대사 입 모양이 있어 빠르게 할 수 없으면 remake(fix: 실제 속도, 1초 안에 끝내고 반응으로 채우기).
 - quality: 0~100(드라마 화면으로서의 완성도). 검사원의 가벼운 지적은 무시해도 된다.
 답: <json>{"verdict": "pass|remake", "quality": 0, "why": "대표용 한두 줄(한국어)", "fix": "remake일 때 다음 테이크 지시(한국어, 구체적으로)", "edit_note": ""}</json>"""
     dec = {}
@@ -7059,6 +7073,51 @@ def premiere_xml(path, name, clips, srcs, musics, W, H, total, src_dir):
         f.write(xml)
 
 
+SLOW_WORDS = [(r"\bvery slowly\b", "at natural real-time speed"), (r"\bslowly\b", "at natural speed"), (r"\bvery slow\b", "natural"),
+              (r"\bslow\b(?=\s+(?:step|push|push-in|dolly|move|movement|turn|nod|tilt|pan|lift|rise|motion))", "natural"),
+              (r"\bgradually\b", "smoothly"), (r"\b(?:over|across) the (?:full|whole|entire) shot\b", "within about one second"),
+              (r"\blanguid(?:ly)?\b", "natural")]
+
+
+def realtime_prompt(p, ctx, cut):
+    """대표 지시(12/1): 따로 지시하지 않은 느린 동작을 없앤다. 대본·지시에 슬로 모션/천천히가 있으면 그대로 둔다."""
+    asked = " ".join(str(x or "") for x in [cut.get("dialogue"), (cut.get("staging") or {}).get("owner_note"), cut.get("fix_request")])
+    if re.search(r"슬로\s*모션|slow[ -]?motion|천천히|느리게", asked, re.I):
+        return p
+    q = p
+    for pat, rep in SLOW_WORDS:
+        q = re.sub(pat, rep, q, flags=re.I)
+    if "real-time speed" not in q:
+        q = q.rstrip() + "\nSPEED: Everything moves at natural real-time speed — no slow motion; each action finishes within about one second, then hold the reaction."
+    return q
+
+
+def retime_src(src, speed, work):
+    """영상을 speed배로(1.25 = 빠르게). 소리는 음 높이 그대로 빠르게(atempo). 같은 파일·배속은 한 번만 만든다."""
+    try:
+        sp = float(speed or 1)
+    except (TypeError, ValueError):
+        sp = 1.0
+    if abs(sp - 1) < 0.01:
+        return src
+    sp = max(0.5, min(3.0, sp))
+    out = os.path.join(work, f"rt_{hashlib.sha1((src + str(sp)).encode()).hexdigest()[:10]}.mp4")
+    if os.path.exists(out):
+        return out
+    at, r = [], sp
+    while r > 2.0:
+        at.append("atempo=2.0"); r /= 2.0
+    while r < 0.5:
+        at.append("atempo=0.5"); r /= 0.5
+    at.append(f"atempo={r:.4f}")
+    if has_audio(src):
+        ff("-i", src, "-filter_complex", f"[0:v]setpts=PTS/{sp:.4f}[v];[0:a]{','.join(at)}[a]", "-map", "[v]", "-map", "[a]",
+           "-c:v", "libx264", "-preset", "veryfast", "-crf", "16", "-c:a", "aac", "-b:a", "192k", out)
+    else:
+        ff("-i", src, "-vf", f"setpts=PTS/{sp:.4f}", "-an", "-c:v", "libx264", "-preset", "veryfast", "-crf", "16", out)
+    return out
+
+
 @task("assemble")
 def t_assemble(t):
     rid = (t.get("payload") or {}).get("render_id")
@@ -7086,6 +7145,9 @@ def t_assemble(t):
         if bad:
             raise bad
         srcs, csrcs = allsrc[:len(clips)], allsrc[len(clips):]
+        # 배속(편집의 '속도'): 원본을 그 배속으로 바꾼 파일을 쓴다 — 타임라인의 in/out은 바뀐 파일 기준 초
+        srcs = [retime_src(src, c.get("speed"), work) for c, src in zip(clips, srcs)]
+        csrcs = [retime_src(src, o.get("speed"), work) for o, src in zip(covers, csrcs)]
         W, H = video_size(srcs[0])
         if kind == "preview":
             s = 640 / max(W, H)

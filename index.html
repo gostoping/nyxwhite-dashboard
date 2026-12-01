@@ -538,7 +538,7 @@ Supabase(중앙 기록 창고)만 바라보고 일합니다.
   새 버전이 시작에 계속 실패하면 이전 버전으로 되돌립니다.
 표준 라이브러리만 씁니다. 설정은 같은 폴더의 config.json(설치할 때 자동 생성)에 있습니다.
 """
-VERSION = "1.52.1"
+VERSION = "1.53.0"
 
 import base64
 import glob
@@ -2781,7 +2781,17 @@ ANATOMY: "Each person has exactly two arms and two hands with five fingers each.
         sysp = sysp.replace("- 씬 번호는 대본에 나온 순서대로 1부터. 컷은 4~15초.", "- 씬 번호는 대본에 나온 순서대로 1부터. 쇼트는 주 화면 4~15초, 덮는 쇼트 4초.")
         sysp = sysp.replace("- continue_prev: 같은 씬에서 앞 컷과 동작이 바로 이어지면 true(앞 컷 마지막 장면에서 시작).", "- continue_prev: 쇼트 방식에서는 늘 false.")
         sysp = sysp.replace('"continue_prev": false, "sheet":', '"continue_prev": false, "shot": ' + SHOT_FIELD + ', "sheet":')
-    return sysp + songs_text(ctx)
+    return sysp + REALTIME_RULES + songs_text(ctx)
+
+
+REALTIME_RULES = """
+
+[실제 속도 — 대표 지시(12/1): 대본이나 대표가 따로 지시하지 않으면 슬로 모션·느린 동작 금지]
+- 모든 동작은 실제 사람의 보통 속도(real-time). 마이크를 뽑기·들기·내리기, 손 잡기, 주먹 펴기, 한 걸음 같은 동작은 0.5~1초 안에 끝낸다.
+- 영어 프롬프트에 slowly / slow / very slowly / gradually / gently / over the full shot / across the whole shot / languid 를 쓰지 않는다. 대신 at natural real-time speed, briskly, in one quick natural motion, within about one second.
+- 남는 시간은 동작을 늘이지 말고 '동작 → 멈춘 반응(표정·숨·시선)'으로 채운다. 한 쇼트에 동작 하나를 몇 초에 걸쳐 늘이지 않는다.
+- 카메라도 마찬가지: 아주 느린 밀기(very slow push-in) 대신 고정 또는 짧은 밀기.
+- 예외: 대본·대표 지시에 '슬로 모션' '천천히'가 명시된 장면만."""
 
 
 _SONGS = {}
@@ -5058,6 +5068,8 @@ def _generate(t):
         body["image_urls"] = refs
         if has_place_ref(ctx, cut.get("reference_names")):   # 참고 사진으로 만들 때: 장소 사진은 무드만, 구도는 프롬프트대로
             body["prompt"] = body["prompt"].rstrip() + PLACE_MOOD_NOTE
+    body["prompt"] = realtime_prompt(body.get("prompt") or "", ctx, cut)
+    cut = {**cut, "prompt": realtime_prompt(cut.get("prompt") or "", ctx, cut)}
     song_note = ""
     sg_shot = (shot_of(cut) or {}).get("song") if shot_of(cut) else None
     if sg_shot and "ref" in vm["routes"] and not inflight_take(cut):
@@ -5397,6 +5409,8 @@ scores(0~100)는 기록용으로 매긴다: anatomy, face_consistency, costume_b
 - remake: 치명 결함(사람·팔·손 개수, 같은 쪽 손 둘, 소품 중복, 다른 얼굴, 얼굴이 화면 가장자리에 잘림, 배경음악, 대사 다름)이 쓸 구간에 있거나, 연출 목적이 살지 않음(밋밋함·시선 틀림·감정 없음).
 - remake면 fix에 다음 테이크를 어떻게 바꿀지 감독이 직접 쓴다: 연출 의도는 지키고 결함의 원인을 없앤다. 얼굴을 자르거나 동작·감정을 지워 결함을 피하지 않는다.
   (예: 손 좌우 결함 → 손 하나만 움직이게, 카메라 위치·손등/손바닥·엄지 방향 명시 / 얼굴 노출 → 역광 실루엣·초점 밖으로)
+- 속도(대표 지시 12/1): 지시에 없는 슬로 모션·늘어진 동작은 결함. 1초 간격 장면에서 한 동작(마이크 들기·손 잡기 등)이 2초 넘게 이어지면 느린 것.
+  편집에서 빠르게(1.25~2배) 하면 자연스러워지면 pass + edit_note에 '속도 1.5배'처럼 적고, 대사 입 모양이 있어 빠르게 할 수 없으면 remake(fix: 실제 속도, 1초 안에 끝내고 반응으로 채우기).
 - quality: 0~100(드라마 화면으로서의 완성도). 검사원의 가벼운 지적은 무시해도 된다.
 답: <json>{"verdict": "pass|remake", "quality": 0, "why": "대표용 한두 줄(한국어)", "fix": "remake일 때 다음 테이크 지시(한국어, 구체적으로)", "edit_note": ""}</json>"""
     dec = {}
@@ -7587,6 +7601,51 @@ def premiere_xml(path, name, clips, srcs, musics, W, H, total, src_dir):
         f.write(xml)
 
 
+SLOW_WORDS = [(r"\bvery slowly\b", "at natural real-time speed"), (r"\bslowly\b", "at natural speed"), (r"\bvery slow\b", "natural"),
+              (r"\bslow\b(?=\s+(?:step|push|push-in|dolly|move|movement|turn|nod|tilt|pan|lift|rise|motion))", "natural"),
+              (r"\bgradually\b", "smoothly"), (r"\b(?:over|across) the (?:full|whole|entire) shot\b", "within about one second"),
+              (r"\blanguid(?:ly)?\b", "natural")]
+
+
+def realtime_prompt(p, ctx, cut):
+    """대표 지시(12/1): 따로 지시하지 않은 느린 동작을 없앤다. 대본·지시에 슬로 모션/천천히가 있으면 그대로 둔다."""
+    asked = " ".join(str(x or "") for x in [cut.get("dialogue"), (cut.get("staging") or {}).get("owner_note"), cut.get("fix_request")])
+    if re.search(r"슬로\s*모션|slow[ -]?motion|천천히|느리게", asked, re.I):
+        return p
+    q = p
+    for pat, rep in SLOW_WORDS:
+        q = re.sub(pat, rep, q, flags=re.I)
+    if "real-time speed" not in q:
+        q = q.rstrip() + "\nSPEED: Everything moves at natural real-time speed — no slow motion; each action finishes within about one second, then hold the reaction."
+    return q
+
+
+def retime_src(src, speed, work):
+    """영상을 speed배로(1.25 = 빠르게). 소리는 음 높이 그대로 빠르게(atempo). 같은 파일·배속은 한 번만 만든다."""
+    try:
+        sp = float(speed or 1)
+    except (TypeError, ValueError):
+        sp = 1.0
+    if abs(sp - 1) < 0.01:
+        return src
+    sp = max(0.5, min(3.0, sp))
+    out = os.path.join(work, f"rt_{hashlib.sha1((src + str(sp)).encode()).hexdigest()[:10]}.mp4")
+    if os.path.exists(out):
+        return out
+    at, r = [], sp
+    while r > 2.0:
+        at.append("atempo=2.0"); r /= 2.0
+    while r < 0.5:
+        at.append("atempo=0.5"); r /= 0.5
+    at.append(f"atempo={r:.4f}")
+    if has_audio(src):
+        ff("-i", src, "-filter_complex", f"[0:v]setpts=PTS/{sp:.4f}[v];[0:a]{','.join(at)}[a]", "-map", "[v]", "-map", "[a]",
+           "-c:v", "libx264", "-preset", "veryfast", "-crf", "16", "-c:a", "aac", "-b:a", "192k", out)
+    else:
+        ff("-i", src, "-vf", f"setpts=PTS/{sp:.4f}", "-an", "-c:v", "libx264", "-preset", "veryfast", "-crf", "16", out)
+    return out
+
+
 @task("assemble")
 def t_assemble(t):
     rid = (t.get("payload") or {}).get("render_id")
@@ -7614,6 +7673,9 @@ def t_assemble(t):
         if bad:
             raise bad
         srcs, csrcs = allsrc[:len(clips)], allsrc[len(clips):]
+        # 배속(편집의 '속도'): 원본을 그 배속으로 바꾼 파일을 쓴다 — 타임라인의 in/out은 바뀐 파일 기준 초
+        srcs = [retime_src(src, c.get("speed"), work) for c, src in zip(clips, srcs)]
+        csrcs = [retime_src(src, o.get("speed"), work) for o, src in zip(covers, csrcs)]
         W, H = video_size(srcs[0])
         if kind == "preview":
             s = 640 / max(W, H)
@@ -14657,7 +14719,7 @@ function edClipBlock(x) {
   const warn = pend ? ' ed-pending' : cut.best_take_id && cut.best_take_id !== c.take_id ? ' ed-newtake' : tk.verdict !== 'pass' ? ' ed-unpassed' : '';
   return `${+c.gap > 0 ? `<div class="ed-gap" data-gap="${c.id}" style="left:${(x.start - c.gap) * ED.pps}px;width:${c.gap * ED.pps}px" title="정적 ${c.gap}초"></div>` : ''}
     <div class="ed-clip${sel ? ' sel' : ''}${warn}${ED.loop === c.id ? ' loop' : ''}" data-clip="${c.id}" style="left:${x.start * ED.pps}px;width:${Math.max(4, x.dur * ED.pps - 2)}px;${poster ? `background-image:url('${poster}')` : ''}">
-      <i class="h l" data-trim="in"></i><span>${esc(clipCode(c))}<small>${pend ? '🔄 다시 만드는 중' : x.dur.toFixed(1) + 's'}</small></span><i class="h r" data-trim="out"></i></div>`;
+      <i class="h l" data-trim="in"></i><span>${esc(clipCode(c))}<small>${pend ? '🔄 다시 만드는 중' : x.dur.toFixed(1) + 's' + (spd(c) !== 1 ? ` ⏩${spd(c)}배` : '')}</small></span><i class="h r" data-trim="out"></i></div>`;
 }
 // 프롬프트 줄: 영상 칸과 같은 자리·같은 길이. 누르면 제작 탭의 프롬프트 창(한글·영어·지시서·대표 지시·영상 만들기)을 그대로 연다
 function edPromptBlock(x) {
@@ -14727,9 +14789,19 @@ function edCoverBlock(x) {
   const o = x.o, tk = ED.takes[o.take_id] || {}, cut = ED.cuts.find(c => c.id === o.cut_id) || {}, poster = ED.urls[tk.files?.poster];
   const sel = ED.sel?.type === 'cover' && ED.sel.id === o.id;
   return `<div class="ed-cover${sel ? ' sel' : ''}" data-cover="${o.id}" title="덮는 쇼트 — 끌어서 위치, 가장자리를 끌어 길이" style="left:${x.start * ED.pps}px;width:${Math.max(4, x.dur * ED.pps - 2)}px;${poster ? `background-image:url('${poster}')` : ''}">
-    <i class="h l" data-trim="in"></i><span>${SHOT_ICON[o.kind] || '🔁'} ${esc((cut.code || '').replace(/^E\d+-/, '').replace('-', ' '))}<small>${x.dur.toFixed(1)}s</small></span>${cut.id ? `<b class="pbtn" data-pcut="${cut.id}" title="이 덮는 쇼트의 프롬프트 열기·고치기">📝</b>` : ''}<i class="h r" data-trim="out"></i></div>`;
+    <i class="h l" data-trim="in"></i><span>${SHOT_ICON[o.kind] || '🔁'} ${esc((cut.code || '').replace(/^E\d+-/, '').replace('-', ' '))}<small>${x.dur.toFixed(1)}s${spd(o) !== 1 ? ` ⏩${spd(o)}배` : ''}</small></span>${cut.id ? `<b class="pbtn" data-pcut="${cut.id}" title="이 덮는 쇼트의 프롬프트 열기·고치기">📝</b>` : ''}<i class="h r" data-trim="out"></i></div>`;
 }
 // 내레이션을 타임라인 t초로: 그 시각의 주 화면 컷에 다시 붙인다(앞 컷으로도 옮길 수 있게 — 대표 지적 12/1)
+// 속도 바꾸기: 화면에서 보이는 구간은 그대로 두고 빠르게/느리게(대표 지시 12/1: 느린 동작 없애기)
+function edSetSpeed(o, ns) {
+  const os = spd(o); ns = Math.max(0.5, Math.min(3, ns)); if (Math.abs(os - ns) < 0.001) return;
+  const k = os / ns;
+  ['in', 'out', 'src_len'].forEach(f => { if (o[f] != null) o[f] = r3(+o[f] * k); });
+  if (o.len != null) o.len = r3(Math.max(0.3, Math.min(+o.len * k, (+o.src_len || 99) - (+o.in || 0))));   // 덮는 쇼트: 같은 장면을 더 짧은 시간에
+  if (ns === 1) delete o.speed; else o.speed = ns;
+}
+const edSpeedBtns = (o, key) => `<label style="margin-top:8px">속도 <span class="quiet">(느린 동작은 빠르게 — 입 모양 있는 대사 컷은 1.25배까지 권장)</span></label>
+  <div class="row" style="gap:4px;flex-wrap:wrap">${[1, 1.25, 1.5, 2].map(n => `<button class="btn small${Math.abs(spd(o) - n) < 0.01 ? ' primary' : ''}" data-${key}="${n}">${n}배</button>`).join('')}</div>`;
 function edVoMoveTo(v, t) {
   const L = ED.L || edLayout(); t = Math.max(0, t);
   const x = L.clips.find(y => t >= y.start && t < y.start + y.dur) || [...L.clips].reverse().find(y => y.start <= t) || L.clips[0]; if (!x) return;
@@ -14773,6 +14845,7 @@ function edInspector() {
         <div><label>끝 (원본 ${(+c.src_len || 0).toFixed(1)}초 중)</label>${num('iOut', (+c.out).toFixed(2), 0.1, 0, c.src_len)}</div>
       </div>
       <div class="row" style="margin-top:6px"><button class="btn small" id="iSetIn">재생 위치를 시작으로</button><button class="btn small" id="iSetOut">재생 위치를 끝으로</button></div>
+      ${edSpeedBtns(c, 'ispd')}
       <label>이 컷 앞 정적 (검은 화면, 초)</label>${num('iGap', (+c.gap || 0).toFixed(1), 0.5, 0, 10)}
       <label>대사 위치: <b id="iOffV">${edOffLabel(+c.voice_offset || 0)}</b></label>
       <input type="range" id="iOff" min="-2" max="2" step="0.05" value="${+c.voice_offset || 0}">
@@ -14786,6 +14859,7 @@ function edInspector() {
       ${(ED.tl.cover_pool || []).length ? `<div class="row" style="margin-top:10px;gap:6px"><span class="quiet">덮는 쇼트 얹기</span>
         <select id="iCovPick" style="width:auto;flex:1">${ED.tl.cover_pool.map((p, i) => `<option value="${i}">${SHOT_ICON[p.kind] || '🔁'} ${esc((p.code || '').replace(/^E\d+-/, ''))} ${esc(p.kind || '')}</option>`).join('')}</select>
         <button class="btn small" id="iCovAdd" title="재생 위치(이 컷 안)부터 2초 동안 화면만 그 쇼트로 바꿉니다">재생 위치에 얹기</button></div>` : ''}`;
+    box.querySelectorAll('[data-ispd]').forEach(b => b.onclick = () => { edChange(() => edSetSpeed(c, +b.dataset.ispd)); toast(`${b.dataset.ispd}배 속도로 바꿨습니다`); });
     const ca = $('#iCovAdd'); if (ca) ca.onclick = () => {
       const rel = ED.t - x.start; if (rel < 0 || rel > x.dur - 0.6) return toast('재생 위치를 이 컷 안에 두세요');
       const p = ED.tl.cover_pool[+$('#iCovPick').value]; if (!p) return;
@@ -14857,6 +14931,7 @@ function edInspector() {
       <div class="ed-grid2"><div><label>덮기 시작 (주 화면 시작에서 초)</label>${num('cAt', (+o.at).toFixed(2), 0.1, 0)}</div>
         <div><label>덮는 길이 (초)</label>${num('cLen', (+o.len).toFixed(2), 0.1, 0.5)}</div></div>
       <label>이 쇼트의 어디부터 (원본 ${(+o.src_len || 4).toFixed(1)}초 중)</label>${num('cIn', (+o.in || 0).toFixed(2), 0.1, 0)}
+      ${edSpeedBtns(o, 'cspd')}
       <div class="row" style="margin-top:10px"><button class="btn small" id="cHere">재생 위치에서 덮기 시작</button><button class="btn small" id="cPlay">이 구간 재생</button>
         <button class="btn small danger" id="cDel" style="margin-left:auto">덮기 빼기</button></div>`;
     const hd = host ? host.dur : 99;
@@ -14868,6 +14943,7 @@ function edInspector() {
     $('#cHere').onclick = () => { if (!host || ED.t < host.start || ED.t > host.start + host.dur - 0.5) return toast('재생 위치를 아래 주 화면 안에 두세요'); edChange(() => { o.at = r3(ED.t - host.start); }); };
     $('#cPlay').onclick = () => { edSeek(Math.max(0, x.start - 1)); edPlay(x.start + x.dur + 1); };
     $('#cDel').onclick = () => edDelete();
+    box.querySelectorAll('[data-cspd]').forEach(b => b.onclick = () => { edChange(() => edSetSpeed(o, +b.dataset.cspd)); toast(`${b.dataset.cspd}배 속도로 바꿨습니다`); });
   } else if (sel?.type === 'vo') {
     const x = (L.vo || []).find(y => y.v.id === sel.id); if (!x) { ED.sel = null; return edInspector(); }
     const v = x.v, host = L.pos[v.clip_id];
@@ -15272,19 +15348,22 @@ const edVids = () => [$('#eVid'), $('#eVid2')].filter(Boolean);
 function edV() { const vs = edVids(); return vs[(ED.vi || 0) % vs.length] || null; }
 function edOther() { const vs = edVids(); return vs.length > 1 ? vs[1 - ((ED.vi || 0) % 2)] : null; }
 const edUrl = x => x && (ED.urls[takeOf(x.c).files?.preview] || takeOf(x.c).remote_url || null);
+// 배속(편집의 '속도'): in/out/src_len은 '바뀐 속도 기준 초'로 저장하고, 원본 파일 시각 = 그 값 × 배속
+const spd = c => Math.max(0.5, Math.min(3, +(c?.speed) || 1));
 function edNextOf(x) { return x ? ED.L.clips.find(y => y.start >= x.start + x.dur - 0.05 && y !== x) : null; }
 function edPreload(x) {   // 다음 컷을 숨은 플레이어에 미리(같은 파일을 이어 쓰는 컷이면 필요 없음)
   const o = edOther(), nx = edNextOf(x); if (!o || !nx) return;
   const u = edUrl(nx); if (!u || u === edV()?.dataset.src) return;
   if (o.dataset.src !== u) { o.src = u; o.dataset.src = u; o.preload = 'auto'; }
   o.muted = true; o.pause();
-  const go = () => { try { o.currentTime = +nx.c.in || 0; } catch {} };
+  const go = () => { try { o.currentTime = (+nx.c.in || 0) * spd(nx.c); o.playbackRate = spd(nx.c); } catch {} };
   if (o.readyState >= 1) go(); else o.onloadedmetadata = go;
 }
 function edSwapTo(x) {   // 숨은 플레이어가 이 컷을 갖고 있으면 그쪽으로 바로 바꾼다
   const o = edOther(), u = edUrl(x); if (!o || !u || o.dataset.src !== u || o.readyState < 2) return false;
-  const v = edV(); const pos = +x.c.in + (ED.t - x.start);
+  const v = edV(); const pos = (+x.c.in + (ED.t - x.start)) * spd(x.c);
   if (Math.abs(o.currentTime - pos) > 0.08) { try { o.currentTime = pos; } catch {} }
+  o.playbackRate = spd(x.c);
   o.muted = ED.mode === 'music'; o.volume = Math.min(1, x.c.voice_gain ?? 1);
   o.style.visibility = 'visible'; o.style.zIndex = 1; if (ED.playing) o.play().catch(() => {});
   if (v) { v.style.zIndex = 0; v.pause(); setTimeout(() => { if (edV() !== v) v.style.visibility = 'hidden'; }, 60); }
@@ -15302,8 +15381,8 @@ function edShowFrame() {
   const cur = edV();
   cur.style.visibility = 'visible'; cur.style.zIndex = 1;
   if (cur.dataset.src !== url) { cur.src = url; cur.dataset.src = url; }
-  const pos = +x.c.in + (ED.t - x.start);
-  const apply = () => { try { if (Math.abs(cur.currentTime - pos) > 0.05) cur.currentTime = pos; } catch {} };
+  const pos = (+x.c.in + (ED.t - x.start)) * spd(x.c); cur.playbackRate = spd(x.c);
+  const apply = () => { try { if (Math.abs(cur.currentTime - pos) > 0.05) cur.currentTime = pos; cur.playbackRate = spd(x.c); } catch {} };
   if (cur.readyState >= 1) apply(); else cur.onloadedmetadata = apply;
   cur.volume = Math.min(1, x.c.voice_gain ?? 1); cur.muted = ED.mode === 'music';
   edPreload(x);
@@ -15370,12 +15449,13 @@ function edPlay(stopAt) {
     const v = edV(); const x = edAt(ED.t);
     if (x && v && !v.paused && v.dataset.src === edUrl(x)) {
       ED.stall = null;
-      ED.t = x.start + (v.currentTime - +x.c.in);
-      if (lp && x === lp && v.currentTime >= +x.c.out - 0.04) { ED.t = lp.start; try { v.currentTime = +x.c.in; } catch {} }
-      else if (v.currentTime >= +x.c.out - 0.04) {   // 컷 경계: 다음 컷으로
+      const sx = spd(x.c);
+      ED.t = x.start + (v.currentTime / sx - +x.c.in);
+      if (lp && x === lp && v.currentTime >= (+x.c.out - 0.04) * sx) { ED.t = lp.start; try { v.currentTime = +x.c.in * sx; } catch {} }
+      else if (v.currentTime >= (+x.c.out - 0.04) * sx) {   // 컷 경계: 다음 컷으로
         const nx = edNextOf(x);
         ED.t = x.start + x.dur + 0.001;
-        if (nx && edUrl(nx) === v.dataset.src && Math.abs(+nx.c.in - +x.c.out) < 0.06) { /* 같은 파일이 이어지면 그대로 흘려보낸다 */ }
+        if (nx && edUrl(nx) === v.dataset.src && spd(nx.c) === sx && Math.abs(+nx.c.in - +x.c.out) < 0.06) { /* 같은 파일이 이어지면 그대로 흘려보낸다 */ }
         else if (nx && nx.start <= ED.t + 0.01) { if (!edSwapTo(nx)) { edShowFrame(); edV()?.play().catch(() => {}); } else edPreload(nx); }
         else edShowFrame();
       }
@@ -15442,7 +15522,7 @@ function edCoverSync() {
   if (!x || !url || ED.mode === 'voice' || ED.mode === 'music') { if (!el.hidden) { el.pause(); el.hidden = true; } return; }
   if (el.dataset.src !== url) { el.src = url; el.dataset.src = url; }
   el.hidden = false; el.muted = true;
-  const want = (+x.o.in || 0) + (ED.t - x.start);
+  const want = ((+x.o.in || 0) + (ED.t - x.start)) * spd(x.o); el.playbackRate = spd(x.o);
   if (Math.abs(el.currentTime - want) > (ED.playing ? 0.3 : 0.04)) { try { el.currentTime = want; } catch {} }
   if (ED.playing && el.paused) el.play().catch(() => {}); else if (!ED.playing && !el.paused) el.pause();
 }
