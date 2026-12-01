@@ -1,0 +1,23 @@
+# DB 진단(읽기 전용): 느려졌을 때 지금 돌고 있는 쿼리·많이 쓰는 쿼리·큰 표를 본다. Actions에서 수동 실행.
+name: DB 진단
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  diag:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: psql 준비
+        run: command -v psql || (sudo apt-get update -qq && sudo apt-get install -y -qq postgresql-client)
+      - name: 진단
+        env:
+          DB_URL: ${{ secrets.SUPABASE_DB_URL }}
+        run: |
+          q() { echo "=== $1"; PGOPTIONS="-c statement_timeout=60s -c default_transaction_read_only=on" psql "$DB_URL" -X -P pager=off -c "$2" || true; }
+          q "지금 돌고 있는 쿼리(오래된 순)" "select pid, state, now()-query_start as dur, wait_event_type, wait_event, left(regexp_replace(query,'\s+',' ','g'),220) q from pg_stat_activity where datname=current_database() and state<>'idle' and pid<>pg_backend_pid() order by query_start limit 40"
+          q "연결 수" "select usename, application_name, state, count(*) from pg_stat_activity group by 1,2,3 order by 4 desc limit 20"
+          q "많이 쓰는 쿼리(총 시간)" "select calls, round(total_exec_time) total_ms, round(mean_exec_time) mean_ms, left(regexp_replace(query,'\s+',' ','g'),220) q from pg_stat_statements order by total_exec_time desc limit 25"
+          q "큰 표" "select relname, pg_size_pretty(pg_total_relation_size(relid)) size, n_live_tup, n_dead_tup, seq_scan, idx_scan from pg_stat_user_tables order by pg_total_relation_size(relid) desc limit 20"
+          q "잠금 대기" "select pid, locktype, mode, granted, relation::regclass from pg_locks where not granted limit 20"
