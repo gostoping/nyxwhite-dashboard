@@ -12747,6 +12747,8 @@ function flowView(ep, sceneNos, scenes, scText, scInfo, rate, pkgs = [], takes =
           <div class="cacts">${(() => { const ts = takes.filter(x => x.cut_id === c.id);
               const sh = ts.find(x => x.id === c.best_take_id && urls[x.files?.preview]) || ts.filter(x => urls[x.files?.preview]).at(-1);
               return sh ? `<button class="btn small primary" data-vplay="${esc(urls[sh.files.preview])}" data-vposter="${esc(urls[sh.files?.poster] || '')}" data-vtitle="${esc(`S#${c.scene_no} C${c.cut_no} · ${c.seconds}초${sh.take_no ? ' · 테이크 ' + sh.take_no : ''}`)}">▶ 영상 보기</button>` : ''; })()}
+            ${(() => { const ts = takes.filter(x => x.cut_id === c.id); const sh = ts.find(x => x.id === c.best_take_id) || ts.filter(x => x.files?.preview || x.files?.poster).at(-1);
+              return sh && !['generating', 'reviewing'].includes(c.status) ? `<button class="btn small" data-tdel="${sh.id}" data-tcut="${c.id}" data-tno="${sh.take_no}" title="지금 보이는 영상(테이크 ${sh.take_no})을 지웁니다${ts.length > 1 ? ` · 이 컷 테이크 ${ts.length}개` : ''}">🗑 영상 삭제</button>` : ''; })()}
             <button class="btn small" data-pshow="${c.id}" title="프롬프트를 항목별(시간 흐름·연결·감정·인물·장소·소품·구도)로 나눠 봅니다">📝 프롬프트</button>
             ${['designed', 'failed', 'hold'].includes(c.status) ? `<button class="btn small" data-approve="${c.id}">🎬 생성 승인 · ${usdKrw(c.est_usd, rate)}</button>` : ''}
             ${['designed', 'failed', 'passed', 'hold'].includes(c.status) ? `<button class="btn small" data-fix="${c.id}" title="프롬프트를 보고, 보완할 내용을 적어 이 컷만 다시 설계·생성">✏️ 보완해서 다시 만들기</button>` : ''}
@@ -13633,8 +13635,14 @@ function bindProduction(ep, ctx) {
   pane.querySelectorAll('[data-best]').forEach(b => b.onclick = guard(async () => {
     await q(S.sb.from('production_cuts').update({ best_take_id: b.dataset.take, status: 'passed' }).eq('id', b.dataset.best)); toast('채택했습니다'); again();
   }));
-  // 테이크 삭제: 편집 타임라인에 쓰이는 영상은 막고, 저장소 파일·기록을 지운 뒤 채택 영상이었으면 남은 것 중에서 다시 고른다
-  pane.querySelectorAll('[data-tdel]').forEach(b => b.onclick = guard(async () => {
+}
+
+// 테이크(영상) 삭제 — 제작 탭 어디서든(흐름 보기·컷 카드). 편집 타임라인에 쓰이는 영상은 막고,
+// 저장소 파일·기록을 지운 뒤 채택 영상이었으면 남은 것 중에서 다시 고른다(대표 요청 12/1)
+document.addEventListener('click', ev => {
+  const b = ev.target.closest('[data-tdel]'); if (!b) return;
+  ev.preventDefault(); ev.stopPropagation();
+  guard(async () => {
     const tid = b.dataset.tdel, cid = b.dataset.tcut;
     const cut = await q(S.sb.from('production_cuts').select('id,episode_id,status,best_take_id').eq('id', cid).single());
     const proj = await q(S.sb.from('edit_projects').select('timeline').eq('episode_id', cut.episode_id).maybeSingle()).catch(() => null);
@@ -13654,9 +13662,9 @@ function bindProduction(ep, ctx) {
         || ok.sort((x, y) => (y.score ?? 0) - (x.score ?? 0) || y.take_no - x.take_no)[0];
       await q(S.sb.from('production_cuts').update(pick ? { best_take_id: pick.id, status: pick.verdict === 'pass' ? 'passed' : 'failed' } : { status: 'designed' }).eq('id', cid));
     }
-    toast('삭제했습니다'); again();
-  }));
-}
+    toast('삭제했습니다'); go('production');
+  })();
+}, true);
 
 // 설정: 제작(해상도·화면 비율·보관 폴더)
 async function renderProdSettings() {
