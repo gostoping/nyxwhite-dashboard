@@ -14833,7 +14833,7 @@ function edInspector() {
       const d = edMusicLen(m), A = b.dataset.a, B = b.dataset.b;
       let fo = B === 'all' ? d : B === 'null' ? null : +B, fi = A === 'null' ? null : +A;
       if (fi === null) fi = Math.min(+m.fade_in || 0, d - fo); if (fo === null) fo = Math.min(+m.fade_out || 0, d - fi);
-      edChange(() => { m.fade_in = r3(Math.max(0, Math.min(d, fi))); m.fade_out = r3(Math.max(0, Math.min(d - m.fade_in, fo))); }); toast('반영했습니다 — 정확한 미리보기에서도 들립니다');
+      edChange(() => { m.fade_in = r3(Math.max(0, Math.min(d, fi))); m.fade_out = r3(Math.max(0, Math.min(d - m.fade_in, fo))); }); toast("반영했습니다 — \"📥 지금 타임라인을 결과물로 가져오기\"로 결과물에도 반영됩니다");
     });
     set('mFi', v => { const d = +m.out - +m.in; m.fade_in = r3(Math.max(0, Math.min(d, v))); m.fade_out = r3(Math.min(+m.fade_out || 0, d - m.fade_in)); });
     set('mFo', v => { const d = +m.out - +m.in; m.fade_out = r3(Math.max(0, Math.min(d, v))); m.fade_in = r3(Math.min(+m.fade_in || 0, d - m.fade_out)); });
@@ -14908,7 +14908,7 @@ function edInspector() {
         <li><b>대사 막대를 끌면</b> 대사가 화면보다 먼저/나중에 나옵니다(감정 연결에 쓰는 기법).</li>
         ${edShotTl() ? '<li><b>쇼트 방식</b>: 맨 위 <b>덮기</b> 줄의 막대가 있는 동안 화면만 그 쇼트로 바뀌고 소리는 아래 주 화면 것이 계속 흐릅니다. 끌어서 위치, 가장자리로 길이. 주 화면을 누르면 덮는 쇼트를 더 얹을 수 있고, <b>내레이션</b> 줄은 따로 만든 목소리입니다.</li>' : ''}
         <li>말로 시키려면 위의 <b>말로 편집</b> 칸에 적으세요.</li>
-        <li>다 됐으면 아래 <b>정확한 미리보기</b>로 확인하고 <b>완성본 내보내기</b>.</li></ol>`;
+        <li>다 됐으면 아래 <b>📥 지금 타임라인을 결과물로 가져오기</b>로 확인하고 <b>완성본 내보내기</b>.</li></ol>`;
     $('#sBurn').onchange = e => edChange(tl => { tl.settings.burn_subs = e.target.checked; });
   }
 }
@@ -15806,9 +15806,9 @@ async function edRenderOut() {
   const rel = await q(S.sb.from('releases').select('id,render_id,status,title').eq('episode_id', ED.ep.id).maybeSingle()).catch(() => null);
   box.innerHTML = `${rel ? `<div class="msg ok" style="margin:0 0 8px">${pill('배포로 넘김', 'good')} 이 화는 배포 탭에 있습니다 (${esc(REL_ST[rel.status]?.[0] || rel.status)}). 다른 완성본으로 바꾸려면 그 완성본의 'OK · 배포로 넘기기'를 누르세요. <a href="#release" data-gorel>배포 탭 열기</a></div>` : ''}
     <div class="row"><b>결과물</b>
-      <button class="btn" id="eRPrev" style="margin-left:auto">정확한 미리보기 만들기</button>
-      <button class="btn primary" id="eRFinal">완성본 내보내기</button></div>
-    <p class="quiet" style="margin:6px 0">결과물은 <b>지금 타임라인에 놓인 그대로</b>(영상·대사·덮기·내레이션 줄·음악·자막) 만듭니다. 보관함에만 있고 줄에 놓지 않은 내레이션은 들어가지 않습니다.<br>정확한 미리보기: 대사 위치·음악 페이드·자막까지 실제 완성본과 똑같이, 작은 화질로 1분 안팎에 만듭니다.
+      <button class="btn primary" id="eRPrev" style="margin-left:auto" title="지금 타임라인(영상·대사·덮기·내레이션·음악·페이드·자막)을 그대로 결과물로 만듭니다. 작은 화질, 1분 안팎">📥 지금 타임라인을 결과물로 가져오기</button>
+      <button class="btn" id="eRFinal">완성본 내보내기</button></div>
+    <p class="quiet" style="margin:6px 0"><b>📥 지금 타임라인을 결과물로 가져오기</b>: 위 타임라인을 바꾼 뒤 누르면 그대로 결과물이 됩니다. 결과물은 <b>지금 타임라인에 놓인 그대로</b>(영상·대사·덮기·내레이션 줄·음악·자막) 만듭니다. 보관함에만 있고 줄에 놓지 않은 내레이션은 들어가지 않습니다.<br>대사 위치·음악 페이드·자막까지 실제 완성본과 똑같이, 작은 화질로 1분 안팎에 만듭니다.
       완성본: 원본 화질로 ${hasWin ? '<b>집 PC</b>' : '켜져 있는 컴퓨터'}가 만들어 <code>00_편집본</code> 폴더에 <b>완성 영상 · 영상만(무음) · 대사·현장음 · 배경음악 · 자막(.srt) · 프리미어/다빈치용 타임라인(.xml)</b>을 저장합니다.</p>
     ${latest ? `<div class="ed-result"><div><div class="ed-rwrap"><video id="eRVid" controls playsinline preload="metadata" src="${esc(urls[latest.files.preview] || '')}" data-vtt="${esc(latest.files.vtt && urls[latest.files.vtt] || '')}"></video><div id="eRSub" class="ed-sub" style="display:none"></div></div>
       ${latest.files.audio_clips === 0 ? `<div class="msg warn" style="margin:6px 0 0">이 결과물에는 대사 소리가 없습니다: 넣은 컷 영상들에 소리가 없었습니다(생성 때 소리 없이 만들어졌을 수 있음).</div>` : ''}
@@ -15816,7 +15816,7 @@ async function edRenderOut() {
       <audio id="eRAud" preload="auto" data-voice="${esc(urls[latest.files.voice] || '')}" data-music="${esc(urls[latest.files.music] || '')}" hidden></audio>
       ${latest.files.voice ? `<div class="seg" id="eRMode" style="margin-top:6px">${[['full', '전체'], ['voice', '대사만'], ['music', '음악만']].map(([k, l]) => `<button data-mode="${k}" class="${(ED.mode || 'full') === k ? 'on' : ''}">${l}</button>`).join('')}</div>` : ''}</div>
       <div><b>${latest.kind === 'final' ? '완성본' : '미리보기'} · 버전 ${latest.rev || '-'}</b>
-      ${ED.proj?.rev && latest.rev && +latest.rev !== +ED.proj.rev ? `<div class="msg warn" style="margin:4px 0">지금 타임라인(버전 ${ED.proj.rev})과 다릅니다 — 위 버튼으로 다시 만들어야 지금 타임라인(내레이션 포함)이 반영됩니다</div>` : ''}<div class="quiet">${fmt(latest.finished_at)} · ${latest.files.clips}컷 · ${fmtT(latest.files.seconds)}</div>
+      ${ED.proj?.rev && latest.rev && +latest.rev !== +ED.proj.rev ? `<div class="msg warn" style="margin:4px 0">이 결과물은 버전 ${latest.rev} 타임라인입니다. 지금 타임라인은 버전 ${ED.proj.rev} — <button class="btn small primary" data-rprev="1">📥 지금 타임라인으로 다시 가져오기</button></div>` : `<div class="quiet" style="color:var(--good)">✓ 지금 타임라인과 같은 결과물입니다</div>`}<div class="quiet">${fmt(latest.finished_at)} · ${latest.files.clips}컷 · ${fmtT(latest.files.seconds)}</div>
       ${latest.files.folder ? `<div class="path-box">${esc(latest.files.folder)}</div>` : ''}</div></div>` : ''}
     ${renders.length ? `<table style="margin-top:8px">${renders.map(r => `<tr><td>${pill(r.kind === 'final' ? '완성본' : '미리보기', r.kind === 'final' ? 'accent' : '')}</td>
       <td>${r.status === 'done' ? pill('완료', 'good') : r.status === 'failed' ? pill('실패', 'bad') : `<span class="spin"></span>${esc(r.progress || '대기 중')}`}
@@ -15849,9 +15849,10 @@ async function edRenderOut() {
     if (kind === 'final' && ED.L.clips.some(x => takeOf(x.c).verdict !== 'pass') && !confirm('감수 통과 전 컷이 들어 있습니다. 그래도 완성본을 만들까요?')) return;
     const r = await q(S.sb.from('edit_renders').insert({ project_id: ED.proj.id, episode_id: ED.ep.id, kind, rev: ED.proj.rev, timeline: ED.tl }).select('id').single());
     await q(S.sb.from('pipeline_tasks').insert({ kind: 'assemble', episode_id: ED.ep.id, platform: kind === 'final' && hasWin ? 'server' : null, payload: { render_id: r.id } }));
-    toast(kind === 'final' ? '완성본을 만들기 시작했습니다' : '정확한 미리보기를 만드는 중입니다'); edRenderOut(); edPollRenders();
+    toast(kind === 'final' ? '완성본을 만들기 시작했습니다' : '지금 타임라인을 결과물로 가져오는 중입니다(1분 안팎)'); edRenderOut(); edPollRenders();
   });
   $('#eRPrev').onclick = make('preview'); $('#eRFinal').onclick = make('final');
+  box.querySelectorAll('[data-rprev]').forEach(b => b.onclick = make('preview'));
   edBindResult();
   if (busy) edPollRenders();
 }
