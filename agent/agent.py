@@ -10,7 +10,7 @@ Supabase(중앙 기록 창고)만 바라보고 일합니다.
   새 버전이 시작에 계속 실패하면 이전 버전으로 되돌립니다.
 표준 라이브러리만 씁니다. 설정은 같은 폴더의 config.json(설치할 때 자동 생성)에 있습니다.
 """
-VERSION = "1.51.0"
+VERSION = "1.51.1"
 
 import base64
 import glob
@@ -3333,6 +3333,65 @@ def voice_for(ctx, speaker):
 _EL_VOICES = {"list": None, "at": 0}
 
 
+_VCLONE_LOCK = threading.Lock()
+
+
+def clone_voice(ep, speaker):
+    """바이블 인물 카드에 저장된 '영상 속 목소리'(voice_path)를 ElevenLabs에 복제해 voice_id로 쓴다(대표 결정 12/1).
+    이미 같은 파일로 복제했으면 그대로. 대표가 다른 컷 목소리로 바꾸면 다시 복제(옛 복제 목소리는 지움). 없으면 (None, None)."""
+    info = rpc("agent_voice_of", p_token=TOKEN, p_episode=ep, p_name=speaker) or {}
+    vp, vid = info.get("voice_path") or "", info.get("voice_id")
+    if not vp.startswith("takes:"):
+        return (vid, info.get("name")) if vid else (None, None)
+    if vid and info.get("voice_src") == vp:
+        return vid, info.get("name")
+    with _VCLONE_LOCK:
+        info = rpc("agent_voice_of", p_token=TOKEN, p_episode=ep, p_name=speaker) or {}
+        if info.get("voice_id") and info.get("voice_src") == vp:
+            return info["voice_id"], info.get("name")
+        work = os.path.join(HOME, "work", f"vc_{uuid.uuid4().hex[:6]}")
+        os.makedirs(work, exist_ok=True)
+        try:
+            src = os.path.join(work, "a.m4a")
+            fetch_to(storage_signed_url("takes", vp[6:], 600), src)
+            mp3 = os.path.join(work, "a.mp3")
+            ff("-i", src, "-vn", "-ac", "1", "-ar", "44100", "-b:a", "128k", mp3)
+            if media_secs(mp3) < 1.0:
+                raise RuntimeError("바이블 목소리 파일이 너무 짧습니다(1초 미만)")
+            name = f"NYX {info.get('name') or speaker}"
+            try:   # 같은 인물의 옛 복제 목소리는 지운다(ElevenLabs 목소리 칸 수 제한)
+                for v in (el_json("/v1/voices", method="GET", timeout=30) or {}).get("voices") or []:
+                    if v.get("name") == name and v.get("voice_id"):
+                        el_json(f"/v1/voices/{v['voice_id']}", method="DELETE", timeout=30)
+            except Exception as ex:
+                log(f"옛 복제 목소리 지우기 실패(계속): {ex}")
+            boundary = "----nyx" + uuid.uuid4().hex
+            part = lambda k, v: f'--{boundary}\r\nContent-Disposition: form-data; name="{k}"\r\n\r\n{v}\r\n'.encode()
+            with open(mp3, "rb") as f:
+                data = f.read()
+            body = part("name", name) + part("remove_background_noise", "true") + \
+                part("description", f"{info.get('name') or speaker} — Seedance 영상 속 목소리 복제(NYX WHITE DIRECTOR)") + \
+                (f'--{boundary}\r\nContent-Disposition: form-data; name="files"; filename="voice.mp3"\r\nContent-Type: audio/mpeg\r\n\r\n').encode() + \
+                data + f"\r\n--{boundary}--\r\n".encode()
+            req = urllib.request.Request("https://api.elevenlabs.io/v1/voices/add", data=body, method="POST",
+                                         headers={"xi-api-key": el_key(), "Content-Type": f"multipart/form-data; boundary={boundary}"})
+            try:
+                with urllib.request.urlopen(req, timeout=180) as r:
+                    new = (json.loads(r.read()) or {}).get("voice_id")
+            except urllib.error.HTTPError as e:
+                raise RuntimeError(f"목소리 복제 실패 {e.code}: {e.read()[:200]!r}") from None
+            if not new:
+                raise RuntimeError("목소리 복제 결과에 voice_id가 없습니다")
+            rpc("agent_voice_set", p_token=TOKEN, p_root=info["root"], p_voice_id=new, p_src=vp)
+            _EL_VOICES["list"] = None
+            log(f"{info.get('name')} 목소리 복제 완료 ({new})")
+            return new, info.get("name")
+        finally:
+            shutil.rmtree(work, ignore_errors=True)
+
+
+
+
 def recommend_voice(ctx, speaker):
     """바이블에 목소리가 아직 없는 인물 → ElevenLabs 기본 목소리 중 성별·나이가 맞는 것을 추천해 임시로 쓴다.
     같은 인물은 언제나 같은 목소리(이름으로 고정 선택) → 컷마다 목소리가 바뀌지 않는다. 바이블 확정은 대표가 한다."""
@@ -4533,8 +4592,26 @@ def _generate(t):
         spk.discard("")
         if len(spk) == 1:
             try:
-                if rpc("agent_bible_voice_sample", p_token=TOKEN, p_episode=ep, p_name=next(iter(spk)), p_path="takes:" + pub["voice_preview"]):
-                    notify(f"{next(iter(spk))} 목소리를 바이블에 저장", f"{cut['code']} 영상의 목소리를 인물 카드에 넣었습니다(다른 컷 목소리로 바꾸려면 제작 탭 컷의 '이 목소리를 바이블에')")
+                who, vp = next(iter(spk)), "takes:" + pub["voice_preview"]
+                saved = rpc("agent_bible_voice_sample", p_token=TOKEN, p_episode=ep, p_name=who, p_path=vp)
+                if not saved:   # 이미 있는데 그 파일이 지워졌으면(제작 초기화 등) 새 영상 목소리로 바꾼다
+                    old = (rpc("agent_voice_of", p_token=TOKEN, p_episode=ep, p_name=who) or {}).get("voice_path") or ""
+                    gone = False
+                    if old.startswith("takes:"):
+                        try:
+                            storage_signed_url("takes", old[6:], 60)
+                        except Exception:
+                            gone = True
+                    if gone:
+                        saved = rpc("agent_bible_voice_sample_force", p_token=TOKEN, p_episode=ep, p_name=who, p_path=vp)
+                if saved:
+                    note = ""
+                    try:
+                        clone_voice(ep, who)
+                        note = " · 내레이션도 이 목소리로 만들어집니다"
+                    except Exception as ex:
+                        log(f"목소리 복제 실패(바이블 저장은 됨): {ex}")
+                    notify(f"{who} 목소리를 바이블에 저장", f"{cut['code']} 영상의 목소리를 인물 카드에 넣었습니다{note}(다른 컷 목소리로 바꾸려면 제작 탭 컷의 '이 목소리를 바이블에')")
             except Exception as ex:
                 log(f"바이블 목소리 저장 실패: {ex}")
     if gen.get("auto_review") or gen.get("auto_video_review", True):   # ⑥ 대표 결정(11/30): 생성 뒤 영상 감수는 늘(불합격이면 자동 재시도)
@@ -7198,8 +7275,14 @@ def t_narration(t):
             raise RuntimeError("대사가 비어 있습니다")
         ctx = rpc("agent_context", p_token=TOKEN, p_episode=ep)
         gen = (ctx.get("settings") or {}).get("generation") or {}
-        vid, vname = voice_for(ctx, speaker)
         temp = False
+        try:   # 바이블에 저장된 영상 속 목소리(복제) — 대표가 다른 컷 목소리로 바꿨으면 여기서 다시 복제된다
+            vid, vname = clone_voice(ep, speaker)
+        except Exception as ex:
+            log(f"영상 목소리 복제 실패: {ex}")
+            vid, vname = None, None
+        if not vid:
+            vid, vname = voice_for(ctx, speaker)
         if not vid:
             vid, vname = recommend_voice(ctx, speaker)
             temp = True
