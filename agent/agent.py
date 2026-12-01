@@ -10,7 +10,7 @@ Supabase(중앙 기록 창고)만 바라보고 일합니다.
   새 버전이 시작에 계속 실패하면 이전 버전으로 되돌립니다.
 표준 라이브러리만 씁니다. 설정은 같은 폴더의 config.json(설치할 때 자동 생성)에 있습니다.
 """
-VERSION = "1.52.0"
+VERSION = "1.52.1"
 
 import base64
 import glob
@@ -7159,7 +7159,11 @@ def t_assemble(t):
             dur = max(0.5, mo - mi) if mo > mi else None
             trim = f"atrim=start={mi:.3f}" + (f":end={mo:.3f}" if dur else "")
             fi, fo = float(m.get("fade_in") or 0), float(m.get("fade_out") or 0)
-            fades = (f",afade=t=in:d={fi:.2f}" if fi > 0 else "") + (f",afade=t=out:st={max(0, (dur or 0) - fo):.2f}:d={fo:.2f}" if fo > 0 and dur else "")
+            # 끝 페이드는 '실제로 들리는 끝'에서: 음악이 영상 끝을 넘으면 넘는 부분은 잘리므로 영상 끝에 맞춰 줄어들게(12/1 대표 지적)
+            heard = max(0.5, total - max(0.0, float(m.get("start") or 0)))
+            hd = min(dur, heard) if dur else heard
+            fo = min(fo, hd)
+            fades = (f",afade=t=in:d={fi:.2f}" if fi > 0 else "") + (f",afade=t=out:st={max(0, hd - fo):.2f}:d={fo:.2f}" if fo > 0 else "")
             g = max(0.0, min(3.0, float(m.get("gain") if m.get("gain") is not None else 0.6)))
             ms = int(max(0.0, float(m.get("start") or 0)) * 1000)
             fc.append(f"[{k}:a]{trim},asetpts=PTS-STARTPTS,aresample=48000,aformat=channel_layouts=stereo{fades},volume={g:.2f},adelay={ms}|{ms},apad=whole_dur={total:.3f}[m{j}]")
