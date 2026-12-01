@@ -10,7 +10,7 @@ Supabase(중앙 기록 창고)만 바라보고 일합니다.
   새 버전이 시작에 계속 실패하면 이전 버전으로 되돌립니다.
 표준 라이브러리만 씁니다. 설정은 같은 폴더의 config.json(설치할 때 자동 생성)에 있습니다.
 """
-VERSION = "1.50.5"
+VERSION = "1.51.0"
 
 import base64
 import glob
@@ -3083,8 +3083,8 @@ def ff_long(*args, timeout=7200):
 
 def media_secs(src):
     """소리·영상 파일 길이(초). 못 읽으면 0."""
-    r = subprocess.run([ffmpeg(), "-hide_banner", "-i", src], capture_output=True, text=True, timeout=60)
-    m = re.search(r"Duration:\s*(\d+):(\d+):([\d.]+)", r.stderr or "")
+    r = subprocess.run([ffmpeg(), "-hide_banner", "-i", src], capture_output=True, timeout=60)   # 바이트로(윈도우 한글 경로·글자 인코딩)
+    m = re.search(r"Duration:\s*(\d+):(\d+):([\d.]+)", (r.stderr or b"").decode("utf-8", "replace"))
     return round(int(m.group(1)) * 3600 + int(m.group(2)) * 60 + float(m.group(3)), 2) if m else 0.0
 
 
@@ -4047,7 +4047,9 @@ def t_prep_cut(t):
         # ②' 쇼트 방식 내레이션(화면 밖 목소리): 영상에 넣지 않고 바이블 목소리로 따로 만들어 편집실 '내레이션' 줄에 깐다
         sh = shot_of(c)
         nar_changed = False
-        for i, nl in enumerate((sh or {}).get("narration") or []):
+        # 대표 결정(12/1): 내레이션은 후반 작업 — 편집 탭 '내레이션 보관함'에서 대사·감정·목소리로 만들어 끌어 놓는다.
+        # 감독의 shot.narration은 '이 순간 목소리가 들리고 인물이 반응한다'는 계획으로만 남기고 여기서는 목소리를 만들지 않는다.
+        for i, nl in enumerate([] if gen.get("narration_in_prep") is not True else ((sh or {}).get("narration") or [])):
             if nl.get("path"):
                 continue
             nar_changed = True
@@ -7178,6 +7180,63 @@ def apply_ops(tl, ops):
     return done
 
 
+NARR_TAG_SYS = """너는 한국 드라마 녹음 감독이다. 대표가 한글로 적은 내레이션 감정·말투를 ElevenLabs v3 오디오 태그로 바꾼다.
+- 영어 소문자 태그 1~4개, 대괄호로: 예 [soft] [wistful] [slow]  /  [urgent] [loud] [businesslike]  /  [whispers] [tired]
+- 감정·속도·크기·숨결만. 나이·성별·억양·인물 묘사는 넣지 않는다(목소리가 바뀌므로).
+- 답은 <tags>[..] [..]</tags> 한 줄만."""
+
+
+@task("narration")
+def t_narration(t):
+    """내레이션 보관함: 대사·감정·누구 목소리 → ElevenLabs로 만들어 보관함에 길이와 함께 넣는다(편집에서 끌어 놓음)."""
+    p = t.get("payload") or {}
+    nid, ep = p["nid"], t["episode_id"]
+    speaker, text, emotion = (p.get("speaker") or "").strip(), (p.get("text") or "").strip(), (p.get("emotion") or "").strip()
+    rpc("agent_narration_set", p_token=TOKEN, p_id=nid, p={"status": "making", "error": None})
+    try:
+        if not text:
+            raise RuntimeError("대사가 비어 있습니다")
+        ctx = rpc("agent_context", p_token=TOKEN, p_episode=ep)
+        gen = (ctx.get("settings") or {}).get("generation") or {}
+        vid, vname = voice_for(ctx, speaker)
+        temp = False
+        if not vid:
+            vid, vname = recommend_voice(ctx, speaker)
+            temp = True
+        if not vid:
+            raise RuntimeError("이 인물의 목소리를 찾지 못했습니다(바이블 목소리 또는 ElevenLabs 연결 확인)")
+        tags = ""
+        if emotion:
+            try:
+                out, _ = claude(setting(ctx, "generation", "claude_reviewer", "claude-sonnet-5-5"), NARR_TAG_SYS,
+                                f"인물: {speaker}\n대사: {text}\n감정·말투: {emotion}", max_tokens=300, stage="audio",
+                                episode_id=ep, note="내레이션 감정 태그")
+                got = (pick_tag(out, "tags") or out or "").strip()
+                if re.fullmatch(r"(\[[a-z][a-z \-]{1,24}\]\s*){1,4}", got):
+                    tags = re.sub(r"\s+", " ", got)
+            except Exception as ex:
+                log(f"내레이션 감정 태그 실패(태그 없이 만듦): {ex}")
+        progress(f"내레이션 만드는 중 ({speaker} · {vname})")
+        model = gen.get("tts_model") or "eleven_v3"
+        audio = tts_line(vid, text, tags, model)
+        sid = ((ctx.get("series") or {}).get("id")) or "series"
+        enum = int((ctx.get("episode") or {}).get("number") or 0)
+        local = os.path.join(HOME, "work", f"nb_{nid}.mp3")
+        os.makedirs(os.path.dirname(local), exist_ok=True)
+        with open(local, "wb") as f:
+            f.write(audio)
+        secs = round(media_secs(local), 2)
+        path = storage_upload(f"{sid}/E{enum:02d}/narration/{nid[:8]}_{uuid.uuid4().hex[:6]}.mp3", local, "audio/mpeg")
+        os.remove(local)
+        log_cost("audio", "elevenlabs", model, {"characters": len(text)}, episode_id=ep, outcome="success", note="내레이션 보관함")
+        rpc("agent_narration_set", p_token=TOKEN, p_id=nid, p={"status": "done", "path": path, "seconds": secs, "voice": vname,
+                                                             "voice_temp": temp, "tags": tags, "error": None})
+        return f"{speaker} 내레이션 {secs}초 ({vname}{' · 임시 목소리' if temp else ''})"
+    except Exception as ex:
+        rpc("agent_narration_set", p_token=TOKEN, p_id=nid, p={"status": "failed", "error": str(ex)[:300]})
+        raise
+
+
 @task("edit_command")
 def t_edit_command(t):
     p = t.get("payload") or {}
@@ -7319,7 +7378,7 @@ def fail_hint(e):
 
 
 QUIET_FAIL = {"coord_review", "bible_prompt", "photo_describe", "bible_place", "photo_design", "prep_cut"}
-TASK_NAME = {"balance_check": "잔액 조회", "cut_review": "컷 감수(감정·영상)", "coord_review": "코디네이터 감수", "upscale": "1080p 업그레이드", "bgm": "배경음악 만들기", "bible_suggest": "작가실 추천(스타일·음악)", "api_check": "실제 연결 점검", "bible_prompt": "코디네이터: 영어 프롬프트", "bible_extract": "대본에서 필요 항목 찾기", "photo_describe": "사진 보고 묘사 쓰기", "bible_place": "넣을 화·씬 추천", "photo_design": "사진 디자인", "photo_set": "얼굴 학습·기준 사진", "prep_cut": "컷 준비(사진·목소리)", "assemble": "편집본 조립", "edit_command": "말로 편집", "voice_cast": "시리즈 목소리 설계", "voice_design": "목소리 후보 만들기", "voice_save": "목소리 저장", "writers_room": "작가실 정리", "director": "감독 컷 설계", "generate": "영상 생성", "store": "윈도우 보관", "video_review": "영상 감수"}
+TASK_NAME = {"balance_check": "잔액 조회", "cut_review": "컷 감수(감정·영상)", "coord_review": "코디네이터 감수", "upscale": "1080p 업그레이드", "bgm": "배경음악 만들기", "bible_suggest": "작가실 추천(스타일·음악)", "api_check": "실제 연결 점검", "bible_prompt": "코디네이터: 영어 프롬프트", "bible_extract": "대본에서 필요 항목 찾기", "photo_describe": "사진 보고 묘사 쓰기", "bible_place": "넣을 화·씬 추천", "photo_design": "사진 디자인", "photo_set": "얼굴 학습·기준 사진", "prep_cut": "컷 준비(사진·목소리)", "narration": "내레이션 만들기", "assemble": "편집본 조립", "edit_command": "말로 편집", "voice_cast": "시리즈 목소리 설계", "voice_design": "목소리 후보 만들기", "voice_save": "목소리 저장", "writers_room": "작가실 정리", "director": "감독 컷 설계", "generate": "영상 생성", "store": "윈도우 보관", "video_review": "영상 감수"}
 
 
 # ------------------------------------------------------------------ 본체

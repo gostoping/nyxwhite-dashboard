@@ -393,6 +393,7 @@
   .ed-track { position: relative; height: var(--th, 46px); border-bottom: 1px solid var(--line); }
   .ed-track > div { position: absolute; top: 5px; height: calc(var(--th, 46px) - 10px); border-radius: 6px; overflow: hidden; cursor: grab; font-size: 11.5px; display: flex; align-items: center; }
   .ed-track > div span { padding: 0 8px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; pointer-events: none; }
+  .ed-track.nbover { background: var(--accent-soft); }
   .ed-track > div.sel { outline: 2px solid var(--accent); outline-offset: 1px; z-index: 2; }
   .ed-track .h { position: absolute; top: 0; bottom: 0; width: 8px; cursor: ew-resize; z-index: 1; background: rgba(255,255,255,.35); }
   .ed-track .h.l { left: 0; } .ed-track .h.r { right: 0; }
@@ -529,7 +530,7 @@ Supabase(중앙 기록 창고)만 바라보고 일합니다.
   새 버전이 시작에 계속 실패하면 이전 버전으로 되돌립니다.
 표준 라이브러리만 씁니다. 설정은 같은 폴더의 config.json(설치할 때 자동 생성)에 있습니다.
 """
-VERSION = "1.50.5"
+VERSION = "1.51.0"
 
 import base64
 import glob
@@ -3602,8 +3603,8 @@ def ff_long(*args, timeout=7200):
 
 def media_secs(src):
     """소리·영상 파일 길이(초). 못 읽으면 0."""
-    r = subprocess.run([ffmpeg(), "-hide_banner", "-i", src], capture_output=True, text=True, timeout=60)
-    m = re.search(r"Duration:\s*(\d+):(\d+):([\d.]+)", r.stderr or "")
+    r = subprocess.run([ffmpeg(), "-hide_banner", "-i", src], capture_output=True, timeout=60)   # 바이트로(윈도우 한글 경로·글자 인코딩)
+    m = re.search(r"Duration:\s*(\d+):(\d+):([\d.]+)", (r.stderr or b"").decode("utf-8", "replace"))
     return round(int(m.group(1)) * 3600 + int(m.group(2)) * 60 + float(m.group(3)), 2) if m else 0.0
 
 
@@ -4566,7 +4567,9 @@ def t_prep_cut(t):
         # ②' 쇼트 방식 내레이션(화면 밖 목소리): 영상에 넣지 않고 바이블 목소리로 따로 만들어 편집실 '내레이션' 줄에 깐다
         sh = shot_of(c)
         nar_changed = False
-        for i, nl in enumerate((sh or {}).get("narration") or []):
+        # 대표 결정(12/1): 내레이션은 후반 작업 — 편집 탭 '내레이션 보관함'에서 대사·감정·목소리로 만들어 끌어 놓는다.
+        # 감독의 shot.narration은 '이 순간 목소리가 들리고 인물이 반응한다'는 계획으로만 남기고 여기서는 목소리를 만들지 않는다.
+        for i, nl in enumerate([] if gen.get("narration_in_prep") is not True else ((sh or {}).get("narration") or [])):
             if nl.get("path"):
                 continue
             nar_changed = True
@@ -7697,6 +7700,63 @@ def apply_ops(tl, ops):
     return done
 
 
+NARR_TAG_SYS = """너는 한국 드라마 녹음 감독이다. 대표가 한글로 적은 내레이션 감정·말투를 ElevenLabs v3 오디오 태그로 바꾼다.
+- 영어 소문자 태그 1~4개, 대괄호로: 예 [soft] [wistful] [slow]  /  [urgent] [loud] [businesslike]  /  [whispers] [tired]
+- 감정·속도·크기·숨결만. 나이·성별·억양·인물 묘사는 넣지 않는다(목소리가 바뀌므로).
+- 답은 <tags>[..] [..]</tags> 한 줄만."""
+
+
+@task("narration")
+def t_narration(t):
+    """내레이션 보관함: 대사·감정·누구 목소리 → ElevenLabs로 만들어 보관함에 길이와 함께 넣는다(편집에서 끌어 놓음)."""
+    p = t.get("payload") or {}
+    nid, ep = p["nid"], t["episode_id"]
+    speaker, text, emotion = (p.get("speaker") or "").strip(), (p.get("text") or "").strip(), (p.get("emotion") or "").strip()
+    rpc("agent_narration_set", p_token=TOKEN, p_id=nid, p={"status": "making", "error": None})
+    try:
+        if not text:
+            raise RuntimeError("대사가 비어 있습니다")
+        ctx = rpc("agent_context", p_token=TOKEN, p_episode=ep)
+        gen = (ctx.get("settings") or {}).get("generation") or {}
+        vid, vname = voice_for(ctx, speaker)
+        temp = False
+        if not vid:
+            vid, vname = recommend_voice(ctx, speaker)
+            temp = True
+        if not vid:
+            raise RuntimeError("이 인물의 목소리를 찾지 못했습니다(바이블 목소리 또는 ElevenLabs 연결 확인)")
+        tags = ""
+        if emotion:
+            try:
+                out, _ = claude(setting(ctx, "generation", "claude_reviewer", "claude-sonnet-5-5"), NARR_TAG_SYS,
+                                f"인물: {speaker}\n대사: {text}\n감정·말투: {emotion}", max_tokens=300, stage="audio",
+                                episode_id=ep, note="내레이션 감정 태그")
+                got = (pick_tag(out, "tags") or out or "").strip()
+                if re.fullmatch(r"(\[[a-z][a-z \-]{1,24}\]\s*){1,4}", got):
+                    tags = re.sub(r"\s+", " ", got)
+            except Exception as ex:
+                log(f"내레이션 감정 태그 실패(태그 없이 만듦): {ex}")
+        progress(f"내레이션 만드는 중 ({speaker} · {vname})")
+        model = gen.get("tts_model") or "eleven_v3"
+        audio = tts_line(vid, text, tags, model)
+        sid = ((ctx.get("series") or {}).get("id")) or "series"
+        enum = int((ctx.get("episode") or {}).get("number") or 0)
+        local = os.path.join(HOME, "work", f"nb_{nid}.mp3")
+        os.makedirs(os.path.dirname(local), exist_ok=True)
+        with open(local, "wb") as f:
+            f.write(audio)
+        secs = round(media_secs(local), 2)
+        path = storage_upload(f"{sid}/E{enum:02d}/narration/{nid[:8]}_{uuid.uuid4().hex[:6]}.mp3", local, "audio/mpeg")
+        os.remove(local)
+        log_cost("audio", "elevenlabs", model, {"characters": len(text)}, episode_id=ep, outcome="success", note="내레이션 보관함")
+        rpc("agent_narration_set", p_token=TOKEN, p_id=nid, p={"status": "done", "path": path, "seconds": secs, "voice": vname,
+                                                             "voice_temp": temp, "tags": tags, "error": None})
+        return f"{speaker} 내레이션 {secs}초 ({vname}{' · 임시 목소리' if temp else ''})"
+    except Exception as ex:
+        rpc("agent_narration_set", p_token=TOKEN, p_id=nid, p={"status": "failed", "error": str(ex)[:300]})
+        raise
+
+
 @task("edit_command")
 def t_edit_command(t):
     p = t.get("payload") or {}
@@ -7838,7 +7898,7 @@ def fail_hint(e):
 
 
 QUIET_FAIL = {"coord_review", "bible_prompt", "photo_describe", "bible_place", "photo_design", "prep_cut"}
-TASK_NAME = {"balance_check": "잔액 조회", "cut_review": "컷 감수(감정·영상)", "coord_review": "코디네이터 감수", "upscale": "1080p 업그레이드", "bgm": "배경음악 만들기", "bible_suggest": "작가실 추천(스타일·음악)", "api_check": "실제 연결 점검", "bible_prompt": "코디네이터: 영어 프롬프트", "bible_extract": "대본에서 필요 항목 찾기", "photo_describe": "사진 보고 묘사 쓰기", "bible_place": "넣을 화·씬 추천", "photo_design": "사진 디자인", "photo_set": "얼굴 학습·기준 사진", "prep_cut": "컷 준비(사진·목소리)", "assemble": "편집본 조립", "edit_command": "말로 편집", "voice_cast": "시리즈 목소리 설계", "voice_design": "목소리 후보 만들기", "voice_save": "목소리 저장", "writers_room": "작가실 정리", "director": "감독 컷 설계", "generate": "영상 생성", "store": "윈도우 보관", "video_review": "영상 감수"}
+TASK_NAME = {"balance_check": "잔액 조회", "cut_review": "컷 감수(감정·영상)", "coord_review": "코디네이터 감수", "upscale": "1080p 업그레이드", "bgm": "배경음악 만들기", "bible_suggest": "작가실 추천(스타일·음악)", "api_check": "실제 연결 점검", "bible_prompt": "코디네이터: 영어 프롬프트", "bible_extract": "대본에서 필요 항목 찾기", "photo_describe": "사진 보고 묘사 쓰기", "bible_place": "넣을 화·씬 추천", "photo_design": "사진 디자인", "photo_set": "얼굴 학습·기준 사진", "prep_cut": "컷 준비(사진·목소리)", "narration": "내레이션 만들기", "assemble": "편집본 조립", "edit_command": "말로 편집", "voice_cast": "시리즈 목소리 설계", "voice_design": "목소리 후보 만들기", "voice_save": "목소리 저장", "writers_room": "작가실 정리", "director": "감독 컷 설계", "generate": "영상 생성", "store": "윈도우 보관", "video_review": "영상 감수"}
 
 
 # ------------------------------------------------------------------ 본체
@@ -13960,6 +14020,7 @@ async function edLoad() {
   const takes = cuts.length ? await q(S.sb.from('production_takes').select('id,cut_id,take_no,status,verdict,score,seconds,files,remote_url').in('cut_id', cuts.map(c => c.id)).order('take_no')) : [];
   ED.takes = Object.fromEntries(takes.map(t => [t.id, t]));
   ED.proj = proj; ED.tl = proj?.timeline || { clips: [], music: [], subs: [], settings: {} };
+  ED.nb = null;   // 내레이션 보관함은 화마다
   // 다른 화에서 가져온 컷(모든 화 이어 붙이기 등)도 보이게
   const other = [...new Set((ED.tl.clips || []).map(c => c.cut_id).filter(id => id && !cuts.some(x => x.id === id)))];
   if (other.length) {
@@ -14283,7 +14344,7 @@ function edRender() {
     <div id="eFlowBox"></div>
     <div class="ed-tl" id="eTl" style="--th:${ED.th || 46}px">
       <div class="ed-lanes">
-        <div class="ed-lane-h">시간</div>${edShotTl() ? '<div class="ed-lane-h" title="덮는 쇼트: 아래 주 화면의 소리는 그대로 두고 화면만 잠깐 바꿉니다">덮기</div>' : ''}<div class="ed-lane-h">영상</div><div class="ed-lane-h" title="컷의 프롬프트 — 누르면 제작 탭과 같은 프롬프트 창이 열려 바로 고칠 수 있습니다">프롬프트</div><div class="ed-lane-h">대사</div>${edShotTl() ? '<div class="ed-lane-h">내레이션</div>' : ''}<div class="ed-lane-h">음악</div><div class="ed-lane-h">자막</div>
+        <div class="ed-lane-h">시간</div>${edShotTl() ? '<div class="ed-lane-h" title="덮는 쇼트: 아래 주 화면의 소리는 그대로 두고 화면만 잠깐 바꿉니다">덮기</div>' : ''}<div class="ed-lane-h">영상</div><div class="ed-lane-h" title="컷의 프롬프트 — 누르면 제작 탭과 같은 프롬프트 창이 열려 바로 고칠 수 있습니다">프롬프트</div><div class="ed-lane-h">대사</div><div class="ed-lane-h" title="아래 '내레이션 보관함'에서 만든 목소리를 끌어다 놓는 줄">내레이션</div><div class="ed-lane-h">음악</div><div class="ed-lane-h">자막</div>
       </div>
       <div class="ed-scroll" id="eScroll"><div class="ed-canvas" id="eCanvas" style="width:${Math.ceil(L.total * ED.pps) + 200}px">
         <div class="ed-ruler" id="eRuler">${edRuler(L.total)}</div>
@@ -14291,7 +14352,7 @@ function edRender() {
         <div class="ed-track" data-track="video">${L.clips.map(x => edClipBlock(x)).join('')}</div>
         <div class="ed-track" data-track="prompt">${L.clips.map(x => edPromptBlock(x)).join('')}</div>
         <div class="ed-track" data-track="voice">${L.clips.map(x => edVoiceBlock(x)).join('')}</div>
-        ${edShotTl() ? `<div class="ed-track" data-track="vo">${L.vo.map(x => edVoBlock(x)).join('')}</div>` : ''}
+        <div class="ed-track" data-track="vo">${L.vo.map(x => edVoBlock(x)).join('')}</div>
         <div class="ed-track" data-track="music">${ED.tl.music.map(m => edMusicBlock(m)).join('')}</div>
         <div class="ed-track" data-track="subs">${L.subs.map(x => edSubBlock(x)).join('')}</div>
         <div class="ed-head" id="eHead" style="left:${ED.t * ED.pps}px"><div class="grip" title="끌어서 옮기세요 — 멈춘 상태면 그 자리에 그대로 있어 자르기·나누기 위치가 되고, 재생 중이면 그 자리부터 이어서 재생됩니다"></div></div>
@@ -14309,6 +14370,7 @@ function edRender() {
     </div>
     <div class="quiet ed-keys">단축키: 스페이스 재생 · ←/→ 0.1초 이동(⇧ 1초) · +/− 크게·작게 · S 나누기 · Q 앞 잘라내기 · W 뒤 잘라내기 · Delete 빼기 · ⌘Z 되돌리기 · 컷을 끌어 순서 변경 · 가장자리를 끌어 자르기 · 대사 막대를 끌어 대사 위치 조정</div>
   </div>
+  <div class="card" id="eNb"></div>
   <div class="card ed-ask">
     <div class="row"><b>말로 편집·재생</b><span class="quiet">편집: "S03 C02 빼고, C04 끝 1초 줄여 줘" · 재생: "S02부터 대사만 들려줘", "음악만", "멈춰"</span></div>
     <div class="row" style="margin-top:6px;align-items:flex-start"><textarea id="eAsk" rows="2" placeholder="말하듯 적고 Enter로 실행 · 줄바꿈은 Shift+Enter (또는 🎤로 말하기)&#10;예: S02 C01부터는 그냥 린이 나오게. S02 C02 심사위원 대사 중에 포커스 아웃되며 민지 뒷모습으로" style="flex:1;min-height:44px;resize:vertical;font-family:inherit;font-size:13.5px;line-height:1.5;overflow:hidden"></textarea>
@@ -14316,7 +14378,7 @@ function edRender() {
     <div id="eAskRes" class="quiet" style="margin-top:6px"></div>
   </div>
   <div class="card" id="eOut"></div>`;
-  edBind(); edInspector(); edRenderOut(); edFlowLoad(); edPendRender(); edSeek(ED.t, false);
+  edBind(); edInspector(); edRenderOut(); edFlowLoad(); edPendRender(); edNbRender(); edSeek(ED.t, false);
 }
 
 function edRuler(total) {
@@ -15230,6 +15292,86 @@ document.addEventListener('keydown', e => {
 });
 
 // ---------------- 결과물(정확한 미리보기·완성본)
+// ---------------- 내레이션 보관함(대표 결정 12/1): 대사·감정·누구 목소리만 넣으면 만들어지고, 길이를 보고 끌어서 내레이션 줄에 놓는다
+async function edNbLoad() {
+  if (!ED.ep) return;
+  ED.nb = await q(S.sb.from('narration_clips').select('*').eq('episode_id', ED.ep.id).order('created_at', { ascending: false })).catch(() => []);
+  if (!ED.nbNames || ED.nbNamesSeries !== S.seriesId) {
+    const be = await q(S.sb.from('bible_entries').select('name,same_as').eq('series_id', S.seriesId).eq('category', 'character').order('name')).catch(() => []);
+    ED.nbNames = [...new Set(be.filter(b => !b.same_as).map(b => b.name))]; ED.nbNamesSeries = S.seriesId;
+  }
+  const paths = ED.nb.map(n => n.path).filter(p => p && !ED.urls[p]);
+  if (paths.length) { const { data } = await S.sb.storage.from('takes').createSignedUrls(paths, 6 * 3600); (data || []).forEach(d => { if (d.signedUrl) ED.urls[d.path] = d.signedUrl; }); }
+}
+// 감독 계획에 있는 내레이션·화면 밖 목소리(대사 칸을 채우는 추천)
+function edNbPlan() {
+  const out = [], seen = new Set();
+  for (const c of ED.cuts.slice().sort((a, b) => a.scene_no - b.scene_no || a.cut_no - b.cut_no))
+    for (const n of (c.staging?.shot?.narration || [])) { const k = (n.speaker || '') + '|' + (n.text || ''); if (!n.text || seen.has(k)) continue; seen.add(k); out.push({ ...n, code: c.code }); }
+  return out;
+}
+async function edNbRender() {
+  const box = $('#eNb'); if (!box) return;
+  if (!ED.nb) await edNbLoad();
+  if (!box.isConnected) return;
+  const used = new Set((ED.tl.vo || []).map(v => v.path).filter(Boolean));
+  const plan = edNbPlan(), nb = ED.nb || [];
+  const busy = nb.some(n => ['queued', 'making'].includes(n.status));
+  box.innerHTML = `<div class="row"><b>🗣 내레이션 보관함</b><span class="quiet">대사·감정·누구 목소리만 적고 만들기 → 길이를 보고 <b>끌어서 위 내레이션 줄에 놓기</b>(놓은 뒤에도 좌우로 끌어 맞춤)</span></div>
+    ${plan.length ? `<div class="row" style="gap:6px;margin-top:6px;flex-wrap:wrap"><span class="quiet">대본·감독 계획에서:</span>${plan.map((n, i) => `<button class="btn small" data-nbplan="${i}" title="${esc(n.code || '')} — 누르면 아래 칸이 채워집니다">${esc(n.speaker || '?')}: ${esc(n.text)}</button>`).join('')}</div>` : ''}
+    <div class="row" style="gap:6px;margin-top:8px;align-items:flex-end;flex-wrap:wrap">
+      <label style="flex:3;min-width:220px">대사<input id="nbText" placeholder="예: 노래만 잘하면 되는 줄 알았다."></label>
+      <label style="flex:2;min-width:160px">감정·말투<input id="nbEmo" placeholder="예: 낮고 부드럽게, 쓴웃음 섞어"></label>
+      <label style="flex:1;min-width:110px">누구 목소리<input id="nbSpk" list="nbSpkList" placeholder="예: 린"><datalist id="nbSpkList">${(ED.nbNames || []).map(n => `<option value="${esc(n)}">`).join('')}</datalist></label>
+      <label style="min-width:0">개수<select id="nbN" style="width:auto"><option>1</option><option selected>2</option><option>3</option></select></label>
+      <button class="btn primary" id="nbGo" title="ElevenLabs로 만듭니다(한 개에 몇십 원)">만들기</button>
+    </div>
+    ${nb.length ? `<div class="nb-list" style="margin-top:10px;display:flex;flex-direction:column;gap:6px">${nb.map(n => {
+      const ok = n.status === 'done' && n.path, url = ok ? ED.urls[n.path] : '';
+      return `<div class="row nb-item" ${ok ? `draggable="true" data-nbdrag="${n.id}"` : ''} style="gap:8px;padding:6px 8px;border:1px solid var(--line);border-radius:8px;${ok ? 'cursor:grab;' : ''}${used.has(n.path) ? 'background:var(--accent-soft);' : ''}">
+        ${ok ? '<span title="끌어서 내레이션 줄에 놓기">⠿</span>' : n.status === 'failed' ? pill('실패', 'bad') : '<span class="spin"></span>'}
+        <b>${esc(n.speaker)}</b><span style="flex:1">${esc(n.text)}${n.emotion ? ` <span class="quiet">(${esc(n.emotion)})</span>` : ''}
+          ${n.error ? `<div class="quiet" style="color:var(--bad)">${esc(n.error.slice(0, 160))}</div>` : ''}
+          ${ok ? `<div class="quiet">${esc(n.voice || '')}${n.voice_temp ? ' · <span style="color:var(--warn)">임시 목소리(바이블에 이 인물 목소리를 정하면 그 목소리로 만들어짐)</span>' : ''}${n.tags ? ' · ' + esc(n.tags) : ''}</div>` : ''}</span>
+        ${ok ? `<b>${(+n.seconds || 0).toFixed(1)}초</b><audio src="${esc(url)}" controls preload="none" style="height:30px;width:200px"></audio>
+          <button class="btn small" data-nbput="${n.id}" title="빨간 선(재생 위치)에 놓습니다">빨간 선에 놓기</button>` : ''}
+        ${used.has(n.path) ? pill('타임라인에 있음', 'good') : `<button class="btn small" data-nbdel="${n.id}" title="보관함에서 지웁니다">✕</button>`}</div>`; }).join('')}</div>` : '<p class="quiet" style="margin:8px 0 0">아직 만든 내레이션이 없습니다.</p>'}`;
+  const plans = plan;
+  box.querySelectorAll('[data-nbplan]').forEach(b => b.onclick = () => { const n = plans[+b.dataset.nbplan]; $('#nbText').value = n.text || ''; $('#nbSpk').value = n.speaker || ''; $('#nbEmo').value = n.direction || ''; $('#nbEmo').focus(); });
+  $('#nbGo').onclick = guard(async () => {
+    const text = $('#nbText').value.trim(), speaker = $('#nbSpk').value.trim(), emotion = $('#nbEmo').value.trim(), n = +$('#nbN').value || 1;
+    if (!text || !speaker) return toast('대사와 누구 목소리를 적어 주세요');
+    const rows = await q(S.sb.from('narration_clips').insert(Array.from({ length: n }, () => ({ episode_id: ED.ep.id, speaker, text, emotion: emotion || null }))).select('id'));
+    await q(S.sb.from('pipeline_tasks').insert(rows.map(r => ({ kind: 'narration', episode_id: ED.ep.id, payload: { nid: r.id, speaker, text, emotion } }))));
+    toast(`내레이션 ${n}개를 만드는 중입니다(보통 30초 안팎)`); ED.nb = null; await edNbRender();
+  });
+  box.querySelectorAll('[data-nbdel]').forEach(b => b.onclick = guard(async () => {
+    const n = (ED.nb || []).find(x => x.id === b.dataset.nbdel); if (!n) return;
+    if (n.path) await S.sb.storage.from('takes').remove([n.path]);
+    await q(S.sb.from('narration_clips').delete().eq('id', n.id)); ED.nb = null; await edNbRender();
+  }));
+  box.querySelectorAll('[data-nbput]').forEach(b => b.onclick = guard(() => edNbPlace(b.dataset.nbput, ED.t)));
+  box.querySelectorAll('[data-nbdrag]').forEach(el => el.ondragstart = e => { e.dataTransfer.setData('text/nb', el.dataset.nbdrag); e.dataTransfer.effectAllowed = 'copy'; });
+  const vt = document.querySelector('#eCanvas [data-track="vo"]');
+  if (vt && !vt.dataset.nbdrop) {   // 타임라인을 다시 그려도 내레이션 줄은 그대로(edLiveTracks는 안쪽만 바꿈)
+    vt.dataset.nbdrop = '1';
+    vt.ondragover = e => { if ([...e.dataTransfer.types].includes('text/nb')) { e.preventDefault(); vt.classList.add('nbover'); } };
+    vt.ondragleave = () => vt.classList.remove('nbover');
+    vt.ondrop = e => { const id = e.dataTransfer.getData('text/nb'); vt.classList.remove('nbover'); if (!id) return; e.preventDefault();
+      const r = $('#eCanvas').getBoundingClientRect(); guard(() => edNbPlace(id, Math.max(0, (e.clientX - r.left) / ED.pps)))(); };
+  }
+  clearTimeout(ED.nbTimer);
+  if (busy) ED.nbTimer = setTimeout(async () => { if (!$('#eNb')) return; ED.nb = null; await edNbRender(); }, 4000);
+}
+// 보관함의 내레이션을 t초에 놓는다: 그 시각의 컷에 붙여(컷이 옮겨지면 같이 움직임) 내레이션 줄에 넣는다
+async function edNbPlace(id, t) {
+  const n = (ED.nb || []).find(x => x.id === id); if (!n?.path) return;
+  const L = ED.L || edLayout(); if (!L.clips.length) return toast('타임라인에 영상이 먼저 있어야 합니다');
+  const x = L.clips.find(y => t >= y.start && t < y.start + y.dur) || [...L.clips].reverse().find(y => y.start <= t) || L.clips[0];
+  if (!ED.urls[n.path]) await edNbLoad();
+  edChange(tl => { (tl.vo = tl.vo || []).push({ id: rid('v'), clip_id: x.c.id, at: r3(Math.max(0, t - x.start)), len: r3(+n.seconds || 2), path: n.path, text: n.text, speaker: n.speaker, gain: 1, nb: n.id }); });
+  toast(`${n.speaker} 내레이션을 ${fmtT(t)}에 놓았습니다 — 내레이션 줄에서 좌우로 끌어 맞추세요`); edNbRender();
+}
 async function edRenderOut() {
   const box = $('#eOut'); if (!box || !ED.proj) { if (box) box.innerHTML = '<b>결과물</b><p class="quiet">편집하면 자동 저장되고, 여기서 미리보기·완성본을 만듭니다.</p>'; return; }
   const renders = await q(S.sb.from('edit_renders').select('id,kind,rev,status,progress,files,error,created_at,finished_at').eq('project_id', ED.proj.id).order('created_at', { ascending: false }).limit(8));
@@ -15246,14 +15388,15 @@ async function edRenderOut() {
     <div class="row"><b>결과물</b>
       <button class="btn" id="eRPrev" style="margin-left:auto">정확한 미리보기 만들기</button>
       <button class="btn primary" id="eRFinal">완성본 내보내기</button></div>
-    <p class="quiet" style="margin:6px 0">정확한 미리보기: 대사 위치·음악 페이드·자막까지 실제 완성본과 똑같이, 작은 화질로 1분 안팎에 만듭니다.
+    <p class="quiet" style="margin:6px 0">결과물은 <b>지금 타임라인에 놓인 그대로</b>(영상·대사·덮기·내레이션 줄·음악·자막) 만듭니다. 보관함에만 있고 줄에 놓지 않은 내레이션은 들어가지 않습니다.<br>정확한 미리보기: 대사 위치·음악 페이드·자막까지 실제 완성본과 똑같이, 작은 화질로 1분 안팎에 만듭니다.
       완성본: 원본 화질로 ${hasWin ? '<b>집 PC</b>' : '켜져 있는 컴퓨터'}가 만들어 <code>00_편집본</code> 폴더에 <b>완성 영상 · 영상만(무음) · 대사·현장음 · 배경음악 · 자막(.srt) · 프리미어/다빈치용 타임라인(.xml)</b>을 저장합니다.</p>
     ${latest ? `<div class="ed-result"><div><div class="ed-rwrap"><video id="eRVid" controls playsinline preload="metadata" src="${esc(urls[latest.files.preview] || '')}" data-vtt="${esc(latest.files.vtt && urls[latest.files.vtt] || '')}"></video><div id="eRSub" class="ed-sub" style="display:none"></div></div>
       ${latest.files.audio_clips === 0 ? `<div class="msg warn" style="margin:6px 0 0">이 결과물에는 대사 소리가 없습니다: 넣은 컷 영상들에 소리가 없었습니다(생성 때 소리 없이 만들어졌을 수 있음).</div>` : ''}
       <div class="quiet" id="eRNoAud" style="display:none;color:var(--bad)"></div>
       <audio id="eRAud" preload="auto" data-voice="${esc(urls[latest.files.voice] || '')}" data-music="${esc(urls[latest.files.music] || '')}" hidden></audio>
       ${latest.files.voice ? `<div class="seg" id="eRMode" style="margin-top:6px">${[['full', '전체'], ['voice', '대사만'], ['music', '음악만']].map(([k, l]) => `<button data-mode="${k}" class="${(ED.mode || 'full') === k ? 'on' : ''}">${l}</button>`).join('')}</div>` : ''}</div>
-      <div><b>${latest.kind === 'final' ? '완성본' : '미리보기'} · 버전 ${latest.rev || '-'}</b><div class="quiet">${fmt(latest.finished_at)} · ${latest.files.clips}컷 · ${fmtT(latest.files.seconds)}</div>
+      <div><b>${latest.kind === 'final' ? '완성본' : '미리보기'} · 버전 ${latest.rev || '-'}</b>
+      ${ED.proj?.rev && latest.rev && +latest.rev !== +ED.proj.rev ? `<div class="msg warn" style="margin:4px 0">지금 타임라인(버전 ${ED.proj.rev})과 다릅니다 — 위 버튼으로 다시 만들어야 지금 타임라인(내레이션 포함)이 반영됩니다</div>` : ''}<div class="quiet">${fmt(latest.finished_at)} · ${latest.files.clips}컷 · ${fmtT(latest.files.seconds)}</div>
       ${latest.files.folder ? `<div class="path-box">${esc(latest.files.folder)}</div>` : ''}</div></div>` : ''}
     ${renders.length ? `<table style="margin-top:8px">${renders.map(r => `<tr><td>${pill(r.kind === 'final' ? '완성본' : '미리보기', r.kind === 'final' ? 'accent' : '')}</td>
       <td>${r.status === 'done' ? pill('완료', 'good') : r.status === 'failed' ? pill('실패', 'bad') : `<span class="spin"></span>${esc(r.progress || '대기 중')}`}
