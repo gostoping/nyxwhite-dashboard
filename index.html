@@ -12747,8 +12747,6 @@ function flowView(ep, sceneNos, scenes, scText, scInfo, rate, pkgs = [], takes =
           <div class="cacts">${(() => { const ts = takes.filter(x => x.cut_id === c.id);
               const sh = ts.find(x => x.id === c.best_take_id && urls[x.files?.preview]) || ts.filter(x => urls[x.files?.preview]).at(-1);
               return sh ? `<button class="btn small primary" data-vplay="${esc(urls[sh.files.preview])}" data-vposter="${esc(urls[sh.files?.poster] || '')}" data-vtitle="${esc(`S#${c.scene_no} C${c.cut_no} · ${c.seconds}초${sh.take_no ? ' · 테이크 ' + sh.take_no : ''}`)}">▶ 영상 보기</button>` : ''; })()}
-            ${(() => { const ts = takes.filter(x => x.cut_id === c.id); const sh = ts.find(x => x.id === c.best_take_id) || ts.filter(x => x.files?.preview || x.files?.poster).at(-1);
-              return sh && !['generating', 'reviewing'].includes(c.status) ? `<button class="btn small" data-tdel="${sh.id}" data-tcut="${c.id}" data-tno="${sh.take_no}" title="지금 보이는 영상(테이크 ${sh.take_no})을 지웁니다${ts.length > 1 ? ` · 이 컷 테이크 ${ts.length}개` : ''}">🗑 영상 삭제</button>` : ''; })()}
             <button class="btn small" data-pshow="${c.id}" title="프롬프트를 항목별(시간 흐름·연결·감정·인물·장소·소품·구도)로 나눠 봅니다">📝 프롬프트</button>
             ${['designed', 'failed', 'hold'].includes(c.status) ? `<button class="btn small" data-approve="${c.id}">🎬 생성 승인 · ${usdKrw(c.est_usd, rate)}</button>` : ''}
             ${['designed', 'failed', 'passed', 'hold'].includes(c.status) ? `<button class="btn small" data-fix="${c.id}" title="프롬프트를 보고, 보완할 내용을 적어 이 컷만 다시 설계·생성">✏️ 보완해서 다시 만들기</button>` : ''}
@@ -13406,8 +13404,7 @@ function cutCard(c, ts, urls, rate) {
         ${ts.length ? `<table style="margin-top:6px">${ts.map(t => `<tr><td>테이크 ${t.take_no}</td><td>${pill(t.verdict === 'pass' ? '통과' : t.verdict === 'fail' ? '불합격' : t.status, t.verdict === 'pass' ? 'good' : t.verdict === 'fail' || t.status === 'failed' ? 'bad' : '')}</td>
           <td class="quiet">${t.score != null ? t.score + '점 · ' : ''}${usdKrw(t.usd, rate)}${t.files?.windows ? ' · 집 PC 보관' : ''}</td>
           <td>${urls[t.files?.preview] && t.id !== shown?.id ? `<button class="btn small" data-vplay="${esc(urls[t.files.preview])}" data-vposter="${esc(urls[t.files?.poster] || '')}" data-vtitle="${esc(c.cut_no + '번째 컷 · 테이크 ' + t.take_no)}">▶ 보기</button>` : ''}
-            ${t.status === 'completed' && t.id !== c.best_take_id ? `<button class="btn small" data-best="${c.id}" data-take="${t.id}">이걸로 채택</button>` : ''}
-            ${['submitted', 'in_progress'].includes(t.status) ? '' : `<button class="btn small" data-tdel="${t.id}" data-tcut="${c.id}" data-tno="${t.take_no}" title="이 테이크 영상을 지웁니다(편집 타임라인에 쓰이는 영상은 지울 수 없음)">🗑 삭제</button>`}</td></tr>`).join('')}</table>` : ''}
+            ${t.status === 'completed' && t.id !== c.best_take_id ? `<button class="btn small" data-best="${c.id}" data-take="${t.id}">이걸로 채택</button>` : ''}</td></tr>`).join('')}</table>` : ''}
       </details>
       <div class="cacts">
         ${canApprove ? `<button class="btn small primary" data-approve="${c.id}">${ts.length ? '🎬 다시 생성' : '🎬 생성'} · ${usdKrw(c.est_usd, rate)}</button>`
@@ -13416,7 +13413,6 @@ function cutCard(c, ts, urls, rate) {
         ${[['video', '영상 감수'], ['voice', '음성 감수'], ['emotion', '감정 감수']].map(([m, l]) => `<button class="btn small" ${u ? `data-after="${m}" data-cut="${c.id}"` : 'disabled title="영상이 생성되면 켜집니다"'}>${l}</button>`).join('')}
         ${['designed', 'failed', 'passed', 'hold'].includes(c.status) ? `<button class="btn small" data-fix="${c.id}" title="프롬프트를 보고, 보완할 내용을 적어 이 컷만 다시 만듭니다">✏️ 보완해서 다시 만들기</button>` : ''}
         <button class="btn small ${(u || poster) && !canApprove ? 'primary' : ''}" ${u || poster ? `data-vplay="${esc(u || '')}" data-vposter="${esc(poster || '')}" data-vtitle="${esc(vidTitle)}"` : 'disabled title="아직 만든 영상이 없습니다"'}>▶ 영상 보기</button>
-        ${shown && !['generating', 'reviewing'].includes(c.status) ? `<button class="btn small" data-tdel="${shown.id}" data-tcut="${c.id}" data-tno="${shown.take_no}" title="지금 보이는 영상(테이크 ${shown.take_no})을 지웁니다. 다른 테이크는 '프롬프트·참고 사진'을 열면 하나씩 지울 수 있습니다">🗑 영상 삭제</button>` : ''}
         ${shown?.files?.voice_preview && ((c.voice_lines || []).length || parseDlg(c.dialogue).length) ? `<button class="btn small" data-vsave="${c.id}" data-vpath="${esc(shown.files.voice_preview)}" title="이 영상에서 말한 인물의 목소리를 바이블 인물 카드에 저장합니다(그 인물의 대표 목소리로)">🔊 이 목소리를 바이블에</button>` : ''}
         ${canApprove ? `<details class="cmore"><summary>⋯</summary><div>
           <button class="btn small" data-prep="${c.id}">${c.prep_status === 'none' ? '장면 사진 준비' : '장면 사진 다시'}</button>
@@ -13636,35 +13632,6 @@ function bindProduction(ep, ctx) {
     await q(S.sb.from('production_cuts').update({ best_take_id: b.dataset.take, status: 'passed' }).eq('id', b.dataset.best)); toast('채택했습니다'); again();
   }));
 }
-
-// 테이크(영상) 삭제 — 제작 탭 어디서든(흐름 보기·컷 카드). 편집 타임라인에 쓰이는 영상은 막고,
-// 저장소 파일·기록을 지운 뒤 채택 영상이었으면 남은 것 중에서 다시 고른다(대표 요청 12/1)
-document.addEventListener('click', ev => {
-  const b = ev.target.closest('[data-tdel]'); if (!b) return;
-  ev.preventDefault(); ev.stopPropagation();
-  guard(async () => {
-    const tid = b.dataset.tdel, cid = b.dataset.tcut;
-    const cut = await q(S.sb.from('production_cuts').select('id,episode_id,status,best_take_id').eq('id', cid).single());
-    const proj = await q(S.sb.from('edit_projects').select('timeline').eq('episode_id', cut.episode_id).maybeSingle()).catch(() => null);
-    if (proj && JSON.stringify(proj.timeline || {}).includes(tid))
-      return toast('이 영상은 편집 타임라인에 쓰이고 있어 지울 수 없습니다. 편집 탭에서 먼저 빼 주세요');
-    const isBest = cut.best_take_id === tid;
-    if (!confirm(`테이크 ${b.dataset.tno} 영상을 삭제할까요?${isBest ? '\n지금 채택된 영상입니다. 남은 테이크 중 가장 좋은 것이 대신 채택됩니다.' : ''}\n삭제하면 되돌릴 수 없습니다(컴퓨터 보관 폴더의 원본 파일은 남습니다).`)) return;
-    const t = await q(S.sb.from('production_takes').select('id,files').eq('id', tid).single());
-    const paths = Object.values(t.files || {}).filter(v => typeof v === 'string' && v.includes('/'));
-    if (paths.length) { const { error } = await S.sb.storage.from('takes').remove(paths); if (error) console.warn('저장소 파일 삭제 실패', error); }
-    if (isBest) await q(S.sb.from('production_cuts').update({ best_take_id: null }).eq('id', cid));
-    await q(S.sb.from('production_takes').delete().eq('id', tid));
-    if (isBest) {
-      const rest = await q(S.sb.from('production_takes').select('id,status,verdict,score,take_no').eq('cut_id', cid)).catch(() => []);
-      const ok = rest.filter(x => x.status === 'completed' || x.status === 'stored');
-      const pick = ok.filter(x => x.verdict === 'pass').sort((x, y) => (y.score ?? 0) - (x.score ?? 0) || y.take_no - x.take_no)[0]
-        || ok.sort((x, y) => (y.score ?? 0) - (x.score ?? 0) || y.take_no - x.take_no)[0];
-      await q(S.sb.from('production_cuts').update(pick ? { best_take_id: pick.id, status: pick.verdict === 'pass' ? 'passed' : 'failed' } : { status: 'designed' }).eq('id', cid));
-    }
-    toast('삭제했습니다'); go('production');
-  })();
-}, true);
 
 // 설정: 제작(해상도·화면 비율·보관 폴더)
 async function renderProdSettings() {
@@ -14301,6 +14268,7 @@ function edRender() {
       <button class="btn small" id="eSplit" title="재생 위치에서 컷 나누기 (S)">✂ 나누기</button>
       <button class="btn small" id="eCutL" title="재생 위치 앞부분을 잘라냅니다 (Q)">⇤ 앞 잘라내기</button>
       <button class="btn small" id="eCutR" title="재생 위치 뒷부분을 잘라냅니다 (W)">뒤 잘라내기 ⇥</button>
+      <button class="btn small danger" id="eDelSel" title="고른 컷·덮기·내레이션·음악·자막을 타임라인에서 뺍니다(영상 파일은 남음, ⌘Z로 되돌리기) (Delete)">🗑 빼기</button>
       <button class="btn small" id="eAddSub">+ 자막</button>
       <label class="btn small" style="margin:0">+ 음악 <input type="file" id="eMusic" accept="audio/*" hidden></label>
       <button class="btn small" id="eTone" title="바이블의 배경음악 항목 중 이 화에 맞는 톤을 보여 주고 Suno용 프롬프트를 복사합니다">🎵 이 화 음악 톤</button>
@@ -14620,6 +14588,7 @@ function edBind() {
   $('#eLoop').onclick = edLoopToggle;
   $('#eCutL').onclick = () => edCutAt('head');
   $('#eCutR').onclick = () => edCutAt('tail');
+  $('#eDelSel').onclick = () => { if (!ED.sel) return toast('타임라인에서 뺄 막대를 먼저 눌러 고르세요'); edDelete(); };
   $('#eZIn').onclick = () => edZoom(+1);
   $('#eZOut').onclick = () => edZoom(-1);
   $('#eAddSub').onclick = () => edChange(tl => { const s = { id: rid('s'), start: r3(ED.t), end: r3(ED.t + 2), text: '새 자막' }; tl.subs.push(s); ED.sel = { type: 'sub', id: s.id }; });
