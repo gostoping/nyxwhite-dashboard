@@ -14729,6 +14729,12 @@ function edCoverBlock(x) {
   return `<div class="ed-cover${sel ? ' sel' : ''}" data-cover="${o.id}" title="덮는 쇼트 — 끌어서 위치, 가장자리를 끌어 길이" style="left:${x.start * ED.pps}px;width:${Math.max(4, x.dur * ED.pps - 2)}px;${poster ? `background-image:url('${poster}')` : ''}">
     <i class="h l" data-trim="in"></i><span>${SHOT_ICON[o.kind] || '🔁'} ${esc((cut.code || '').replace(/^E\d+-/, '').replace('-', ' '))}<small>${x.dur.toFixed(1)}s</small></span>${cut.id ? `<b class="pbtn" data-pcut="${cut.id}" title="이 덮는 쇼트의 프롬프트 열기·고치기">📝</b>` : ''}<i class="h r" data-trim="out"></i></div>`;
 }
+// 내레이션을 타임라인 t초로: 그 시각의 주 화면 컷에 다시 붙인다(앞 컷으로도 옮길 수 있게 — 대표 지적 12/1)
+function edVoMoveTo(v, t) {
+  const L = ED.L || edLayout(); t = Math.max(0, t);
+  const x = L.clips.find(y => t >= y.start && t < y.start + y.dur) || [...L.clips].reverse().find(y => y.start <= t) || L.clips[0]; if (!x) return;
+  v.clip_id = x.c.id; v.at = r3(Math.max(0, t - x.start));
+}
 function edVoBlock(x) {
   const sel = ED.sel?.type === 'vo' && ED.sel.id === x.v.id;
   const g = Math.round((x.v.gain ?? 1) * 100);
@@ -14867,17 +14873,17 @@ function edInspector() {
     const v = x.v, host = L.pos[v.clip_id];
     box.innerHTML = `<div class="row"><b>🗣 내레이션</b><span class="quiet">${esc(v.speaker || '')} · 타임라인 ${fmtT(x.start)} · ${x.dur.toFixed(1)}초</span></div>
       <div class="dlg" style="margin-top:6px">${esc(v.text || '')}</div>
-      <label>시작 (주 화면 ${esc(host ? clipCode(host.c) : '')} 시작에서 초)</label>${num('vAt', (+v.at).toFixed(2), 0.1, 0)}
+      <label>타임라인 시작 (초) <span class="quiet">— 지금 ${esc(host ? clipCode(host.c) : '')} 위</span></label>${num('vAt', x.start.toFixed(2), 0.1, 0)}
       <label>크기: <b id="vGainV">${Math.round((v.gain ?? 1) * 100)}%</b></label>
       <input type="range" id="vGain" min="0" max="2" step="0.05" value="${v.gain ?? 1}">
       <div class="row" style="gap:4px;flex-wrap:wrap;margin-top:4px">${[60, 80, 100, 130, 160].map(n => `<button class="btn small${Math.round((v.gain ?? 1) * 100) === n ? ' primary' : ''}" data-vgp="${n}">${n}%</button>`).join('')}</div>
       ${ED.urls[v.path] ? `<audio src="${esc(ED.urls[v.path])}" controls style="width:100%;margin-top:8px"></audio>` : ''}
       <div class="row" style="margin-top:10px"><button class="btn small" id="vHere">재생 위치에서 시작</button><button class="btn small danger" id="vDel" style="margin-left:auto">내레이션 빼기</button></div>`;
-    const el = $('#vAt'); el.onchange = () => edChange(() => { v.at = r3(Math.max(0, +el.value)); });
+    const el = $('#vAt'); el.onchange = () => edChange(() => { edVoMoveTo(v, +el.value); });
     box.querySelectorAll('[data-nd]').forEach(b => b.onclick = () => { const e2 = $('#' + b.dataset.nd); e2.value = r3(+e2.value + +b.dataset.d); e2.onchange(); });
     const g = $('#vGain'); g.oninput = () => { $('#vGainV').textContent = Math.round(+g.value * 100) + '%'; }; g.onchange = () => edChange(() => { v.gain = r3(+g.value); });
     box.querySelectorAll('[data-vgp]').forEach(b => b.onclick = () => edChange(() => { v.gain = +b.dataset.vgp / 100; }));
-    $('#vHere').onclick = () => { if (!host || ED.t < host.start) return toast('재생 위치를 주 화면 안에 두세요'); edChange(() => { v.at = r3(ED.t - host.start); }); };
+    $('#vHere').onclick = () => edChange(() => { edVoMoveTo(v, ED.t); });
     $('#vDel').onclick = () => edDelete();
   } else if (sel?.type === 'sub') {
     const x = L.subs.find(y => y.s.id === sel.id); if (!x) { ED.sel = null; return edInspector(); }
@@ -15037,7 +15043,7 @@ function edBind() {
       else if (kind === 'cover' && trim === 'in') { const d = Math.max(-Math.min(+orig.at, +orig.in), Math.min(+orig.len - 0.5, dx)); o.at = r3(+orig.at + d); o.in = r3(+orig.in + d); o.len = r3(+orig.len - d); }
       else if (kind === 'cover' && trim === 'out') { o.len = r3(Math.max(0.5, Math.min((+orig.src_len || 4) - +orig.in, hostDur - +orig.at, +orig.len + dx))); }
       else if (kind === 'cover') { o.at = r3(Math.max(0, Math.min(hostDur - +orig.len, +orig.at + dx))); }
-      else if (kind === 'vo') { vv.at = r3(Math.max(0, +orig.at + dx)); }
+      else if (kind === 'vo') { edVoMoveTo(vv, (ED.L.pos[orig.clip_id]?.start || 0) + +orig.at + dx); }   // 다른 컷 위로도 옮겨짐(그 컷에 다시 붙음)
       else if (kind === 'gap') { c.gap = r3(Math.max(0, Math.min(10, (+orig.gap || 0) - dx))); }
       else if (kind === 'music' && trim === 'in') { const d = Math.max(-orig.in, Math.min(+orig.out - +orig.in - 0.5, dx)); m.in = r3(+orig.in + d); m.start = r3(Math.max(0, +orig.start + d)); }
       else if (kind === 'music' && trim === 'out') { m.out = r3(Math.min(+orig.src_len || 9999, Math.max(+orig.in + 0.5, +orig.out + dx))); }
