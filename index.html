@@ -14628,7 +14628,7 @@ function edRender() {
       <button class="btn small" id="eNavHead" title="빨간 선이 있는 곳으로 화면을 옮깁니다">📍 빨간 선으로</button>
       <label class="quiet" style="min-width:0"><input type="checkbox" id="eFollow" ${ED.follow === false ? '' : 'checked'}> 빨간 선 따라가기</label>
     </div>
-    <div class="quiet ed-keys">단축키: 스페이스 재생 · ←/→ 0.1초 이동(⇧ 1초) · +/− 크게·작게 · S 나누기 · Q 앞 잘라내기 · W 뒤 잘라내기 · Delete 빼기 · ⌘Z 되돌리기 · 컷을 끌어 순서 변경 · 가장자리를 끌어 자르기 · 대사 막대를 끌어 대사 위치 조정 · 음악 막대 오른쪽 클릭: 점점 커지게·작아지게</div>
+    <div class="quiet ed-keys">단축키: 스페이스 재생 · ←/→ 0.1초 이동(⇧ 1초) · +/− 크게·작게 · S 나누기 · Q 앞 잘라내기 · W 뒤 잘라내기 · Delete 빼기 · ⌘Z 되돌리기 · 컷을 끌어 순서 변경 · 가장자리를 끌어 자르기 · 대사 막대를 끌어 대사 위치 조정 · 음악 막대 오른쪽 클릭: 점점 커지게·작아지게 · 내레이션 막대 오른쪽 클릭: 소리 크기</div>
   </div>
   <div class="card" id="eNb"></div>
   <div class="card ed-ask">
@@ -14727,7 +14727,8 @@ function edCoverBlock(x) {
 }
 function edVoBlock(x) {
   const sel = ED.sel?.type === 'vo' && ED.sel.id === x.v.id;
-  return `<div class="ed-vo${sel ? ' sel' : ''}" data-vo="${x.v.id}" title="${esc(x.v.text)}" style="left:${x.start * ED.pps}px;width:${Math.max(4, x.dur * ED.pps - 2)}px;opacity:${0.5 + Math.min(1, x.v.gain ?? 1) * 0.5}"><span>🗣 ${esc(x.v.text)}</span></div>`;
+  const g = Math.round((x.v.gain ?? 1) * 100);
+  return `<div class="ed-vo${sel ? ' sel' : ''}" data-vo="${x.v.id}" title="${esc(x.v.text)} — 오른쪽 클릭(길게 누르기): 소리 크기" style="left:${x.start * ED.pps}px;width:${Math.max(4, x.dur * ED.pps - 2)}px;opacity:${0.5 + Math.min(1, x.v.gain ?? 1) * 0.5}"><span>🗣 ${g !== 100 ? `<b>${g}%</b> ` : ''}${esc(x.v.text)}</span></div>`;
 }
 function edMusicBlock(m) {
   const dur = Math.max(0.5, (+m.out || 0) - (+m.in || 0));
@@ -15736,12 +15737,36 @@ function edMusicMenu(id, x, y) {
   const r = menu.getBoundingClientRect();
   menu.style.left = Math.max(8, Math.min(x, innerWidth - r.width - 8)) + 'px'; menu.style.top = Math.max(8, Math.min(y, innerHeight - r.height - 8)) + 'px';
 }
+// 내레이션 막대 오른쪽 클릭(길게 누르기): 소리 크기 — 고르면 바로 반영, 슬라이더로 더 다듬기(대표 요청 12/1)
+function edVoMenu(id, x, y) {
+  document.querySelector('.ed-cmenu')?.remove();
+  const v = (ED.tl.vo || []).find(o => o.id === id); if (!v) return;
+  ED.sel = { type: 'vo', id }; edLiveTracks(); edInspector();
+  const P = [['작게 · 60%', 0.6], ['조금 작게 · 80%', 0.8], ['기본 · 100%', 1], ['조금 크게 · 130%', 1.3], ['크게 · 160%', 1.6]];
+  const menu = document.createElement('div'); menu.className = 'ed-cmenu';
+  const draw = () => {
+    const g = v.gain ?? 1;
+    menu.innerHTML = `<div class="cm-h">🗣 ${esc((v.speaker ? v.speaker + ': ' : '') + (v.text || '').slice(0, 24))} — 누르면 바로 반영</div>
+      ${P.map(([l, val], i) => `<button class="cm${Math.abs(g - val) < 0.01 ? ' on' : ''}" data-cm="${i}">${l}</button>`).join('')}
+      <hr><div class="cm-h">더 다듬기</div>
+      <div class="cm-row">크기 <input type="range" id="cmG" min="0" max="2" step="0.05" value="${g}" style="flex:1"> <b id="cmGv">${Math.round(g * 100)}%</b></div>
+      <div class="cm-row" style="justify-content:flex-end"><button class="btn small" id="cmX">닫기</button></div>`;
+    menu.querySelectorAll('[data-cm]').forEach(b => b.onclick = () => { edChange(() => { v.gain = P[+b.dataset.cm][1]; }); draw(); toast('반영했습니다'); });
+    const s2 = menu.querySelector('#cmG'); s2.oninput = () => { menu.querySelector('#cmGv').textContent = Math.round(+s2.value * 100) + '%'; };
+    s2.onchange = () => { edChange(() => { v.gain = r3(+s2.value); }); draw(); };
+    menu.querySelector('#cmX').onclick = () => menu.remove();
+  };
+  draw(); document.body.append(menu);
+  const r = menu.getBoundingClientRect();
+  menu.style.left = Math.max(8, Math.min(x, innerWidth - r.width - 8)) + 'px'; menu.style.top = Math.max(8, Math.min(y, innerHeight - r.height - 8)) + 'px';
+}
+document.addEventListener('contextmenu', e => { const el = e.target.closest('#eCanvas [data-vo]'); if (!el) return; e.preventDefault(); edVoMenu(el.dataset.vo, e.clientX, e.clientY); });
 document.addEventListener('contextmenu', e => { const el = e.target.closest('#eCanvas [data-music]'); if (!el) return; e.preventDefault(); edMusicMenu(el.dataset.music, e.clientX, e.clientY); });
 document.addEventListener('pointerdown', e => {
   if (!e.target.closest('.ed-cmenu')) document.querySelector('.ed-cmenu')?.remove();
-  const el = e.target.closest('#eCanvas [data-music]'); if (!el || e.pointerType === 'mouse') return;   // 터치: 길게 누르면 같은 메뉴
+  const el = e.target.closest('#eCanvas [data-music], #eCanvas [data-vo]'); if (!el || e.pointerType === 'mouse') return;   // 터치: 길게 누르면 같은 메뉴
   const x0 = e.clientX, y0 = e.clientY;
-  const tm = setTimeout(() => { done(); edMusicMenu(el.dataset.music, x0, y0); }, 600);
+  const tm = setTimeout(() => { done(); el.dataset.vo ? edVoMenu(el.dataset.vo, x0, y0) : edMusicMenu(el.dataset.music, x0, y0); }, 600);
   const mv = ev => { if (Math.abs(ev.clientX - x0) > 6 || Math.abs(ev.clientY - y0) > 6) done(); };
   const done = () => { clearTimeout(tm); removeEventListener('pointermove', mv, true); removeEventListener('pointerup', done, true); removeEventListener('pointercancel', done, true); };
   addEventListener('pointermove', mv, true); addEventListener('pointerup', done, true); addEventListener('pointercancel', done, true);
