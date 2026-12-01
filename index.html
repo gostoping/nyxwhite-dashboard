@@ -530,7 +530,7 @@ Supabase(중앙 기록 창고)만 바라보고 일합니다.
   새 버전이 시작에 계속 실패하면 이전 버전으로 되돌립니다.
 표준 라이브러리만 씁니다. 설정은 같은 폴더의 config.json(설치할 때 자동 생성)에 있습니다.
 """
-VERSION = "1.51.1"
+VERSION = "1.52.0"
 
 import base64
 import glob
@@ -1904,7 +1904,7 @@ CUT_SCHEMA = CUT_SCHEMA.replace("__SHEET__", SHEET_SCHEMA)
 
 # ---------------- 쇼트 방식(대표 결정 2026-11-29): 소리는 길게, 화면은 번갈아
 # 화마다 '만드는 방식'을 고른다(app_settings.shot_mode.episodes = 쇼트 방식으로 만들 화 id 목록). 기본은 지금의 컷 방식.
-SHOT_FIELD = '{"role": "main|cover", "kind": "말하기|넓은 화면|동작|반응|손·소품", "speaker": "말하는 인물(말하기만)", "over": "덮을 주 화면 쇼트 code(cover만)", "at": 1.5, "len": 2.0, "narration": [{"speaker": "화자", "text": "내레이션 그대로", "tags": "[calm]", "at": 0.5}]}'
+SHOT_FIELD = '{"role": "main|cover", "kind": "말하기|넓은 화면|동작|반응|손·소품", "speaker": "말하는 인물(말하기만)", "over": "덮을 주 화면 쇼트 code(cover만)", "at": 1.5, "len": 2.0, "narration": [{"speaker": "화자", "text": "내레이션 그대로", "tags": "[calm]", "at": 0.5}], "song": {"song_id": "노래하는 쇼트만", "from": 12.3, "to": 18.3}}'
 SHOT_RULES = """[쇼트 방식 — EP02식 짧은 쇼트(대표 결정 2026-11-30). 아래 규칙이 위 [컷 설계 규칙]·[영상 제작 문법]의 길이·연결·프롬프트 규칙보다 우선한다]
 목표: 잘 만든 드라마처럼 화면은 2~4초마다 바뀌고, 쇼트 하나는 단순해서 AI 영상이 망가지지 않는다.
 1화 시범에서 실제로 나온 결함과 원인 — 다시 만들지 않는다:
@@ -2061,8 +2061,20 @@ def shot_fix(c):
         except (TypeError, ValueError):
             sh["at"], sh["len"] = 1.0, 2.0
         sh["narration"] = []
+        sh.pop("song", None)
     else:
         sh.pop("over", None); sh.pop("at", None); sh.pop("len", None)
+        sg = sh.get("song") if isinstance(sh.get("song"), dict) else None
+        try:
+            if sg and sg.get("song_id"):
+                f0, t0 = round(max(0.0, float(sg.get("from") or 0)), 2), round(float(sg.get("to") or 0), 2)
+                sh["song"] = {"song_id": str(sg["song_id"]), "from": f0, "to": t0} if t0 - f0 >= 2 else None
+            else:
+                sh["song"] = None
+        except (TypeError, ValueError):
+            sh["song"] = None
+        if not sh.get("song"):
+            sh.pop("song", None)
         nar = sh.get("narration") if isinstance(sh.get("narration"), list) else []
         sh["narration"] = [{k: v for k, v in n.items() if k in ("speaker", "text", "tags", "at", "path", "seconds", "voice", "error")}
                            for n in nar if isinstance(n, dict) and (n.get("text") or "").strip()]
@@ -2761,7 +2773,44 @@ ANATOMY: "Each person has exactly two arms and two hands with five fingers each.
         sysp = sysp.replace("- 씬 번호는 대본에 나온 순서대로 1부터. 컷은 4~15초.", "- 씬 번호는 대본에 나온 순서대로 1부터. 쇼트는 주 화면 4~15초, 덮는 쇼트 4초.")
         sysp = sysp.replace("- continue_prev: 같은 씬에서 앞 컷과 동작이 바로 이어지면 true(앞 컷 마지막 장면에서 시작).", "- continue_prev: 쇼트 방식에서는 늘 false.")
         sysp = sysp.replace('"continue_prev": false, "sheet":', '"continue_prev": false, "shot": ' + SHOT_FIELD + ', "sheet":')
-    return sysp
+    return sysp + songs_text(ctx)
+
+
+_SONGS = {}
+
+
+def songs_of(ep):
+    """이 화에 올린 노래(가사 줄 시각까지 준비된 것). 1분 캐시."""
+    if not ep:
+        return []
+    c = _SONGS.get(ep)
+    if c and time.time() - c[0] < 60:
+        return c[1]
+    try:
+        rows = [x for x in (rpc("agent_songs_of", p_token=TOKEN, p_episode=ep) or []) if x.get("status") == "ready"]
+    except Exception as ex:
+        log(f"노래 목록 읽기 실패: {ex}")
+        rows = []
+    _SONGS[ep] = (time.time(), rows)
+    return rows
+
+
+def songs_text(ctx):
+    rows = songs_of(((ctx or {}).get("episode") or {}).get("id"))
+    if not rows:
+        return ""
+    out = ["", "[이 화의 노래 — 대표가 올린 완성곡. 노래하는 장면은 이 곡을 잘라 쓴다(대표 결정 12/1)]"]
+    for sg in rows:
+        out.append(f"■ 노래 \"{sg.get('title')}\" (song_id {sg['id']}) · 길이 {float(sg.get('seconds') or 0):.1f}초 · 가사 줄별 시각:")
+        for ln in sg.get("lines") or []:
+            out.append(f"  {float(ln.get('s') or 0):6.2f}~{float(ln.get('e') or 0):6.2f}초  {ln.get('text', '')}")
+    out.append("""- 대본에서 인물이 이 노래를 부르는 장면은 노래하는 주 화면 쇼트마다 shot.song = {"song_id": "...", "from": 시작초, "to": 끝초}로 곡의 구간을 배정한다.
+  · 구간 길이(to-from)는 그 쇼트 seconds와 같게, 4~15초. 가사 줄 경계(줄 시작 0.1~0.3초 전)에서 자르고 단어 중간에서 끊지 않는다.
+  · 노래가 여러 쇼트에 걸치면 앞 쇼트 to = 다음 쇼트 from(곡이 끊기지 않고 이어짐). 중간에 듣는 사람·관객·손 같은 덮는 쇼트를 얹어 리듬을 준다(덮는 쇼트는 song 없음).
+  · 노래하는 쇼트는 입이 잘 보이게: 정면~3/4 각도, 바스트~클로즈업, 카메라 흔들림 작게. 여러 명이 동시에 부르는 입 맞추기는 피하고 한 쇼트에 부르는 사람은 한 명.
+  · ACTION에 "sings (lip-synced to the song)"와 호흡·표정·몸짓을 쓰고, 그 구간 가사는 프롬프트에 따로 적지 않아도 된다(생성 때 자동으로 붙임). dialogue는 비운다.
+  · 대본에 없는 노래 장면을 새로 만들지 않는다.""")
+    return "\n".join(out)
 
 
 def review_cuts(ctx, ep, cuts, model, script_text=None):
@@ -5001,6 +5050,41 @@ def _generate(t):
         body["image_urls"] = refs
         if has_place_ref(ctx, cut.get("reference_names")):   # 참고 사진으로 만들 때: 장소 사진은 무드만, 구도는 프롬프트대로
             body["prompt"] = body["prompt"].rstrip() + PLACE_MOOD_NOTE
+    song_note = ""
+    sg_shot = (shot_of(cut) or {}).get("song") if shot_of(cut) else None
+    if sg_shot and "ref" in vm["routes"] and not inflight_take(cut):
+        # 노래하는 쇼트(대표 결정 12/1): 곡의 배정 구간을 잘라 Seedance 참고 소리(@Audio1)로 넣어 입 모양을 맞춘다 — 참고 방식에서만 소리를 받는다
+        song = next((x for x in songs_of(ep) if str(x.get("id")) == str(sg_shot.get("song_id"))), None)
+        if not song:
+            raise RuntimeError(f"{cut['code']}: 배정된 노래(song_id {sg_shot.get('song_id')})가 없거나 아직 가사 시각을 받아 적는 중입니다")
+        f0, t0 = float(sg_shot["from"]), float(sg_shot["to"])
+        dur = max(4, min(15, int(round(t0 - f0))))
+        t0 = f0 + dur
+        work = os.path.join(HOME, "work", f"sg_{cut['id'][:8]}")
+        os.makedirs(work, exist_ok=True)
+        try:
+            src = os.path.join(work, "src")
+            fetch_to(storage_signed_url("takes", song.get("vocal_path") or song["path"], 1800), src)
+            seg = os.path.join(work, "seg.mp3")
+            ff("-ss", f"{f0:.2f}", "-t", f"{dur:.2f}", "-i", src, "-vn", "-ac", "2", "-ar", "44100", "-b:a", "192k", seg)
+            sid0 = ((ctx.get("series") or {}).get("id")) or "series"
+            spath = storage_upload(f"{sid0}/songseg/{cut['code']}_{int(f0 * 100)}_{int(t0 * 100)}_{uuid.uuid4().hex[:6]}.mp3", seg, "audio/mpeg")
+        finally:
+            shutil.rmtree(work, ignore_errors=True)
+        lyr = " / ".join(ln.get("text", "") for ln in song.get("lines") or [] if float(ln.get("e") or 0) > f0 + 0.2 and float(ln.get("s") or 0) < t0 - 0.2)
+        imgs = ([first_url] if first_url else []) + [u for u in refs if u != first_url]
+        if not imgs:
+            imgs = refs
+        kind, route = "ref", vm["routes"]["ref"]
+        body = {"prompt": tidy_prompt(cut["prompt"]).rstrip() + (
+                    "\nOPENING FRAME: Start exactly from @Image1 (same framing, person, wardrobe, light)." if first_url else "") +
+                    f"\nSINGING: The singer sings this part of the song, lip-synced exactly to @Audio1 — mouth shapes, breaths and phrasing follow @Audio1 word by word."
+                    + (f' Lyrics: "{lyr}".' if lyr else "") + " @Audio1 is the only music; no other background music.",
+                "duration": dur, "resolution": res, "generate_audio": True, "aspect_ratio": gen.get("aspect_ratio", "9:16"),
+                "image_urls": imgs[:9], "audio_urls": [storage_signed_url("takes", spath, 7200)]}
+        first_url, last_url, refs = None, None, imgs
+        cut = {**cut, "seconds": dur}
+        song_note = f" · 노래 {f0:.1f}~{t0:.1f}초"
     pmodel = f"{vm['key']}-{kind}-{res}"
     inflight = inflight_take(cut)
     if inflight:
@@ -5010,11 +5094,11 @@ def _generate(t):
         progress(f"{cut['code']} 이미 맡긴 생성 요청을 이어서 기다립니다(새로 결제하지 않음)")
     else:
         rpc("agent_update_cut", p_token=TOKEN, p_id=cut["id"], p={"status": "generating"})
-        progress(f"{cut['code']} {vm['name']} {res} {cut['seconds']}초 생성 요청 · " + ("첫 장면 사진" + (" + 끝 장면" if last_url else "") if first_url else f"참고 사진 {len(refs)}장" if refs else "글로만"))
+        progress(f"{cut['code']} {vm['name']} {res} {cut['seconds']}초 생성 요청 · " + ("첫 장면 사진" + (" + 끝 장면" if last_url else "") if first_url else f"참고 사진 {len(refs)}장" if refs else "글로만") + song_note)
         # 같은 컷·같은 시도·같은 프롬프트면 같은 열쇠: 응답을 못 받고 다시 보내도 Higgsfield가 같은 요청으로 처리(두 번 결제 방지)
         idem = f"nyx-{cut['id']}-{len(cut.get('takes') or []) + 1}-{uuid.uuid5(uuid.NAMESPACE_URL, json.dumps({k: v for k, v in body.items() if 'url' not in k}, sort_keys=True) + route
                  + str((cut.get("frame_first") or {}).get("path") if first_url else "") + str((cut.get("frame_last") or {}).get("path") if last_url else "")
-                 + ("refs" + str(len(refs)) if not first_url and refs else "")).hex[:12]}"   # 서명 주소는 매번 달라 빼고, 대신 사진 파일 경로를 넣는다(사진이 바뀌었는데 같은 열쇠라 422가 나던 문제)
+                 + ("refs" + str(len(refs)) if not first_url and refs else "") + song_note).hex[:12]}"   # 서명 주소는 매번 달라 빼고, 대신 사진 파일 경로를 넣는다(사진이 바뀌었는데 같은 열쇠라 422가 나던 문제)
         try:
             code, data = http_json(f"https://api.higgsfield.ai/{vm['base']}/{route}",
                                    {**hf_auth_headers(), "Content-Type": "application/json", "Accept": "application/json", "Idempotency-Key": idem},
@@ -7777,6 +7861,86 @@ def apply_ops(tl, ops):
     return done
 
 
+@task("song_analyze")
+def t_song_analyze(t):
+    """올린 노래: 길이 + 가사 줄별 시각(받아쓰기 단어 시각, 대표 가사가 있으면 그 줄에 맞춤)."""
+    p = t.get("payload") or {}
+    sid = p["song_id"]
+    rpc("agent_song_set", p_token=TOKEN, p_id=sid, p={"status": "analyzing", "error": None})
+    work = os.path.join(HOME, "work", f"song_{sid[:8]}")
+    os.makedirs(work, exist_ok=True)
+    try:
+        src = os.path.join(work, "song")
+        fetch_to(storage_signed_url("takes", p.get("vocal_path") or p["path"], 1800), src)
+        wav = os.path.join(work, "song.wav")
+        ff("-i", src, "-vn", "-ac", "1", "-ar", "16000", wav)
+        secs = media_secs(wav)
+        if p.get("vocal_path"):
+            full = os.path.join(work, "full")
+            fetch_to(storage_signed_url("takes", p["path"], 1800), full)
+            secs = media_secs(full) or secs
+        progress("노래 가사 시각 받아 적는 중")
+        words = stt_words(wav)
+        lines = song_lines(words, p.get("lyrics") or "")
+        rpc("agent_song_set", p_token=TOKEN, p_id=sid, p={"status": "ready", "seconds": round(secs, 2), "lines": lines, "error": None})
+        _SONGS.pop(t.get("episode_id"), None)
+        return f"노래 {secs:.0f}초 · 가사 {len(lines)}줄"
+    except Exception as ex:
+        rpc("agent_song_set", p_token=TOKEN, p_id=sid, p={"status": "failed", "error": str(ex)[:300]})
+        raise
+    finally:
+        shutil.rmtree(work, ignore_errors=True)
+
+
+def stt_words(path):
+    """받아쓰기(언어 자동) → 단어 [{s,e,text}]."""
+    boundary = "----nyx" + uuid.uuid4().hex
+    with open(path, "rb") as f:
+        data = f.read()
+    part = lambda k, v: f'--{boundary}\r\nContent-Disposition: form-data; name="{k}"\r\n\r\n{v}\r\n'.encode()
+    body = part("model_id", "scribe_v1") + part("timestamps_granularity", "word") + part("tag_audio_events", "false") + \
+        (f'--{boundary}\r\nContent-Disposition: form-data; name="file"; filename="a.wav"\r\nContent-Type: audio/wav\r\n\r\n').encode() + data + f"\r\n--{boundary}--\r\n".encode()
+    req = urllib.request.Request("https://api.elevenlabs.io/v1/speech-to-text", data=body, method="POST",
+                                 headers={"xi-api-key": el_key(), "Content-Type": f"multipart/form-data; boundary={boundary}"})
+    try:
+        with urllib.request.urlopen(req, timeout=600) as r:
+            d = json.loads(r.read())
+    except urllib.error.HTTPError as e:
+        raise RuntimeError(f"가사 받아쓰기 실패 {e.code}: {e.read()[:160]!r}") from None
+    return [{"s": float(w.get("start") or 0), "e": float(w.get("end") or 0), "text": (w.get("text") or "").strip()}
+            for w in d.get("words") or [] if w.get("type", "word") == "word" and (w.get("text") or "").strip()]
+
+
+def song_lines(words, lyrics):
+    """단어 시각 → 가사 줄. 대표가 가사를 붙여 넣었으면 그 줄 순서대로 글자 수에 맞춰 단어를 나눠 담는다."""
+    if not words:
+        return []
+    given = [re.sub(r"\s+", " ", ln).strip() for ln in (lyrics or "").splitlines()]
+    given = [ln for ln in given if ln and not re.fullmatch(r"\[.*\]|\(.*\)", ln)]   # [Verse]·(코러스) 같은 표시는 뺀다
+    if given:
+        total = sum(len(ln.replace(" ", "")) for ln in given) or 1
+        wl = sum(len(w["text"]) for w in words) or 1
+        out, i = [], 0
+        for k, ln in enumerate(given):
+            need = len(ln.replace(" ", "")) / total * wl
+            got, start = 0, i
+            while i < len(words) and (got < need * 0.9 or i == start) and (len(given) - k - 1) <= len(words) - i - 1:
+                got += len(words[i]["text"]); i += 1
+            if k == len(given) - 1:
+                i = len(words)
+            seg = words[start:i] or words[min(start, len(words) - 1):min(start, len(words) - 1) + 1]
+            out.append({"s": round(seg[0]["s"], 2), "e": round(seg[-1]["e"], 2), "text": ln})
+        return out
+    out, cur = [], []
+    for w in words:   # 가사가 없으면: 0.6초 넘게 쉬거나 한 줄이 길어지면 줄을 나눈다
+        if cur and (w["s"] - cur[-1]["e"] > 0.6 or w["e"] - cur[0]["s"] > 7):
+            out.append(cur); cur = []
+        cur.append(w)
+    if cur:
+        out.append(cur)
+    return [{"s": round(c[0]["s"], 2), "e": round(c[-1]["e"], 2), "text": " ".join(x["text"] for x in c)} for c in out]
+
+
 NARR_TAG_SYS = """너는 한국 드라마 녹음 감독이다. 대표가 한글로 적은 내레이션 감정·말투를 ElevenLabs v3 오디오 태그로 바꾼다.
 - 영어 소문자 태그 1~4개, 대괄호로: 예 [soft] [wistful] [slow]  /  [urgent] [loud] [businesslike]  /  [whispers] [tired]
 - 감정·속도·크기·숨결만. 나이·성별·억양·인물 묘사는 넣지 않는다(목소리가 바뀌므로).
@@ -7981,7 +8145,7 @@ def fail_hint(e):
 
 
 QUIET_FAIL = {"coord_review", "bible_prompt", "photo_describe", "bible_place", "photo_design", "prep_cut"}
-TASK_NAME = {"balance_check": "잔액 조회", "cut_review": "컷 감수(감정·영상)", "coord_review": "코디네이터 감수", "upscale": "1080p 업그레이드", "bgm": "배경음악 만들기", "bible_suggest": "작가실 추천(스타일·음악)", "api_check": "실제 연결 점검", "bible_prompt": "코디네이터: 영어 프롬프트", "bible_extract": "대본에서 필요 항목 찾기", "photo_describe": "사진 보고 묘사 쓰기", "bible_place": "넣을 화·씬 추천", "photo_design": "사진 디자인", "photo_set": "얼굴 학습·기준 사진", "prep_cut": "컷 준비(사진·목소리)", "narration": "내레이션 만들기", "assemble": "편집본 조립", "edit_command": "말로 편집", "voice_cast": "시리즈 목소리 설계", "voice_design": "목소리 후보 만들기", "voice_save": "목소리 저장", "writers_room": "작가실 정리", "director": "감독 컷 설계", "generate": "영상 생성", "store": "윈도우 보관", "video_review": "영상 감수"}
+TASK_NAME = {"balance_check": "잔액 조회", "cut_review": "컷 감수(감정·영상)", "coord_review": "코디네이터 감수", "upscale": "1080p 업그레이드", "bgm": "배경음악 만들기", "bible_suggest": "작가실 추천(스타일·음악)", "api_check": "실제 연결 점검", "bible_prompt": "코디네이터: 영어 프롬프트", "bible_extract": "대본에서 필요 항목 찾기", "photo_describe": "사진 보고 묘사 쓰기", "bible_place": "넣을 화·씬 추천", "photo_design": "사진 디자인", "photo_set": "얼굴 학습·기준 사진", "prep_cut": "컷 준비(사진·목소리)", "narration": "내레이션 만들기", "song_analyze": "노래 가사 시각 받아 적기", "assemble": "편집본 조립", "edit_command": "말로 편집", "voice_cast": "시리즈 목소리 설계", "voice_design": "목소리 후보 만들기", "voice_save": "목소리 저장", "writers_room": "작가실 정리", "director": "감독 컷 설계", "generate": "영상 생성", "store": "윈도우 보관", "video_review": "영상 감수"}
 
 
 # ------------------------------------------------------------------ 본체
@@ -12622,6 +12786,7 @@ async function renderProduction(ep, quietRefresh = false) {
     + (more.length ? `<details class="cmore pmore"><summary title="자주 쓰지 않는 것">⋯</summary><div>${more.join('')}</div></details>` : '');
 
   const costBox = prodCostBox(costRows || [], rate);
+  const oldSongs = $('#pSongs');
   pane.innerHTML = `
   ${stale.length ? `<div class="msg warn"><b>PPL 수정 전에 만든 컷 ${stale.length}개</b> — ${[...new Set(stale.map(c => c.scene_no))].map(s => 'S' + s).join(', ')}에 PPL이 들어갔지만 이 컷들은 그 전에 설계·생성됐습니다(비용 때문에 자동으로 다시 만들지 않음).
     PPL 수정본을 확정했다면 해당 씬을 다시 설계하세요: ${[...new Set(stale.map(c => c.scene_no))].map(s => `<button class="btn small" data-pplredo="${s}">S${s} PPL 반영해 다시 설계</button>`).join(' ')}</div>` : ''}
@@ -12641,6 +12806,7 @@ async function renderProduction(ep, quietRefresh = false) {
       <span class="quiet" style="margin-left:auto;font-size:12.5px">${G.generation?.video_model === 'kling-4.0' ? 'Kling 4.0' : 'Seedance 2.5'} · 대사 ${G.generation?.dialogue_tool === 'elevenlabs' ? 'ElevenLabs' : 'Higgsfield'} · ${esc(G.generation?.resolution || '480p')} · ${esc(G.generation?.aspect_ratio || '9:16')}
         · 보관 ${hasWin ? '집 PC(OneDrive)' : '<b>집 PC 에이전트 미설치</b>'} · <a href="#settings" id="pSet">바꾸기</a></span></div>
     ${costBox}
+    <div id="pSongs" data-ep="${ep.id}"></div>
     ${srTask && (srRes || srTask.status === 'failed' || srBusy) ? `<details class="srbox" ${srRes?.verdict === 'fix' ? 'open' : ''}><summary><b>대본 감수</b> ${srBusy ? '<span class="spin"></span> 대본감수자가 원고·정리본을 대조하는 중'
       : srTask.status === 'failed' ? pill('실패', 'bad') + ' ' + esc(srTask.error || '')
       : srAp ? (srAp.st === 'run' ? `<span class="spin"></span> ${pill('반영 중', 'warn')} <span class="quiet">${esc(srAp.msg)}</span>` : srAp.st === 'done' ? `${pill(`반영 완료 · ${srRes.issues.length}건`, 'good')} <span class="quiet">고친 정리본이 확정됐고 감독이 컷을 다시 설계했습니다</span>
@@ -12676,6 +12842,7 @@ async function renderProduction(ep, quietRefresh = false) {
     : `<div class="card quiet">${confirmed ? '확정 대본에서 씬(S#)을 찾지 못했습니다. 대본 탭에서 씬 머리(S#1 | …)를 확인하세요.' : '대본을 확정하면 여기 왼쪽에 대본, 오른쪽에 씬별 컷(대사·장면·느낌·구도·조명·연출)이 나옵니다.'}</div>`}
   `;
 
+  { const ph = $('#pSongs'); if (ph) { if (oldSongs && oldSongs.dataset.ep === ep.id) ph.replaceWith(oldSongs); else renderSongs(ep); } }
   const ng = $('#pNextGo'); if (ng) ng.onclick = () => go(next.go);
   const oa = $('#pOpenAll'); if (oa) oa.onclick = () => pane.querySelectorAll('details.scene').forEach(d => { d.open = true; });
   const ca = $('#pCloseAll'); if (ca) ca.onclick = () => pane.querySelectorAll('details.scene').forEach(d => { d.open = false; });
@@ -12883,7 +13050,7 @@ function flowView(ep, sceneNos, scenes, scText, scInfo, rate, pkgs = [], takes =
         return `${ci && !cov ? flowConn(cs[ci - 1], c, 'inl') : ''}<div class="cut fcut${cov ? ' cover' : ''}" data-fcut="${c.id}">
           <div class="fh"><b>C${c.cut_no}</b>${shb}<span class="tm">${fmtMS(at[c.id][0])}–${fmtMS(at[c.id][1])} · ${c.seconds}초</span>${pill(l, k)}
             ${c.continue_prev ? '<span class="quiet" title="앞 컷 마지막 장면에서 이어 시작">↪ 앞 컷에서 이어짐</span>' : ''}${w.length ? pill('확인 ' + w.length, 'warn') : ''}</div>
-          <dl>${dl ? fld('대사', dl) : '<dt>대사</dt><dd class="none">대사 없음</dd>'}${nar ? `<dt>내레이션</dt><dd>${nar}</dd>` : ''}${fld('장면', c.summary)}${fld('느낌', c.emotion)}${fld('구도', st.composition || c.camera)}${fld('조명', st.lighting)}${fld('연출', st.blocking)}${fld('연결', st.connect || (c.continue_prev ? '앞 컷 마지막 장면에서 이어 시작' : ''))}</dl>
+          <dl>${dl ? fld('대사', dl) : '<dt>대사</dt><dd class="none">대사 없음</dd>'}${nar ? `<dt>내레이션</dt><dd>${nar}</dd>` : ''}${sh?.song ? `<dt>노래</dt><dd>🎵 곡의 ${(+sh.song.from).toFixed(1)}~${(+sh.song.to).toFixed(1)}초 구간에 입을 맞춰 부름</dd>` : ''}${fld('장면', c.summary)}${fld('느낌', c.emotion)}${fld('구도', st.composition || c.camera)}${fld('조명', st.lighting)}${fld('연출', st.blocking)}${fld('연결', st.connect || (c.continue_prev ? '앞 컷 마지막 장면에서 이어 시작' : ''))}</dl>
           ${w.length ? `<div class="fw">${w.map(esc).join('<br>')}</div>` : ''}
           ${['designed', 'failed', 'hold'].includes(c.status) && ['fix', 'failed'].includes(c.prep_status) ? `<div class="fw">📷 장면 준비 확인 필요 — ${esc(prepWhy(c))}</div>` : ''}
           ${c.fix_request ? `<div class="quiet" style="font-size:12px;margin-top:4px">대표 요청: ${esc(c.fix_request.slice(0, 160))}</div>` : ''}
@@ -14117,6 +14284,7 @@ async function edLoad() {
   await edSwapPending();
   await edSign();
   edRender();
+  edSongSync().catch(e => console.warn('노래 깔기 실패', e));
   edPollRenders();
 }
 
@@ -14324,7 +14492,7 @@ async function edImport() {
   edChange(tl => { if (how === 'append') { tl.clips.push(...clips); tl.subs.push(...subs); } else { tl.clips = clips; tl.subs = subs; }
     if (shot) { if (how !== 'append') { tl.covers = []; tl.vo = []; tl.cover_pool = []; }
       ['covers', 'vo', 'cover_pool'].forEach(k => { tl[k] = [...(tl[k] || []), ...shot[k]]; }); } }, { keepSel: false });
-  await edSign(); edRender();
+  await edSign(); edRender(); edSongSync().catch(e => console.warn(e));
   toast(shot ? `쇼트 방식으로 가져왔습니다: 주 화면 ${clips.length}개 · 덮는 쇼트 ${shot.covers.length}개 · 내레이션 ${shot.vo.length}줄` : `영상 ${clips.length}컷을 가져왔습니다`);
 }
 function edMissing() {
@@ -14365,6 +14533,7 @@ function edInsertMissing() {
   });
   edSign().then(edRender).catch(() => {});
   toast(`통과 컷 ${miss.length}개를 제자리에 넣었습니다` + (nCov || nVo ? ` (덮는 쇼트 ${nCov}개 · 내레이션 ${nVo}줄 포함)` : ''));
+  edSongSync().catch(e => console.warn(e));
 }
 
 // ---------------- 화면
@@ -15454,6 +15623,74 @@ async function edNbPlace(id, t) {
   if (!ED.urls[n.path]) await edNbLoad();
   edChange(tl => { (tl.vo = tl.vo || []).push({ id: rid('v'), clip_id: x.c.id, at: r3(Math.max(0, t - x.start)), len: r3(+n.seconds || 2), path: n.path, text: n.text, speaker: n.speaker, gain: 1, nb: n.id }); });
   toast(`${n.speaker} 내레이션을 ${fmtT(t)}에 놓았습니다 — 내레이션 줄에서 좌우로 끌어 맞추세요`); edNbRender();
+}
+// ---------------- 노래(대표 결정 12/1): 완성곡을 통째로 올리면 가사 줄 시각을 받아 적고, 감독이 노래하는 쇼트마다 구간을 잘라 배정한다
+async function renderSongs(ep) {
+  const box = $('#pSongs'); if (!box) return;
+  if (!box.dataset.built) {
+    box.dataset.built = '1';
+    box.innerHTML = `<details class="srbox"><summary><b>🎵 이 화 노래</b> <span class="quiet" id="sgSum"></span></summary>
+      <p class="quiet" style="margin:6px 0">Suno 등에서 뽑은 <b>완성곡을 통째로</b> 올리세요. 가사 줄별 시각을 받아 적어 두면, 노래 장면이 있는 씬을 <b>'이 씬 컷 다시 설계'</b>할 때 감독이 노래하는 쇼트마다 곡의 구간(4~15초)을 잘라 배정합니다.
+        생성할 때 그 구간 소리에 입 모양을 맞추고, 편집실에서는 원곡이 그 자리에 깔려 노래가 끊기지 않습니다. 보컬만 뽑은 파일(Suno의 Stems → Vocals)을 함께 올리면 입 모양이 더 정확합니다.</p>
+      <div id="sgList"></div>
+      <div class="row" style="gap:6px;margin-top:8px;align-items:flex-end;flex-wrap:wrap">
+        <label style="flex:1;min-width:140px">제목<input id="sgTitle" placeholder="예: 첫 무대 — 빛나는 나"></label>
+        <label style="min-width:0">완성곡<input type="file" id="sgFile" accept="audio/*"></label>
+        <label style="min-width:0">보컬만(있으면)<input type="file" id="sgVocal" accept="audio/*"></label>
+      </div>
+      <label style="margin-top:6px">가사(있으면 붙여 넣기 — 줄마다 시각을 더 정확히 맞춥니다. [Verse] 같은 표시는 그대로 둬도 됩니다)<textarea id="sgLyrics" rows="4"></textarea></label>
+      <div class="row" style="margin-top:6px"><button class="btn primary" id="sgGo">노래 올리기</button><span class="quiet" id="sgMsg"></span></div></details>`;
+    $('#sgGo').onclick = guard(async () => {
+      const f = $('#sgFile').files[0], v = $('#sgVocal').files[0], title = $('#sgTitle').value.trim() || (f?.name || '').replace(/\.[^.]+$/, '');
+      if (!f) return toast('완성곡 파일을 고르세요');
+      const up = async (file, tag) => { const ext = (file.name.split('.').pop() || 'mp3').toLowerCase().replace(/[^a-z0-9]/g, '');
+        const path = `${S.seriesId}/E${String(ep.number).padStart(2, '0')}/songs/${Date.now()}_${tag}.${ext}`;
+        const { error } = await S.sb.storage.from('takes').upload(path, file, { contentType: file.type || 'audio/mpeg' }); if (error) throw error; return path; };
+      $('#sgMsg').textContent = '올리는 중…'; $('#sgGo').disabled = true;
+      try {
+        const path = await up(f, 'song'), vocal_path = v ? await up(v, 'vocal') : null, lyrics = $('#sgLyrics').value.trim() || null;
+        const row = await q(S.sb.from('songs').insert({ series_id: S.seriesId, episode_id: ep.id, title, path, vocal_path, lyrics }).select('id').single());
+        await q(S.sb.from('pipeline_tasks').insert({ kind: 'song_analyze', episode_id: ep.id, payload: { song_id: row.id, path, vocal_path, lyrics } }));
+        ['sgTitle', 'sgLyrics'].forEach(id => { $('#' + id).value = ''; }); $('#sgFile').value = ''; $('#sgVocal').value = '';
+        toast('올렸습니다. 가사 시각을 받아 적는 중입니다(1~2분)');
+      } finally { $('#sgMsg').textContent = ''; $('#sgGo').disabled = false; }
+      renderSongs(ep);
+    });
+  }
+  const rows = await q(S.sb.from('songs').select('*').eq('episode_id', ep.id).order('created_at')).catch(() => []);
+  const urls = {}; const ps = rows.map(r => r.path);
+  if (ps.length) { const { data } = await S.sb.storage.from('takes').createSignedUrls(ps, 3600); (data || []).forEach(d => { if (d.signedUrl) urls[d.path] = d.signedUrl; }); }
+  const list = $('#sgList'); if (!list) return;
+  $('#sgSum').textContent = rows.length ? `${rows.length}곡` + (rows.some(r => r.status !== 'ready') ? ' · 준비 중' : '') : '없음 — 노래 장면이 있으면 올리세요';
+  list.innerHTML = rows.map(r => `<div class="row" style="gap:8px;padding:6px 0;border-top:1px solid var(--line)">
+    <b>${esc(r.title)}</b>${r.status === 'ready' ? pill(`${(+r.seconds || 0).toFixed(0)}초 · 가사 ${(r.lines || []).length}줄`, 'good') : r.status === 'failed' ? pill('실패', 'bad') : '<span class="spin"></span><span class="quiet">가사 시각 받아 적는 중</span>'}
+    ${r.vocal_path ? '<span class="quiet">보컬 있음</span>' : ''}<audio src="${esc(urls[r.path] || '')}" controls preload="none" style="height:30px"></audio>
+    ${r.error ? `<span class="quiet" style="color:var(--bad)">${esc(r.error.slice(0, 160))}</span>` : ''}
+    <button class="btn small" data-sgdel="${r.id}" style="margin-left:auto">✕</button></div>
+    ${(r.lines || []).length ? `<details><summary class="quiet">가사 줄별 시각</summary><div class="quiet" style="font-size:12.5px">${r.lines.map(l => `${(+l.s).toFixed(1)}~${(+l.e).toFixed(1)}초 ${esc(l.text)}`).join('<br>')}</div></details>` : ''}`).join('');
+  list.querySelectorAll('[data-sgdel]').forEach(b => b.onclick = guard(async () => {
+    if (!confirm('이 노래를 지울까요? 이미 노래 구간을 배정받은 쇼트는 다시 설계해야 합니다')) return;
+    const r = rows.find(x => x.id === b.dataset.sgdel); await S.sb.storage.from('takes').remove([r.path, r.vocal_path].filter(Boolean));
+    await q(S.sb.from('songs').delete().eq('id', r.id)); renderSongs(ep);
+  }));
+  clearTimeout(S.songTimer);
+  if (rows.some(r => ['queued', 'analyzing'].includes(r.status))) S.songTimer = setTimeout(() => { if ($('#pSongs')?.dataset.ep === ep.id) renderSongs(ep); }, 5000);
+}
+// 편집실: 노래하는 쇼트 자리에 원곡을 깔고(그 구간 그대로) 쇼트 자체 소리는 끈다 — 노래가 끊기지 않게
+async function edSongSync() {
+  const songs = await q(S.sb.from('songs').select('id,title,path,seconds').eq('episode_id', ED.ep.id)).catch(() => []);
+  if (!songs.length) return;
+  const L = edLayout(), add = [];
+  for (const x of L.clips) {
+    const sg = cutOf(x.c).staging?.shot?.song; const song = sg && songs.find(s => s.id === sg.song_id); if (!song) continue;
+    if (ED.tl.music.some(m => m.song_clip === x.c.id)) continue;
+    add.push({ clip: x.c.id, m: { id: rid('m'), path: song.path, name: '🎵 ' + song.title.slice(0, 24), start: r3(x.start), in: r3(+sg.from + (+x.c.in || 0)), out: r3(+sg.from + (+x.c.out || 0)),
+      src_len: r3(+song.seconds || 300), gain: 1, fade_in: 0, fade_out: 0, song_clip: x.c.id } });
+  }
+  const live = new Set(ED.tl.clips.map(c => c.id)), stale = ED.tl.music.filter(m => m.song_clip && !live.has(m.song_clip));
+  if (!add.length && !stale.length) return;
+  edChange(tl => { tl.music = tl.music.filter(m => !stale.includes(m)); add.forEach(a => { tl.music.push(a.m); const c = tl.clips.find(y => y.id === a.clip); if (c) c.voice_gain = 0; }); });
+  await edSign(); if (add.length) toast(`노래하는 쇼트 ${add.length}개 자리에 원곡을 깔았습니다(쇼트 소리는 끔)`);
 }
 async function edRenderOut() {
   const box = $('#eOut'); if (!box || !ED.proj) { if (box) box.innerHTML = '<b>결과물</b><p class="quiet">편집하면 자동 저장되고, 여기서 미리보기·완성본을 만듭니다.</p>'; return; }
