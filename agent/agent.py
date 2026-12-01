@@ -10,7 +10,7 @@ Supabase(중앙 기록 창고)만 바라보고 일합니다.
   새 버전이 시작에 계속 실패하면 이전 버전으로 되돌립니다.
 표준 라이브러리만 씁니다. 설정은 같은 폴더의 config.json(설치할 때 자동 생성)에 있습니다.
 """
-VERSION = "1.53.0"
+VERSION = "1.53.1"
 
 import base64
 import glob
@@ -18,6 +18,7 @@ import hashlib
 import json
 import os
 import platform
+import random
 import re
 import shutil
 import socket
@@ -572,12 +573,14 @@ FLAGS = ("paused", "started", "draining")
 
 def lane(kinds, slot, label):
     QUICK.setdefault(slot, None)
+    idle = 0
     while True:
         try:
             # 업데이트·재시작을 기다리는 중(draining)에는 새 일을 집지 않는다 — 집었다가 재시작에 끊기면 영상 생성이 두 번 돈다
             if not QUICK.get("paused") and not QUICK.get("draining"):
                 tk = rpc("agent_claim_task", p_token=TOKEN, p_kinds=kinds, p_platform=PLATFORM)
                 if tk and tk.get("id"):
+                    idle = 0
                     QUICK[slot] = tk["kind"]
                     try:
                         run_task(tk)
@@ -586,7 +589,9 @@ def lane(kinds, slot, label):
                     continue
         except Exception as e:
             log(f"{label} 오류: {e}")
-        time.sleep(5)
+        # 일이 없으면 점점 덜 자주 묻는다(5→10→20초): 줄이 컴퓨터마다 20개 가까이라 5초마다 묻는 것만으로 DB 요청이 하루 수백만 번이었다(12/1 DB 느려짐)
+        idle = min(idle + 1, 3)
+        time.sleep(min(20, 5 * (2 ** (idle - 1))) + random.random() * 2)
 
 
 def quick_lane():
