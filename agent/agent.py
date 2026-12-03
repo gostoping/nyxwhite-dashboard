@@ -10,7 +10,7 @@ Supabase(중앙 기록 창고)만 바라보고 일합니다.
   새 버전이 시작에 계속 실패하면 이전 버전으로 되돌립니다.
 표준 라이브러리만 씁니다. 설정은 같은 폴더의 config.json(설치할 때 자동 생성)에 있습니다.
 """
-VERSION = "1.57.1"
+VERSION = "1.58.0"
 
 import base64
 import glob
@@ -558,7 +558,7 @@ class _Current(threading.local):
 
 CURRENT = _Current()
 # 짧은 바이블 일은 긴 일(컷 설계·영상)과 따로 줄을 서서 바로 처리한다(컷 설계 중에도 고쳐쓰기 반영이 기다리지 않게)
-QUICK_KINDS = ["bible_prompt", "coord_review", "photo_describe", "balance_check"]
+QUICK_KINDS = ["bible_prompt", "coord_review", "photo_describe", "balance_check", "gpt_cast"]
 # 바이블 사진(Higgsfield 후보·얼굴 학습)도 영상 생성·컷 설계 뒤에 줄 서지 않게 따로
 PHOTO_KINDS = ["photo_design", "photo_set"]
 QUICK = {"busy": None, "photo": None, **{f"busy{i}": None for i in range(8)}, **{f"photo{i}": None for i in range(4)},
@@ -5276,6 +5276,54 @@ def gpt_image(prompt, refs=None, size="1536x1024", quality="high", model=None):
                         pass
 
 
+CORE_CACHE = {}
+
+
+def core_identity(prompt_en, name):
+    """원래 인물 묘사에서 살·머리·화장·옷이 바뀌어도 변하지 않는 코어 특징만 뽑는다(영어 1~3문장)."""
+    if not prompt_en:
+        return ""
+    key = hashlib.sha1(prompt_en.encode()).hexdigest()
+    if key in CORE_CACHE:
+        return CORE_CACHE[key]
+    try:
+        txt, _ = claude("claude-haiku-5-5", "From a character description, extract ONLY permanent identity features that do not change with weight gain/loss, hairstyle, makeup, outfit or age stage: "
+                        "ethnicity, bone structure, eye shape and color, eyebrow shape, nose, lip shape, ears, hairline, skin tone, moles/scars/marks, height. "
+                        "English, 1-3 sentences, no names. Answer <json>{\"core\": \"\"}</json>", prompt_en[:2500], max_tokens=400, stage="other", note=f"코어 특징: {name}")
+        m = re.search(r"\{.*\}", txt or "", re.S)
+        core = (json.loads(m.group(0)).get("core") or "").strip() if m else ""
+    except Exception as ex:
+        log(f"{name}: 코어 특징 뽑기 실패: {ex}")
+        core = ""
+    CORE_CACHE[key] = core[:600]
+    return CORE_CACHE[key]
+
+
+def cast_continue(d, why=""):
+    """GPT 인물 자동생성 사슬: 이 인물이 끝나면(성공·실패 모두) 다음 인물로."""
+    if d.get("cast_since") and d.get("series_id"):
+        try:
+            rpc("agent_add_task", p_token=TOKEN, p={"kind": "gpt_cast", "payload": {"series_id": d["series_id"], "since": d["cast_since"], "after": why[:80]}})
+        except Exception as ex:
+            log(f"인물 자동생성 다음 순서 맡기기 실패: {ex}")
+
+
+@task("gpt_cast")
+def t_gpt_cast(t):
+    """바이블 인물을 GPT 3칸 시트로 1명씩 자동생성: 원래 인물(코어) 먼저 → 그 사람의 단계를 순서대로(앞에서 적용된 같은 사람 사진을 참고)."""
+    p = t.get("payload") or {}
+    r = rpc("agent_gpt_cast_next", p_token=TOKEN, p_series=p["series_id"], p_since=p["since"]) or {}
+    if r.get("busy"):
+        return "지금 만드는 인물이 끝나면 다음으로 넘어갑니다"
+    if r.get("done"):
+        left = r.get("left") or 0
+        notify("GPT 인물 자동생성 완료" if not left else f"GPT 인물 자동생성 끝 — {left}명은 사진이 없습니다",
+               "바이블 탭에서 확인해 주세요. 마음에 안 드는 인물은 한 줄 보완 후 다시 만들 수 있습니다" if not left else "실패했거나 원래 인물이 없어 건너뛴 인물입니다. 바이블 탭에서 확인해 주세요",
+               "info" if not left else "warning")
+        return f"자동생성 끝(사진 없는 인물 {left}명)"
+    return f"{r.get('name')} {'코어(원래 인물)' if r.get('root') else '단계'} 시트 만들기 시작"
+
+
 def upload_local_image(local, path):
     jpg = local + ".jpg"
     ff("-i", local, "-q:v", "2", jpg)
@@ -5312,7 +5360,7 @@ def _photo_generate(d, name):
         # 같은 사람(원래 인물·다른 모습 단계)의 적용된 사진을 참고로: 단계가 바뀌어도 한눈에 같은 사람으로 보이게
         for k in d["kin"]:
             for pth in (k.get("images") or [])[:2]:
-                if len(kin_refs) >= 4:
+                if len(kin_refs) >= (6 if cm == "gpt" else 4):
                     break
                 try:
                     kin_refs.append(storage_signed_url("bible", pth, 7200))
@@ -5324,31 +5372,35 @@ def _photo_generate(d, name):
                         "Keep her/his identity clearly recognizable: same ethnicity, age, eye shape and eye color, skin tone, ears, hairline, distinctive marks and the same signature accessories. "
                         "Change only what this description states (body shape, face changes after surgery, hair, makeup, outfit). Do not copy the reference outfits or backgrounds.")
             progress(f"{name}: 같은 사람 사진 {len(kin_refs)}장을 참고로 얼굴이 이어지게 만드는 중")
-    if d["category"] == "character" and cm == "gpt":   # 대표 결정(12/3): 인물 얼굴·체형은 GPT Image로 3칸 시트(정면 전신·뒷모습·얼굴)
+    if d["category"] == "character" and cm == "gpt":   # 대표 결정(12/3): 인물 얼굴·체형은 GPT Image 3칸 시트 1장(정면 전신·뒷모습·얼굴)
         model = "gpt-image-2.6-sunburst"
-        # 참고 사진: ① 이 인물의 지금 바이블 사진(얼굴·체형 그대로) ② 같은 사람의 원래 인물·다른 단계(A·B·C…) 사진 — 최대 8장
+        is_root = not d.get("same_as")
         own = []
-        for pth in (d.get("images") or [])[:3]:
+        for pth in (d.get("images") or [])[:2]:
             try:
                 own.append(storage_signed_url("bible", pth, 7200))
             except Exception as ex:
                 log(f"{name}: 지금 바이블 사진 주소 실패: {ex}")
-        refs = own + [u for u in kin_refs if u not in own]
-        refs = refs[:8]
-        note = ""
-        if own:
-            note += (f" Reference photos 1-{len(own)} show THIS character's current approved look: keep the exact same face (eye shape, nose, lips, jawline, skin tone, "
-                     "moles/marks), hairstyle and body proportions; only re-pose into the three panels and apply the outfit described.")
-        if kin_refs:
-            note += kin_note
+        refs = (own + [u for u in kin_refs if u not in own])[:8]
         outfit = (d.get("details") or "").strip()
-        text = GPT_SHEET + " PERSON: " + d["prompt"] + (" OUTFIT/DETAILS: " + outfit[:600] if outfit else "") + note
-        progress(f"{name} GPT로 인물 3칸 시트 후보 2장을 만드는 중 (참고 사진 {len(refs)}장: 지금 사진 {len(own)} · 같은 사람 다른 단계 {len(refs) - len(own)})")
-        res = parallel([(lambda: "local:" + gpt_image(text, refs, "1536x1024")) for _ in range(2)], workers=2)
-        urls = [u for u in res if isinstance(u, str) and u]
-        if not urls:
-            raise RuntimeError(f"GPT 인물 시트 실패: {res[0]}")
-        return urls, model
+        text = GPT_SHEET + " PERSON: " + d["prompt"] + (" OUTFIT/DETAILS: " + outfit[:600] if outfit else "")
+        if is_root:   # 원래 인물 = 코어: 살이 찌고 변해도 같은 사람으로 보이게 하는 기준
+            text += (" This sheet is the CORE IDENTITY ANCHOR of this character for the whole series: make the permanent features "
+                     "(bone structure, eye shape and color, eyebrows, nose, lips, ears, hairline, skin tone, moles/marks) distinct, clear and memorable, "
+                     "so the same person stays recognizable later even after gaining or losing weight, changing hair, makeup or style.")
+        else:
+            root = next((k for k in (d.get("kin") or []) if k.get("root")), None)
+            core = core_identity(root.get("prompt_en") or "", root.get("name") or "") if root else ""
+            text += (f" STAGE: this is the same person as the core character ({root.get('name') if root else 'reference'}) at another stage of the story"
+                     + (f" ({d.get('stage')})" if d.get("stage") else "") + "."
+                     + (f" CORE IDENTITY (never changes): {core}" if core else "")
+                     + " The first reference photo is the core identity sheet: keep that person's face structure, eyes, nose, lips, ears, skin tone and marks identical. "
+                       "Change ONLY what this stage describes (body weight and shape, face fullness, hair, makeup, outfit, age signs)."
+                     + (" Other reference photos show the same person at earlier stages, in story order." if len(refs) > 1 else ""))
+        if own:
+            text += f" Reference photos 1-{len(own)} are this stage's previously approved look; keep them."
+        progress(f"{name} GPT로 인물 3칸 시트 1장을 만드는 중 ({'코어(원래 인물)' if is_root else '단계 · 코어 사진 참고'} · 참고 사진 {len(refs)}장)")
+        return ["local:" + gpt_image(text, refs, "1536x1024")], model
     if d["category"] == "character" and cm == "soul2" and not kin_refs:
         progress(f"{name} 실사 인물 사진 후보를 만드는 중 (Soul 2)")
         urls = soul_images(d["prompt"] + " " + PHOTO_LOOK, n=4, aspect="3:4")
@@ -5426,7 +5478,11 @@ def t_photo_design(t):
                 log(f"{name}: 후보 1장 올리기 실패: {r}")
         previews = [{"path": r} for r in ups if r and not isinstance(r, Exception)]
     except Exception as e:
+        if is_transient(str(e)) and (t.get("attempts") or 1) < 3:
+            raise
         rpc("agent_update_photo_design", p_token=TOKEN, p_id=did, p={"status": "failed", "error": str(e)[:500]})
+        notify(f"{name} 사진을 만들지 못했습니다", str(e)[:200], "warning")
+        cast_continue(d, "실패")
         raise
     if not previews:
         rpc("agent_update_photo_design", p_token=TOKEN, p_id=did, p={"status": "failed", "error": "후보가 만들어지지 않았습니다"})
@@ -6353,6 +6409,20 @@ def photo_auto_continue(d, items, best):
         pick = [prev[n - 1] for n in best if isinstance(n, int) and 0 < n <= len(prev) and prev[n - 1].get("path") in okp]
         pick += [x for x in prev if x.get("path") in okp and x not in pick]   # 추천 순서 먼저, 나머지 문제없는 사진으로 채움
         pick = [{"path": x["path"], "bucket": x.get("bucket") or "takes"} for x in pick][:4]
+        gptd = (d.get("model") or "") == "gpt" and d.get("category") == "character"
+        if gptd:   # GPT 시트는 1장: 확인에서 문제가 있어도(자동 다시 만들기 1번 뒤) 적용하고 대표가 가볍게 손본다 — 다음 단계가 멈추지 않게
+            one = (prev or [{}])[0]
+            if not one.get("path"):
+                cast_continue(d, "사진 없음")
+                return "사진 없음"
+            paths = [bible_photo_upload(did, d["series_id"], d["entry_id"], {"path": one["path"], "bucket": one.get("bucket") or "takes"}, 1)]
+            res = rpc("agent_photo_auto_apply", p_token=TOKEN, p_design=did, p_paths=paths, p_soul="")
+            if pick:
+                notify(f"{name} GPT 시트를 바이블에 넣었습니다", "다음 인물로 넘어갑니다")
+            else:
+                notify(f"{name} GPT 시트를 넣었지만 코디네이터가 문제를 봤습니다", "바이블 탭에서 확인하고 필요하면 한 줄 보완해 다시 만들어 주세요", "warning")
+            cast_continue(d, "적용")
+            return f"GPT 시트 바이블 적용({res})"
         if not pick:
             notify(f"{name}: 추천할 만한 사진이 없습니다", "코디네이터 확인에서 모든 후보에 문제가 있었습니다. 바이블 탭에서 '새로 만들기'를 눌러 주세요", "warning")
             return "추천할 사진 없음"
@@ -7851,7 +7921,7 @@ def fail_hint(e):
 
 
 QUIET_FAIL = {"coord_review", "bible_prompt", "photo_describe", "bible_place", "photo_design", "prep_cut"}
-TASK_NAME = {"balance_check": "잔액 조회", "cut_review": "컷 감수(감정·영상)", "coord_review": "코디네이터 감수", "upscale": "1080p 업그레이드", "bgm": "배경음악 만들기", "bible_suggest": "작가실 추천(스타일·음악)", "api_check": "실제 연결 점검", "bible_prompt": "코디네이터: 영어 프롬프트", "bible_extract": "대본에서 필요 항목 찾기", "photo_describe": "사진 보고 묘사 쓰기", "bible_place": "넣을 화·씬 추천", "photo_design": "사진 디자인", "photo_set": "얼굴 학습·기준 사진", "prep_cut": "컷 준비(사진·목소리)", "narration": "내레이션 만들기", "song_analyze": "노래 가사 시각 받아 적기", "assemble": "편집본 조립", "edit_command": "말로 편집", "voice_cast": "시리즈 목소리 설계", "voice_design": "목소리 후보 만들기", "voice_save": "목소리 저장", "writers_room": "작가실 정리", "director": "감독 컷 설계", "generate": "영상 생성", "store": "윈도우 보관", "video_review": "영상 감수"}
+TASK_NAME = {"gpt_cast": "GPT 인물 자동생성", "balance_check": "잔액 조회", "cut_review": "컷 감수(감정·영상)", "coord_review": "코디네이터 감수", "upscale": "1080p 업그레이드", "bgm": "배경음악 만들기", "bible_suggest": "작가실 추천(스타일·음악)", "api_check": "실제 연결 점검", "bible_prompt": "코디네이터: 영어 프롬프트", "bible_extract": "대본에서 필요 항목 찾기", "photo_describe": "사진 보고 묘사 쓰기", "bible_place": "넣을 화·씬 추천", "photo_design": "사진 디자인", "photo_set": "얼굴 학습·기준 사진", "prep_cut": "컷 준비(사진·목소리)", "narration": "내레이션 만들기", "song_analyze": "노래 가사 시각 받아 적기", "assemble": "편집본 조립", "edit_command": "말로 편집", "voice_cast": "시리즈 목소리 설계", "voice_design": "목소리 후보 만들기", "voice_save": "목소리 저장", "writers_room": "작가실 정리", "director": "감독 컷 설계", "generate": "영상 생성", "store": "윈도우 보관", "video_review": "영상 감수"}
 
 
 # ------------------------------------------------------------------ 본체
