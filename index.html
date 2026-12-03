@@ -539,7 +539,7 @@ Supabase(중앙 기록 창고)만 바라보고 일합니다.
   새 버전이 시작에 계속 실패하면 이전 버전으로 되돌립니다.
 표준 라이브러리만 씁니다. 설정은 같은 폴더의 config.json(설치할 때 자동 생성)에 있습니다.
 """
-VERSION = "1.59.2"
+VERSION = "1.59.3"
 
 import base64
 import glob
@@ -7046,7 +7046,7 @@ MS_DIRECTOR_SYS = """너는 한국 실사 숏폼 드라마의 제작감독이다
   angle: eye level / low angle / high angle / three-quarter / in profile / from behind / top-down, move: static / slow push-in / slow pull-out / slow pan / slow tilt up / light handheld / tracking,
   lens: 35mm(와이드)·50mm(미디엄)·85mm(클로즈업)·100mm(익스트림). 연속한 두 샷이 같은 크기·각도이면 안 된다.
 - 한 생성의 샷은 보통 4~6개(샷당 2~6초). 대사 한 줄 = 보통 샷 하나, 사이사이 반응·손·소품 샷.
-- action(영어, 인물은 cast의 영어 호칭으로): 1~2문장으로 간결하게 — 누가 무엇을 하는지만. 초 단위 시간표(0.5s, 2.8s 등)·긴 연출 설명 금지. 앞 샷 끝 자세에서 이어 시작.
+- action(영어, 인물은 cast의 영어 호칭으로): 1~2문장으로 간결하게 — 누가 무엇을 하는지만("Shot n (초)"·크기·렌즈는 다시 적지 않는다, 코드가 붙인다). 초 단위 시간표(0.5s, 2.8s 등)·긴 연출 설명 금지. 앞 샷 끝 자세에서 이어 시작.
   예(그 제작자 방식): "Shot 2 (3 seconds) - Medium close-up of DOHYUN, eye level, static, 50mm. A polished smile."
                     "Shot 4 (3 seconds) - Medium close-up of DOHYUN, three-quarter, static, 50mm. He studies her face for a beat; his brows draw slightly together." expression(영어): 눈·눈썹·입의 작은 변화. 느린 동작 금지(대본·대표가 지시한 경우만 "slow motion").
 - 대사 샷 길이 ≥ 대사 글자 수 ÷ 5 + 1초(말이 잘리지 않게). 대사 없는 반응·손·소품 샷을 섞어 드라마처럼.
@@ -7245,6 +7245,21 @@ def ms_label(g, name):
     return (name or "SOMEONE").upper()
 
 
+def ms_clean_action(text, cam=""):
+    """감독이 행동 칸에 샷 머리('Shot 2 (4 seconds) - ...')나 카메라 문구를 다시 적으면 지운다(같은 샷에 초가 두 번 적히던 문제)."""
+    t = str(text or "").strip()
+    t = re.sub(r"^\s*Shot\s*\d+\s*\([^)]*\)\s*[-–—:]\s*", "", t, flags=re.I)
+    t = re.sub(r"^\((A quick opening shot[^)]*|Start on a brief half-second beat\.?)\)\s*", "", t, flags=re.I)
+    if cam and t.lower().startswith(cam.lower()):
+        t = t[len(cam):].lstrip(",.;: ")
+    else:   # 크기·각도·움직임·렌즈를 앞에 다시 적은 경우(일부만 같아도)
+        parts = [x.strip().lower() for x in cam.split(",") if x.strip()]
+        head = re.match(r"^([^.]*?\b\d{2,3}mm\b)[,.]?\s*", t)
+        if head and parts and sum(1 for x in parts if x in head.group(1).lower()) >= 2:
+            t = t[head.end():]
+    return t[:1].upper() + t[1:] if t else t
+
+
 def ms_ref_lines(ctx, g, prev_frame=False):
     """레퍼런스 업로드 순서(이미지 번호 = 이 순서)."""
     out = []
@@ -7309,7 +7324,7 @@ def ms_prompt(ctx, g, audio_names=None, prev_frame=False):
     for i, s in enumerate(shots, 1):
         pre = (MS_OPEN if not s.get("dialogue") and s["sec"] <= 2.5 else MS_BEAT) + " " if i == 1 else ""
         cam = ", ".join(x.strip() for x in (s.get("size"), s.get("angle"), s.get("move"), s.get("lens")) if x and str(x).strip())
-        body = " ".join(str(x).strip().rstrip(".") + "." for x in (s.get("action"), s.get("expression")) if x and str(x).strip())
+        body = " ".join(str(x).strip().rstrip(".") + "." for x in (ms_clean_action(s.get("action"), cam), s.get("expression")) if x and str(x).strip())
         if s.get("props"):
             body += f" {str(s['props']).strip().rstrip('.')}."
         line = f"Shot {i} ({s['sec']:g} seconds) - {pre}" + (cam + ". " if cam else "") + body
