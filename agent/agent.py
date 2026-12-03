@@ -10,7 +10,7 @@ Supabase(중앙 기록 창고)만 바라보고 일합니다.
   새 버전이 시작에 계속 실패하면 이전 버전으로 되돌립니다.
 표준 라이브러리만 씁니다. 설정은 같은 폴더의 config.json(설치할 때 자동 생성)에 있습니다.
 """
-VERSION = "1.56.0"
+VERSION = "1.57.0"
 
 import base64
 import glob
@@ -5191,7 +5191,106 @@ SET_SHOTS = [("정면 얼굴", "Head-and-shoulders portrait facing the camera, n
              ("감정 표정", "Close-up portrait with a strong emotional expression matching the character, plain light grey studio background.")]
 
 
+GPT_SHEET = ("Character reference sheet for a live-action Korean TV drama: ONE real person shown in THREE side-by-side panels on a plain light grey studio background - "
+             "left: full body from the front wearing the outfit described; middle: full body from the back in the same outfit; right: head-and-shoulders face close-up facing the camera, neutral expression. "
+             "The same person, face, hairstyle, body shape and outfit in all three panels. Photorealistic, natural unretouched skin with visible pores, true-to-life colors, soft even studio light. "
+             "Modest clothing fully covering the body. No text, no labels, no logos, no borders between panels.")
+
+
+def oa_key():
+    k = (secrets("openai_api_key").get("openai_api_key") or "").strip().strip('"\'')
+    if not k:
+        raise RuntimeError("OpenAI API 키가 없습니다. 대시보드 설정 → API 키에서 넣어 주세요")
+    return k
+
+
+def gpt_image(prompt, refs=None, size="1536x1024", quality="high", model=None):
+    """GPT Image(OpenAI)로 사진 한 장 → 이 컴퓨터의 PNG 경로. refs(주소·파일 경로)가 있으면 그 사진의 사람을 그대로 이어 그린다(edits)."""
+    model = model or "gpt-image-2.6-sunburst"   # GPT Image 2.6 기본 모델(빠른 것은 -flare)
+    key = oa_key()
+    out = os.path.join(HOME, "work", f"gpt_{uuid.uuid4().hex[:8]}.png")
+    os.makedirs(os.path.dirname(out), exist_ok=True)
+    local_refs = []
+    for i, r in enumerate((refs or [])[:8]):
+        if r.startswith("http"):
+            lp = os.path.join(HOME, "work", f"gref_{uuid.uuid4().hex[:6]}_{i}.img")
+            fetch_to(r, lp)
+            png = lp + ".png"
+            ff("-i", lp, png)
+            local_refs.append(png)
+        else:
+            local_refs.append(r)
+    def call(m, mod=True):
+        if local_refs:
+            boundary = "----nyx" + uuid.uuid4().hex
+            part = lambda k, v: f'--{boundary}\r\nContent-Disposition: form-data; name="{k}"\r\n\r\n{v}\r\n'.encode()
+            body = part("model", m) + part("prompt", prompt) + part("size", size) + part("quality", quality) + part("n", "1") + (part("moderation", "low") if mod else b"")
+            for j, lp in enumerate(local_refs):
+                with open(lp, "rb") as f:
+                    body += (f'--{boundary}\r\nContent-Disposition: form-data; name="image[]"; filename="ref{j}.png"\r\nContent-Type: image/png\r\n\r\n').encode() + f.read() + b"\r\n"
+            body += f"--{boundary}--\r\n".encode()
+            req = urllib.request.Request("https://api.openai.com/v1/images/edits", data=body, method="POST",
+                                         headers={"Authorization": f"Bearer {key}", "Content-Type": f"multipart/form-data; boundary={boundary}"})
+        else:
+            req = urllib.request.Request("https://api.openai.com/v1/images/generations", method="POST",
+                                         data=json.dumps({"model": m, "prompt": prompt, "size": size, "quality": quality, "n": 1, **({"moderation": "low"} if mod else {})}).encode(),
+                                         headers={"Authorization": f"Bearer {key}", "Content-Type": "application/json"})
+        try:
+            with urllib.request.urlopen(req, timeout=600) as r:
+                return json.loads(r.read())
+        except urllib.error.HTTPError as e:
+            raw = e.read()[:400].decode("utf-8", "replace")
+            raise RuntimeError(f"GPT Image {e.code}: {raw}") from None
+    try:
+        mod = True
+        for _ in range(3):
+            try:
+                d = call(model, mod)
+                break
+            except RuntimeError as ex:
+                msg = str(ex).lower()
+                if "moderation" in msg and mod:   # 이 모델이 moderation 칸을 받지 않으면 빼고
+                    mod = False
+                elif "model" in msg and model != "gpt-image-2":   # 모델 이름이 없으면 한 단계 앞 모델로
+                    model = "gpt-image-2"
+                else:
+                    raise
+        else:
+            raise RuntimeError("GPT Image 요청이 계속 거절됐습니다")
+        b64 = ((d.get("data") or [{}])[0] or {}).get("b64_json")
+        if not b64:
+            raise RuntimeError("GPT Image 결과에 사진이 없습니다")
+        with open(out, "wb") as f:
+            f.write(base64.b64decode(b64))
+        u = d.get("usage") or {}
+        log_cost("image", "openai", model, {"input_tokens": u.get("input_tokens"), "output_tokens": u.get("output_tokens"), "images": 1, "size": size, "quality": quality},
+                 outcome="success", note="GPT Image 인물 시트")
+        return out
+    finally:
+        for lp in local_refs:
+            if "gref_" in lp:
+                for x in (lp, lp[:-4] if lp.endswith(".png") else lp):
+                    try:
+                        os.remove(x)
+                    except OSError:
+                        pass
+
+
+def upload_local_image(local, path):
+    jpg = local + ".jpg"
+    ff("-i", local, "-q:v", "2", jpg)
+    p = storage_upload(path, jpg, "image/jpeg")
+    for x in (local, jpg):
+        try:
+            os.remove(x)
+        except OSError:
+            pass
+    return p
+
+
 def upload_from_url(url, path):
+    if url.startswith("local:"):   # GPT Image가 만든 이 컴퓨터의 파일
+        return upload_local_image(url[6:], path)
     local = os.path.join(HOME, "work", f"ph_{uuid.uuid4().hex[:8]}.img")
     fetch_to(url, local)
     jpg = local + ".jpg"
@@ -5225,6 +5324,15 @@ def _photo_generate(d, name):
                         "Keep her/his identity clearly recognizable: same ethnicity, age, eye shape and eye color, skin tone, ears, hairline, distinctive marks and the same signature accessories. "
                         "Change only what this description states (body shape, face changes after surgery, hair, makeup, outfit). Do not copy the reference outfits or backgrounds.")
             progress(f"{name}: 같은 사람 사진 {len(kin_refs)}장을 참고로 얼굴이 이어지게 만드는 중")
+    if d["category"] == "character" and cm == "gpt":   # 대표 결정(12/3): 인물 얼굴·체형은 GPT Image로 3칸 시트(정면 전신·뒷모습·얼굴)
+        model = "gpt-image-2.6-sunburst"
+        progress(f"{name} GPT로 인물 3칸 시트 후보 2장을 만드는 중" + (" (같은 사람의 다른 단계 사진을 참고)" if kin_refs else ""))
+        text = GPT_SHEET + " PERSON: " + d["prompt"] + kin_note
+        res = parallel([(lambda: "local:" + gpt_image(text, kin_refs, "1536x1024")) for _ in range(2)], workers=2)
+        urls = [u for u in res if isinstance(u, str) and u]
+        if not urls:
+            raise RuntimeError(f"GPT 인물 시트 실패: {res[0]}")
+        return urls, model
     if d["category"] == "character" and cm == "soul2" and not kin_refs:
         progress(f"{name} 실사 인물 사진 후보를 만드는 중 (Soul 2)")
         urls = soul_images(d["prompt"] + " " + PHOTO_LOOK, n=4, aspect="3:4")
@@ -5327,6 +5435,20 @@ def t_photo_set(t):
         if not src:
             raise RuntimeError("고른 사진이 없습니다")
         cm = d.get("model") or (d.get("generation") or {}).get("char_photo_model") or "seedream"
+        if cm == "gpt":   # GPT 시트: 고른 시트 자체가 기준(정면·뒷모습·얼굴이 다 들어 있음) + 같은 얼굴로 얼굴 클로즈업·3/4 두 장을 더
+            progress(f"{name} 고른 GPT 시트로 얼굴 기준 사진을 더 만드는 중")
+            ref_set = [{"label": "3칸 시트", "path": chosen[0]["path"], "bucket": chosen[0].get("bucket") or "takes"}]
+            look = (d.get("prompt_en") or d.get("description") or d.get("prompt") or "")[:900]
+            extra = [("정면 얼굴", "Head-and-shoulders portrait facing the camera, neutral expression, plain light grey studio background."),
+                     ("3/4 얼굴", "Three-quarter view portrait turned slightly to the left, plain light grey studio background.")]
+            res = parallel([(lambda lb=lb, sh=sh: {"label": lb, "path": upload_local_image(gpt_image(
+                f"The SAME person as in the reference character sheet - copy the face, hairstyle, body shape and outfit exactly. {sh} Photorealistic, natural unretouched skin. {look}",
+                src[:1], "1024x1536"), f"photos/{did}/set_{lb}_{uuid.uuid4().hex[:6]}.jpg")}) for lb, sh in extra], workers=2)
+            ref_set += [r for r in res if not isinstance(r, Exception)]
+            rpc("agent_update_photo_design", p_token=TOKEN, p_id=did, p={"status": "set_ready", "soul_id": "gpt-sheet", "ref_set": ref_set})
+            rpc("agent_add_task", p_token=TOKEN, p={"kind": "coord_review", "payload": {"design_id": did, "entry_id": d.get("entry_id"), "series_id": d.get("series_id")}})
+            notify(f"{name} GPT 인물 시트 고정 완료", f"시트 + 얼굴 사진 {len(ref_set) - 1}장 — 바이블 탭에서 확인하고 적용해 주세요")
+            return f"{name} GPT 시트 + 얼굴 {len(ref_set) - 1}장"
         use_nano = cm != "soul2"   # soul2가 아니면 얼굴 학습 없이 고른 사진을 참고 사진으로(Seedream 5.0 Pro·나노바나나 프로 등)
         if use_nano:   # 나노바나나 프로: 얼굴 학습 없이, 고른 사진을 참고 사진으로 같은 얼굴의 기준 사진을 바로 만든다(빠름)
             soul_id = "nano-ref"
