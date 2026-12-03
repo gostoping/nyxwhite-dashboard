@@ -538,7 +538,7 @@ Supabase(중앙 기록 창고)만 바라보고 일합니다.
   새 버전이 시작에 계속 실패하면 이전 버전으로 되돌립니다.
 표준 라이브러리만 씁니다. 설정은 같은 폴더의 config.json(설치할 때 자동 생성)에 있습니다.
 """
-VERSION = "1.57.0"
+VERSION = "1.57.1"
 
 import base64
 import glob
@@ -5854,9 +5854,25 @@ def _photo_generate(d, name):
             progress(f"{name}: 같은 사람 사진 {len(kin_refs)}장을 참고로 얼굴이 이어지게 만드는 중")
     if d["category"] == "character" and cm == "gpt":   # 대표 결정(12/3): 인물 얼굴·체형은 GPT Image로 3칸 시트(정면 전신·뒷모습·얼굴)
         model = "gpt-image-2.6-sunburst"
-        progress(f"{name} GPT로 인물 3칸 시트 후보 2장을 만드는 중" + (" (같은 사람의 다른 단계 사진을 참고)" if kin_refs else ""))
-        text = GPT_SHEET + " PERSON: " + d["prompt"] + kin_note
-        res = parallel([(lambda: "local:" + gpt_image(text, kin_refs, "1536x1024")) for _ in range(2)], workers=2)
+        # 참고 사진: ① 이 인물의 지금 바이블 사진(얼굴·체형 그대로) ② 같은 사람의 원래 인물·다른 단계(A·B·C…) 사진 — 최대 8장
+        own = []
+        for pth in (d.get("images") or [])[:3]:
+            try:
+                own.append(storage_signed_url("bible", pth, 7200))
+            except Exception as ex:
+                log(f"{name}: 지금 바이블 사진 주소 실패: {ex}")
+        refs = own + [u for u in kin_refs if u not in own]
+        refs = refs[:8]
+        note = ""
+        if own:
+            note += (f" Reference photos 1-{len(own)} show THIS character's current approved look: keep the exact same face (eye shape, nose, lips, jawline, skin tone, "
+                     "moles/marks), hairstyle and body proportions; only re-pose into the three panels and apply the outfit described.")
+        if kin_refs:
+            note += kin_note
+        outfit = (d.get("details") or "").strip()
+        text = GPT_SHEET + " PERSON: " + d["prompt"] + (" OUTFIT/DETAILS: " + outfit[:600] if outfit else "") + note
+        progress(f"{name} GPT로 인물 3칸 시트 후보 2장을 만드는 중 (참고 사진 {len(refs)}장: 지금 사진 {len(own)} · 같은 사람 다른 단계 {len(refs) - len(own)})")
+        res = parallel([(lambda: "local:" + gpt_image(text, refs, "1536x1024")) for _ in range(2)], workers=2)
         urls = [u for u in res if isinstance(u, str) and u]
         if not urls:
             raise RuntimeError(f"GPT 인물 시트 실패: {res[0]}")
