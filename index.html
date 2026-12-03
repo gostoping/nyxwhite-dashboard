@@ -539,7 +539,7 @@ Supabase(중앙 기록 창고)만 바라보고 일합니다.
   새 버전이 시작에 계속 실패하면 이전 버전으로 되돌립니다.
 표준 라이브러리만 씁니다. 설정은 같은 폴더의 config.json(설치할 때 자동 생성)에 있습니다.
 """
-VERSION = "1.59.0"
+VERSION = "1.59.1"
 
 import base64
 import glob
@@ -7045,14 +7045,18 @@ MS_DIRECTOR_SYS = """너는 한국 실사 숏폼 드라마의 제작감독이다
 - size: Wide / Medium wide / Medium / Medium close-up / Close-up / Extreme close-up / Insert / Two-shot / OTS 중 하나 + 누구(of RIN 등),
   angle: eye level / low angle / high angle / three-quarter / in profile / from behind / top-down, move: static / slow push-in / slow pull-out / slow pan / slow tilt up / light handheld / tracking,
   lens: 35mm(와이드)·50mm(미디엄)·85mm(클로즈업)·100mm(익스트림). 연속한 두 샷이 같은 크기·각도이면 안 된다.
-- action(영어, 인물은 cast의 영어 호칭으로): 누가 어디서 무엇을 — 구체적으로, 앞 샷 끝 자세에서 이어 시작. expression(영어): 눈·눈썹·입의 작은 변화. 느린 동작 금지(대본·대표가 지시한 경우만 "slow motion").
+- 한 생성의 샷은 보통 4~6개(샷당 2~6초). 대사 한 줄 = 보통 샷 하나, 사이사이 반응·손·소품 샷.
+- action(영어, 인물은 cast의 영어 호칭으로): 1~2문장으로 간결하게 — 누가 무엇을 하는지만. 초 단위 시간표(0.5s, 2.8s 등)·긴 연출 설명 금지. 앞 샷 끝 자세에서 이어 시작.
+  예(그 제작자 방식): "Shot 2 (3 seconds) - Medium close-up of DOHYUN, eye level, static, 50mm. A polished smile."
+                    "Shot 4 (3 seconds) - Medium close-up of DOHYUN, three-quarter, static, 50mm. He studies her face for a beat; his brows draw slightly together." expression(영어): 눈·눈썹·입의 작은 변화. 느린 동작 금지(대본·대표가 지시한 경우만 "slow motion").
 - 대사 샷 길이 ≥ 대사 글자 수 ÷ 5 + 1초(말이 잘리지 않게). 대사 없는 반응·손·소품 샷을 섞어 드라마처럼.
 - 마지막 샷 뒤 hold_end(보통 1초, 씬의 끝·감정 여운이면 2.5초).
 
 [인물·참고 자료]
 - references: 바이블 이름 그대로, 순서 = 나오는 인물(그 시점 모습 단계 이름, 예 '린 A1') → 중요 소품 → 장소. 최대 8개. 화면에 나오는 사람만.
   인물은 반드시 넣는다. 소품·장소는 바이블에 '(사진 있음)'인 것만 넣고, 사진 없는 소품·장소는 location·props 글로 묘사한다.
-- cast: 인물마다 {"label": 영어 대문자 호칭(같은 사람은 단계가 달라도 같은 호칭), "face": 바이블 영어 묘사에서 얼굴·머리·체형(나이·국적 인상·얼굴형·눈썹 모양·눈·코·입·점·머리 모양·키·체형)을 한 문단,
+- 대사 speaker는 references에 넣은 그 인물의 이름 그대로(예: references에 '린 H'면 speaker도 '린 H').
+- cast: references의 인물마다 {"label": 영어 대문자 호칭(같은 사람은 단계가 달라도 같은 호칭), "face": 바이블 영어 묘사에서 변하지 않는 얼굴·머리·체형만(나이·국적 인상·얼굴형·눈썹 모양·눈·코·입·점·머리 모양·키·체형) 60단어 이내 — 장면 지시(얼굴을 안 보인다 등)는 넣지 않고 rules_extra에,
   "wardrobe": 이 생성의 옷(바이블과 다르면 "WARDROBE OVERRIDE (only face and hair come from the sheet): ..."), "voice": 목소리 묘사(나이·톤·말투, 영어 한 줄)}.
 - ref_notes: 인물이 아닌 참고(소품·장소)마다 영어 짧은 묘사(눈에 보이는 것만).
 [공간] location: 장소 묘사 영어 1~2문장. screen_direction: 누가 화면 왼쪽·오른쪽, 어느 쪽을 보는지, 누가 앉고 서는지(180도 규칙). 앞 생성과 같은 장소면 같은 축.
@@ -7159,6 +7163,18 @@ def ms_lint(ctx, g):
         if b["name"] not in seen:
             seen.add(b["name"])
             refs.append(b["name"])
+    def root_of(b):
+        return (b.get("same_as") or b.get("name") or "").strip()
+    stage_of_root = {}
+    for n in refs:
+        b = bible_entry(ctx, n) or {}
+        if b.get("category") == "character":
+            stage_of_root.setdefault(root_of(b), n)
+    for s in shots:   # 대사가 원래 인물 이름('린')으로 적혀도, 참고에 그 사람의 단계('린 H')가 있으면 그 단계로(같은 사람이 두 번 들어가지 않게)
+        for d in s["dialogue"]:
+            b = bible_entry(ctx, d["speaker"]) or {}
+            if b.get("category") == "character" and b["name"] not in refs and root_of(b) in stage_of_root:
+                d["speaker"] = stage_of_root[root_of(b)]
     for s in shots:   # 말하는 인물이 참고에 없으면 넣는다(화면에 나오는 사람)
         for d in s["dialogue"]:
             b = bible_entry(ctx, d["speaker"])
@@ -7173,13 +7189,16 @@ def ms_lint(ctx, g):
         b = bible_entry(ctx, n) or {}
         if b.get("category") != "character":
             continue
-        c = cast_in.get(n) or next((v for k, v in cast_in.items() if bible_entry(ctx, k) and bible_entry(ctx, k)["name"] == n), None) or {}
+        c = cast_in.get(n) or next((v for k, v in cast_in.items() if bible_entry(ctx, k) and bible_entry(ctx, k)["name"] == n), None) \
+            or next((v for k, v in cast_in.items() if bible_entry(ctx, k) and root_of(bible_entry(ctx, k)) == root_of(b)), None) or {}
         lab = re.sub(r"[^A-Z0-9 \-]", "", str(c.get("label") or "").upper()).strip()
         if not lab:
             root = bible_entry(ctx, b.get("same_as")) if b.get("same_as") else None
             lab = romanize((root or b).get("name"))
             notes.append(f"'{n}' 영어 호칭이 없어 {lab}로")
-        cast[n] = {"label": lab, "face": str(c.get("face") or b.get("prompt_en") or b.get("description") or "")[:900],
+        face = str(c.get("face") or b.get("prompt_en") or b.get("description") or "")
+        face = " ".join(x for x in re.split(r"(?<=\.)\s+", face) if not re.search(r"\b(in this (scene|clip|generation|shot)|never (her|his) (full )?face|only (her|his) back|single photorealistic|not a collage|one frame|character sheet)\b", x, re.I))
+        cast[n] = {"label": lab, "face": face[:520],
                    "wardrobe": str(c.get("wardrobe") or "as in the sheet")[:500], "voice": str(c.get("voice") or "")[:200]}
     g["cast"] = cast
     g["ref_notes"] = {k: str(v)[:300] for k, v in (g.get("ref_notes") or {}).items()}
@@ -7287,7 +7306,7 @@ def ms_prompt(ctx, g, audio_names=None, prev_frame=False):
                 line += " " + hold_txt
         out.append(line.strip())
         out += dl
-    amb = (g.get("ambience") or "natural room tone").strip().rstrip(".")
+    amb = re.sub(r"[,.;]?\s*no (background )?music[^,.;]*", "", (g.get("ambience") or "natural room tone"), flags=re.I).strip().rstrip(".,; ") or "natural room tone"
     if speakers:
         vs = " ".join(f"{ms_label(g, n)} speaks in exactly the voice of Audio {audio_names.index(n) + 1}." for n in speakers if n in audio_names)
         audio = f"Native audio: {amb}, no music. Korean dialogue with natural lip sync, only the characters named above. " + (vs + " " if vs else "") + MS_NOMUSIC
