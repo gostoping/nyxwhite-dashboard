@@ -518,6 +518,7 @@
     .card { border: 0; break-inside: avoid; }
     main { max-width: none; padding: 0; }
   }
+.mstable{border-collapse:collapse;font-size:12.5px;min-width:1100px}.mstable th,.mstable td{border:1px solid var(--line,#e5e5e5);padding:6px 8px;vertical-align:top;text-align:left}.mstable th{background:var(--soft,#f6f6f4);white-space:nowrap;position:sticky;top:0}
 </style>
 </head>
 <body>
@@ -538,11 +539,12 @@ Supabase(중앙 기록 창고)만 바라보고 일합니다.
   새 버전이 시작에 계속 실패하면 이전 버전으로 되돌립니다.
 표준 라이브러리만 씁니다. 설정은 같은 폴더의 config.json(설치할 때 자동 생성)에 있습니다.
 """
-VERSION = "1.58.1"
+VERSION = "1.59.0"
 
 import base64
 import glob
 import hashlib
+import math
 import json
 import os
 import platform
@@ -4667,6 +4669,9 @@ def t_prep_cut(t):
 
     def prep_one(c):
         code = c.get("code") or f"S{c['scene_no']}C{c['cut_no']}"
+        if is_ms(c):   # 새 방식: 첫 프레임(장면 사진)을 만들지 않는다 — 참고 사진은 바이블 사진 그대로
+            rpc("agent_update_cut", p_token=TOKEN, p_id=c["id"], p={"prep_status": "ready"})
+            return f"{code}:ready"
         rpc("agent_update_cut", p_token=TOKEN, p_id=c["id"], p={"prep_status": "preparing"})
         base = f"{sid}/E{enum:02d}/S{int(c['scene_no']):02d}/prep/C{int(c['cut_no']):02d}_{uuid.uuid4().hex[:6]}"
         problems = []
@@ -5019,111 +5024,124 @@ def _generate(t):
     if cut["status"] not in ("approved", "generating"):
         return f"생성 승인 상태가 아니어서 건너뜀 ({cut['status']})"
     # 감독이 고친 뒤 장면 사진을 다시 만드는 중이면 기다린다(예전엔 새 사진이 나오기 전에 옛 사진·사진 없이 만들어 고친 보람이 없었다)
-    if cut.get("prep_status") in ("none", "preparing") and not cut.get("continue_prev") and waited(t) < 20 * 60:
+    if cut.get("prep_status") in ("none", "preparing") and not cut.get("continue_prev") and not is_ms(cut) and waited(t) < 20 * 60:
         raise Retry(30, "장면 사진을 다시 준비하는 중 — 끝나면 바로 만듭니다")
     ep = cut["episode_id"]
     ctx = rpc("agent_context", p_token=TOKEN, p_episode=ep, p_version=cut.get("script_version_id"))
     gen = (ctx.get("settings") or {}).get("generation") or {}
     res = cut.get("resolution") or gen.get("resolution", "480p")
-    refs, first_url, last_url = [], None, None
-    # 앞 컷에서 이어 시작: 통과한 앞 컷의 실제 마지막 장면을 첫 장면으로
-    if cut.get("continue_prev"):
-        try:
-            prev = next((x for x in rpc("agent_list_cuts", p_token=TOKEN, p_episode=ep, p_scene=cut["scene_no"]) or []
-                         if x["cut_no"] == cut["cut_no"] - 1 and x.get("best_take_id")), None)
-            waiting = next((x for x in rpc("agent_list_cuts", p_token=TOKEN, p_episode=ep, p_scene=cut["scene_no"]) or []
-                            if x["cut_no"] == cut["cut_no"] - 1 and not x.get("best_take_id") and x.get("status") in ("approved", "generating", "reviewing")), None)
-            if waiting and waited(t) < 30 * 60:
-                raise Retry(600, f"앞 컷 {waiting.get('code')}이 끝나면 그 마지막 장면에서 이어 시작합니다")
-            if prev:
-                ptk = rpc("agent_get_take", p_token=TOKEN, p_id=prev["best_take_id"])
-                src = take_source(prev["best_take_id"], ptk)
-                lastjpg = os.path.join(HOME, "work", f"last_{prev['id']}.jpg")
-                ff("-sseof", "-0.1", "-i", src, "-frames:v", "1", "-q:v", "2", lastjpg)
-                sid = ((ctx.get("series") or {}).get("id")) or "series"
-                pth = storage_upload(f"{sid}/chain/{prev['id']}_{uuid.uuid4().hex[:6]}.jpg", lastjpg, "image/jpeg")
-                first_url = storage_signed_url("takes", pth, 7200)
-                progress(f"{cut['code']} 앞 컷({prev.get('code')}) 마지막 장면에서 이어 시작")
-        except Retry:
-            raise
-        except Exception as ex:
-            log(f"앞 컷 이어 붙이기 실패, 첫 장면 사진 사용: {ex}")
-    if not first_url and (cut.get("frame_first") or {}).get("path"):
-        first_url = storage_signed_url("takes", cut["frame_first"]["path"], 7200)
-    if cut.get("use_end_frame") and (cut.get("frame_last") or {}).get("path"):
-        last_url = storage_signed_url("takes", cut["frame_last"]["path"], 7200)
-    if not first_url:
-        imgs = {b["name"]: b.get("images") or [] for b in (ctx.get("bible") or [])}
-        for n in cut.get("reference_names") or []:
-            for pth in imgs.get(n, [])[:1]:
-                try:
-                    refs.append(storage_signed_url("bible", pth, 7200))
-                except Exception as ex:
-                    log(f"참고 사진 주소 실패({n}): {ex}")
-        refs = refs[:4]
-    vm = VIDEO_MODELS.get(gen.get("video_model") or "seedance-2.5", VIDEO_MODELS["seedance-2.5"])
-    if res not in vm["res"]:
-        res = vm["res"][0]
-    if not first_url and refs and "ref" not in vm["routes"]:
-        refs = []   # 참고 사진 방식이 없는 모델(예: Kling)은 글로만
-    kind = "i2v" if first_url else "ref" if refs else "t2v"
-    route = vm["routes"][kind]
-    if vm["key"] == "kling-4.0":
-        body = {"prompt": tidy_prompt(cut["prompt"]), "duration": int(cut["seconds"]), "resolution": res}
-        if kind == "t2v":
-            body["aspect_ratio"] = gen.get("aspect_ratio", "9:16")
-    else:
-        body = {"prompt": tidy_prompt(cut["prompt"]), "duration": int(cut["seconds"]), "resolution": res,
-                "generate_audio": bool(gen.get("audio", True))}
-        if route == "text-to-video":   # output_format은 글→영상만 받는다(사진→영상·참고→영상은 모르는 칸이 있으면 422로 거절)
-            body["output_format"] = "mp4"
-        if route != "image-to-video":
-            body["aspect_ratio"] = gen.get("aspect_ratio", "9:16")
-    if first_url:
-        body["image_url"] = first_url
-        if last_url:
-            body["end_image_url"] = last_url
-    elif refs:
-        body["image_urls"] = refs
-        if has_place_ref(ctx, cut.get("reference_names")):   # 참고 사진으로 만들 때: 장소 사진은 무드만, 구도는 프롬프트대로
-            body["prompt"] = body["prompt"].rstrip() + PLACE_MOOD_NOTE
-    body["prompt"] = realtime_prompt(body.get("prompt") or "", ctx, cut)
-    cut = {**cut, "prompt": realtime_prompt(cut.get("prompt") or "", ctx, cut)}
     song_note = ""
-    sg_shot = (shot_of(cut) or {}).get("song") if shot_of(cut) else None
-    if sg_shot and "ref" in vm["routes"] and not inflight_take(cut):
-        # 노래하는 쇼트(대표 결정 12/1): 곡의 배정 구간을 잘라 Seedance 참고 소리(@Audio1)로 넣어 입 모양을 맞춘다 — 참고 방식에서만 소리를 받는다
-        song = next((x for x in songs_of(ep) if str(x.get("id")) == str(sg_shot.get("song_id"))), None)
-        if not song:
-            raise RuntimeError(f"{cut['code']}: 배정된 노래(song_id {sg_shot.get('song_id')})가 없거나 아직 가사 시각을 받아 적는 중입니다")
-        f0, t0 = float(sg_shot["from"]), float(sg_shot["to"])
-        dur = max(4, min(15, int(round(t0 - f0))))
-        t0 = f0 + dur
-        work = os.path.join(HOME, "work", f"sg_{cut['id'][:8]}")
-        os.makedirs(work, exist_ok=True)
-        try:
-            src = os.path.join(work, "src")
-            fetch_to(storage_signed_url("takes", song.get("vocal_path") or song["path"], 1800), src)
-            seg = os.path.join(work, "seg.mp3")
-            ff("-ss", f"{f0:.2f}", "-t", f"{dur:.2f}", "-i", src, "-vn", "-ac", "2", "-ar", "44100", "-b:a", "192k", seg)
-            sid0 = ((ctx.get("series") or {}).get("id")) or "series"
-            spath = storage_upload(f"{sid0}/songseg/{cut['code']}_{int(f0 * 100)}_{int(t0 * 100)}_{uuid.uuid4().hex[:6]}.mp3", seg, "audio/mpeg")
-        finally:
-            shutil.rmtree(work, ignore_errors=True)
-        lyr = " / ".join(ln.get("text", "") for ln in song.get("lines") or [] if float(ln.get("e") or 0) > f0 + 0.2 and float(ln.get("s") or 0) < t0 - 0.2)
-        imgs = ([first_url] if first_url else []) + [u for u in refs if u != first_url]
-        if not imgs:
-            imgs = refs
+    if is_ms(cut):   # 새 방식: 첫 프레임 없이 참고 사진(인물 시트·소품·장소)+참고 소리(승인 목소리)로 한 번에 여러 샷
+        vm = VIDEO_MODELS["seedance-2.5"]
+        if res not in vm["res"]:
+            res = vm["res"][0]
+        first_url, last_url = None, None
         kind, route = "ref", vm["routes"]["ref"]
-        body = {"prompt": tidy_prompt(cut["prompt"]).rstrip() + (
-                    "\nOPENING FRAME: Start exactly from @Image1 (same framing, person, wardrobe, light)." if first_url else "") +
-                    f"\nSINGING: The singer sings this part of the song, lip-synced exactly to @Audio1 — mouth shapes, breaths and phrasing follow @Audio1 word by word."
-                    + (f' Lyrics: "{lyr}".' if lyr else "") + " @Audio1 is the only music; no other background music.",
-                "duration": dur, "resolution": res, "generate_audio": True, "aspect_ratio": gen.get("aspect_ratio", "9:16"),
-                "image_urls": imgs[:9], "audio_urls": [storage_signed_url("takes", spath, 7200)]}
-        first_url, last_url, refs = None, None, imgs
-        cut = {**cut, "seconds": dur}
-        song_note = f" · 노래 {f0:.1f}~{t0:.1f}초"
+        if inflight_take(cut):
+            body, refs = {"prompt": cut.get("prompt") or "", "duration": int(cut["seconds"])}, []
+        else:
+            body, refs = ms_body(t, ctx, cut, gen, res)
+        song_note = f" · 샷 {len((cut.get('staging') or {}).get('shots') or [])}개"
+    else:
+        refs, first_url, last_url = [], None, None
+        # 앞 컷에서 이어 시작: 통과한 앞 컷의 실제 마지막 장면을 첫 장면으로
+        if cut.get("continue_prev"):
+            try:
+                prev = next((x for x in rpc("agent_list_cuts", p_token=TOKEN, p_episode=ep, p_scene=cut["scene_no"]) or []
+                             if x["cut_no"] == cut["cut_no"] - 1 and x.get("best_take_id")), None)
+                waiting = next((x for x in rpc("agent_list_cuts", p_token=TOKEN, p_episode=ep, p_scene=cut["scene_no"]) or []
+                                if x["cut_no"] == cut["cut_no"] - 1 and not x.get("best_take_id") and x.get("status") in ("approved", "generating", "reviewing")), None)
+                if waiting and waited(t) < 30 * 60:
+                    raise Retry(600, f"앞 컷 {waiting.get('code')}이 끝나면 그 마지막 장면에서 이어 시작합니다")
+                if prev:
+                    ptk = rpc("agent_get_take", p_token=TOKEN, p_id=prev["best_take_id"])
+                    src = take_source(prev["best_take_id"], ptk)
+                    lastjpg = os.path.join(HOME, "work", f"last_{prev['id']}.jpg")
+                    ff("-sseof", "-0.1", "-i", src, "-frames:v", "1", "-q:v", "2", lastjpg)
+                    sid = ((ctx.get("series") or {}).get("id")) or "series"
+                    pth = storage_upload(f"{sid}/chain/{prev['id']}_{uuid.uuid4().hex[:6]}.jpg", lastjpg, "image/jpeg")
+                    first_url = storage_signed_url("takes", pth, 7200)
+                    progress(f"{cut['code']} 앞 컷({prev.get('code')}) 마지막 장면에서 이어 시작")
+            except Retry:
+                raise
+            except Exception as ex:
+                log(f"앞 컷 이어 붙이기 실패, 첫 장면 사진 사용: {ex}")
+        if not first_url and (cut.get("frame_first") or {}).get("path"):
+            first_url = storage_signed_url("takes", cut["frame_first"]["path"], 7200)
+        if cut.get("use_end_frame") and (cut.get("frame_last") or {}).get("path"):
+            last_url = storage_signed_url("takes", cut["frame_last"]["path"], 7200)
+        if not first_url:
+            imgs = {b["name"]: b.get("images") or [] for b in (ctx.get("bible") or [])}
+            for n in cut.get("reference_names") or []:
+                for pth in imgs.get(n, [])[:1]:
+                    try:
+                        refs.append(storage_signed_url("bible", pth, 7200))
+                    except Exception as ex:
+                        log(f"참고 사진 주소 실패({n}): {ex}")
+            refs = refs[:4]
+        vm = VIDEO_MODELS.get(gen.get("video_model") or "seedance-2.5", VIDEO_MODELS["seedance-2.5"])
+        if res not in vm["res"]:
+            res = vm["res"][0]
+        if not first_url and refs and "ref" not in vm["routes"]:
+            refs = []   # 참고 사진 방식이 없는 모델(예: Kling)은 글로만
+        kind = "i2v" if first_url else "ref" if refs else "t2v"
+        route = vm["routes"][kind]
+        if vm["key"] == "kling-4.0":
+            body = {"prompt": tidy_prompt(cut["prompt"]), "duration": int(cut["seconds"]), "resolution": res}
+            if kind == "t2v":
+                body["aspect_ratio"] = gen.get("aspect_ratio", "9:16")
+        else:
+            body = {"prompt": tidy_prompt(cut["prompt"]), "duration": int(cut["seconds"]), "resolution": res,
+                    "generate_audio": bool(gen.get("audio", True))}
+            if route == "text-to-video":   # output_format은 글→영상만 받는다(사진→영상·참고→영상은 모르는 칸이 있으면 422로 거절)
+                body["output_format"] = "mp4"
+            if route != "image-to-video":
+                body["aspect_ratio"] = gen.get("aspect_ratio", "9:16")
+        if first_url:
+            body["image_url"] = first_url
+            if last_url:
+                body["end_image_url"] = last_url
+        elif refs:
+            body["image_urls"] = refs
+            if has_place_ref(ctx, cut.get("reference_names")):   # 참고 사진으로 만들 때: 장소 사진은 무드만, 구도는 프롬프트대로
+                body["prompt"] = body["prompt"].rstrip() + PLACE_MOOD_NOTE
+        body["prompt"] = realtime_prompt(body.get("prompt") or "", ctx, cut)
+        cut = {**cut, "prompt": realtime_prompt(cut.get("prompt") or "", ctx, cut)}
+        song_note = ""
+        sg_shot = (shot_of(cut) or {}).get("song") if shot_of(cut) else None
+        if sg_shot and "ref" in vm["routes"] and not inflight_take(cut):
+            # 노래하는 쇼트(대표 결정 12/1): 곡의 배정 구간을 잘라 Seedance 참고 소리(@Audio1)로 넣어 입 모양을 맞춘다 — 참고 방식에서만 소리를 받는다
+            song = next((x for x in songs_of(ep) if str(x.get("id")) == str(sg_shot.get("song_id"))), None)
+            if not song:
+                raise RuntimeError(f"{cut['code']}: 배정된 노래(song_id {sg_shot.get('song_id')})가 없거나 아직 가사 시각을 받아 적는 중입니다")
+            f0, t0 = float(sg_shot["from"]), float(sg_shot["to"])
+            dur = max(4, min(15, int(round(t0 - f0))))
+            t0 = f0 + dur
+            work = os.path.join(HOME, "work", f"sg_{cut['id'][:8]}")
+            os.makedirs(work, exist_ok=True)
+            try:
+                src = os.path.join(work, "src")
+                fetch_to(storage_signed_url("takes", song.get("vocal_path") or song["path"], 1800), src)
+                seg = os.path.join(work, "seg.mp3")
+                ff("-ss", f"{f0:.2f}", "-t", f"{dur:.2f}", "-i", src, "-vn", "-ac", "2", "-ar", "44100", "-b:a", "192k", seg)
+                sid0 = ((ctx.get("series") or {}).get("id")) or "series"
+                spath = storage_upload(f"{sid0}/songseg/{cut['code']}_{int(f0 * 100)}_{int(t0 * 100)}_{uuid.uuid4().hex[:6]}.mp3", seg, "audio/mpeg")
+            finally:
+                shutil.rmtree(work, ignore_errors=True)
+            lyr = " / ".join(ln.get("text", "") for ln in song.get("lines") or [] if float(ln.get("e") or 0) > f0 + 0.2 and float(ln.get("s") or 0) < t0 - 0.2)
+            imgs = ([first_url] if first_url else []) + [u for u in refs if u != first_url]
+            if not imgs:
+                imgs = refs
+            kind, route = "ref", vm["routes"]["ref"]
+            body = {"prompt": tidy_prompt(cut["prompt"]).rstrip() + (
+                        "\nOPENING FRAME: Start exactly from @Image1 (same framing, person, wardrobe, light)." if first_url else "") +
+                        f"\nSINGING: The singer sings this part of the song, lip-synced exactly to @Audio1 — mouth shapes, breaths and phrasing follow @Audio1 word by word."
+                        + (f' Lyrics: "{lyr}".' if lyr else "") + " @Audio1 is the only music; no other background music.",
+                    "duration": dur, "resolution": res, "generate_audio": True, "aspect_ratio": gen.get("aspect_ratio", "9:16"),
+                    "image_urls": imgs[:9], "audio_urls": [storage_signed_url("takes", spath, 7200)]}
+            first_url, last_url, refs = None, None, imgs
+            cut = {**cut, "seconds": dur}
+            song_note = f" · 노래 {f0:.1f}~{t0:.1f}초"
     pmodel = f"{vm['key']}-{kind}-{res}"
     inflight = inflight_take(cut)
     if inflight:
@@ -5204,7 +5222,8 @@ def _generate(t):
     fetch_to(url, tmp)
     files = save_local_package(take, tmp)
     tmp_raw = tmp
-    tmp = apply_dialogue_tool(ctx, gen, cut, files, tmp, ep)
+    if not is_ms(cut):   # 새 방식은 Seedance가 승인 목소리(참고 소리)로 만든 대사를 그대로 쓴다
+        tmp = apply_dialogue_tool(ctx, gen, cut, files, tmp, ep)
     # 대시보드에서 보는 미리보기: 원본(소리 포함)·포스터
     sid = ((take.get("episode") or {}).get("series_id")) or "series"
     base = f"{sid}/E{int(take['episode']['number']):02d}/S{int(cut['scene_no']):02d}/C{int(cut['cut_no']):02d}_t{take['take_no']}_{uuid.uuid4().hex[:6]}"
@@ -6976,6 +6995,589 @@ def photo_auto_continue(d, items, best):
         notify(f"{name} 얼굴 고정·기준 사진을 바이블에 넣었습니다(자동 반영)", f"사진 {len(paths)}장")
         return f"기준 사진 {len(paths)}장 바이블 적용({res})"
     return ""
+
+
+# ================= 멀티샷 방식(대표 결정 12/3: 다른 제작자의 제작 방식을 그대로) =================
+# 씬 → 생성(G, 한 번의 Seedance 생성 8~25초 안에 쇼트 2~8개) → 샷. 생성 리스트·샷 리스트를 감독이 만들고,
+# 프롬프트는 그 제작자의 최신 틀(REFERENCES / SERIES LOOK / FORMAT & FRAMING / IDENTITY LOCK / VOICES / PERFORMANCE / LIGHTING /
+# SPACE & BLOCKING / SHOTS / AUDIO / RULES / Total)로 코드가 조립한다. 첫 프레임 없이(start_image 없음) 바이블 인물 3칸 시트·소품·장소 사진을
+# 참고 사진(Image n), 말하는 인물의 승인 목소리를 참고 소리(Audio n)로 넣는다(Seedance 2.5 reference-to-video = 히그스필드 omni reference).
+MS_MIN, MS_MAX = 4, 25
+
+MS_SERIES_LOOK = ("Photoreal live-action Korean TV drama, ARRI Alexa 35, spherical prime lenses, true-to-life color, fine film grain. "
+                  "SKIN: real, unretouched skin on everyone at every distance - visible pores, fine texture, natural tone variation; "
+                  "no airbrushing, no waxy or plastic look, no glow, no beauty filter; makeup never changes.")
+MS_FRAMING = ("{ar} FULL FRAME, edge to edge in every shot: no black bars, borders, split screen or picture-in-picture; no on-screen text, subtitles or logos. "
+              "A single person or object sits in the horizontal center, eyes on the upper third. Never cut off more than a third of a head or body: "
+              "in medium shots and close-ups the whole head with both eyes, the nose and the mouth stays in frame (only shots named extreme close-up or insert "
+              "may show part of a face or a hand). Each shot uses exactly its written size, angle, move and lens; no two shots in a row share size and angle; "
+              "camera moves are slow and smooth.")
+MS_IDENTITY = ("Character images are three-panel sheets (front, back, face) of ONE person each. Copy every face EXACTLY and keep it identical in every shot and angle: "
+               "the same face shape, hairline, hairstyle, eyebrows (shape, thickness, color), eyes, nose, lips, jaw, moles, age and build; no aging, "
+               "no change of hair color or makeup; close-ups clearly match the wide shots. The wardrobe below is fixed for the whole clip: nothing added or removed "
+               "(no extra ties, glasses, hats or jewelry). Only these named characters appear; background extras stay soft and silent.")
+MS_VOICES = ("Each Korean line is spoken exactly as written, word for word, clearly and fully audible, only by the named character in their own fixed voice below, "
+             "lips in exact sync; everyone else keeps their mouth closed. One speaker at a time; no unseen voices unless marked off screen; "
+             "a voice never changes or swaps between shots.")
+MS_NO_VOICE = "No one speaks in this clip; every mouth stays closed."
+MS_PERFORMANCE = ("Natural, restrained acting like real Korean drama actors: small, real micro-expressions; the eyes and brows carry the feeling with small, "
+                  "brief movements that settle again; no exaggerated or theatrical faces, no mugging; mouths move naturally with speech.")
+MS_RULES = ("No mirrors or reflections of people unless written. Nobody leaves and re-enters the frame within a shot. Props stay where they are unless a shot moves them. "
+            "Between shots everyone stays exactly where they were at the end of the previous shot: nobody swaps places or appears in the spot another person just left, "
+            "and a wide shot shows every person who is present in the scene. No music of any kind in this clip; only sound effects, ambience and voices.")
+MS_REALTIME = "Every movement plays at natural real-time speed; no slow motion unless a shot says slow motion."
+MS_OPEN = "(A quick opening shot of about 2 seconds: no slow, empty lead-in; cut on to the next shot.)"
+MS_BEAT = "(Start on a brief half-second beat.)"
+MS_HOLD = "After the final action or line, hold the frame for about {h} more second{s} with only natural ambience before the clip ends."
+MS_NOMUSIC = ("STRICT: absolutely NO background music of any kind - no score, no piano, no strings, no pads, no drones, no humming, no musical stingers. "
+              "Only sound effects, natural ambience and the characters' voices.")
+
+MS_DIRECTOR_SYS = """너는 한국 실사 숏폼 드라마의 제작감독이다. 확정 대본의 씬을 Seedance 2.5 '생성' 단위로 나눠 생성 리스트와 샷 리스트를 만든다.
+생성 1개 = 한 번의 영상 생성(보통 14~25초, 짧은 교체용은 4~8초) 안에 샷 2~8개가 컷으로 이어지는 시퀀스다. 한 생성 안에서 샷이 바뀌므로 시선·동작·조명이 자연스럽게 이어진다.
+
+[생성 나누기]
+- 생성 하나 = 한 장소·이어지는 시간. 장소·시간이 바뀌면 새 생성. 긴 씬은 대사 흐름이 끊기지 않는 곳에서 2~3개로 나눈다(25초 넘지 않게).
+- 대본의 대사는 한 글자도 바꾸지 않고 모두 넣는다. 지문의 행동·표정·소품도 샷으로 옮긴다. 대본 오타가 확실하면 checkpoint에 적고 고친다.
+- 같은 장소에서 바로 이어지는 다음 생성이면 connect_prev: true(앞 생성의 마지막 프레임을 참고 사진으로 넣어 그 순간에서 이어 시작).
+
+[샷] (샷 리스트 칸: 초 / 샷 크기·각도·카메라 움직임·렌즈 / 행동·동선 / 표정 변화 / 소품 / 대사 / 사운드)
+- 첫 샷: 대사가 없으면 2초 이내의 빠른 도입(빈 도입 없음). 대사로 시작하면 반 박자 뒤 바로 대사.
+- size: Wide / Medium wide / Medium / Medium close-up / Close-up / Extreme close-up / Insert / Two-shot / OTS 중 하나 + 누구(of RIN 등),
+  angle: eye level / low angle / high angle / three-quarter / in profile / from behind / top-down, move: static / slow push-in / slow pull-out / slow pan / slow tilt up / light handheld / tracking,
+  lens: 35mm(와이드)·50mm(미디엄)·85mm(클로즈업)·100mm(익스트림). 연속한 두 샷이 같은 크기·각도이면 안 된다.
+- action(영어, 인물은 cast의 영어 호칭으로): 누가 어디서 무엇을 — 구체적으로, 앞 샷 끝 자세에서 이어 시작. expression(영어): 눈·눈썹·입의 작은 변화. 느린 동작 금지(대본·대표가 지시한 경우만 "slow motion").
+- 대사 샷 길이 ≥ 대사 글자 수 ÷ 5 + 1초(말이 잘리지 않게). 대사 없는 반응·손·소품 샷을 섞어 드라마처럼.
+- 마지막 샷 뒤 hold_end(보통 1초, 씬의 끝·감정 여운이면 2.5초).
+
+[인물·참고 자료]
+- references: 바이블 이름 그대로, 순서 = 나오는 인물(그 시점 모습 단계 이름, 예 '린 A1') → 중요 소품 → 장소. 최대 8개. 화면에 나오는 사람만.
+  인물은 반드시 넣는다. 소품·장소는 바이블에 '(사진 있음)'인 것만 넣고, 사진 없는 소품·장소는 location·props 글로 묘사한다.
+- cast: 인물마다 {"label": 영어 대문자 호칭(같은 사람은 단계가 달라도 같은 호칭), "face": 바이블 영어 묘사에서 얼굴·머리·체형(나이·국적 인상·얼굴형·눈썹 모양·눈·코·입·점·머리 모양·키·체형)을 한 문단,
+  "wardrobe": 이 생성의 옷(바이블과 다르면 "WARDROBE OVERRIDE (only face and hair come from the sheet): ..."), "voice": 목소리 묘사(나이·톤·말투, 영어 한 줄)}.
+- ref_notes: 인물이 아닌 참고(소품·장소)마다 영어 짧은 묘사(눈에 보이는 것만).
+[공간] location: 장소 묘사 영어 1~2문장. screen_direction: 누가 화면 왼쪽·오른쪽, 어느 쪽을 보는지, 누가 앉고 서는지(180도 규칙). 앞 생성과 같은 장소면 같은 축.
+[조명] lighting: 시간대·광원·"The same light in every shot."
+[소리] ambience: 장소 소리(영어). 음악은 절대 넣지 않는다(배경음악은 후반).
+[규칙] rules_extra: 이 생성에만 필요한 주의(영어 짧은 문장).
+[후반] narration_slot: 대본의 내레이션 자리("샷5~6 약 10초 → 내레이션 원문"), 그 자리 샷은 대사 없이 충분히 길게. checkpoint: 대표가 볼 확인 포인트(한국어, 인물 단계·의상·점·축·소품).
+
+답은 설명 없이 <json>{"generations": [{
+ "scene_no": 1, "title": "S1 장소 · 시간 (요지) 한국어", "references": ["린 A1", "오디션장"],
+ "cast": {"린 A1": {"label": "RIN", "face": "", "wardrobe": "", "voice": ""}}, "ref_notes": {"오디션장": ""},
+ "location": "", "screen_direction": "", "lighting": "", "connect_prev": false, "ambience": "", "rules_extra": [],
+ "shots": [{"sec": 2, "size": "Wide", "angle": "eye level", "move": "static", "lens": "35mm", "action": "", "expression": "", "props": "",
+            "dialogue": [{"speaker": "바이블 이름", "emotion": "영어 한두 단어", "line": "대사 원문"}], "sound": ""}],
+ "hold_end": 1, "narration_slot": "", "checkpoint": ""}]}</json>"""
+
+
+def is_ms(cut):
+    st = cut.get("staging") if isinstance(cut.get("staging"), dict) else {}
+    return st.get("method") == "multishot"
+
+
+def ms_method(ctx):
+    return setting(ctx, "generation", "method", "multishot") == "multishot"
+
+
+def _half(x):
+    return round(float(x) * 2) / 2
+
+
+_RR_I = ["G", "KK", "N", "D", "TT", "R", "M", "B", "PP", "S", "SS", "", "J", "JJ", "CH", "K", "T", "P", "H"]
+_RR_V = ["A", "AE", "YA", "YAE", "EO", "E", "YEO", "YE", "O", "WA", "WAE", "OE", "YO", "U", "WO", "WE", "WI", "YU", "EU", "UI", "I"]
+_RR_F = ["", "K", "K", "K", "N", "N", "N", "T", "L", "K", "M", "L", "L", "L", "P", "L", "M", "P", "P", "T", "T", "NG", "T", "T", "K", "T", "P", "T"]
+
+
+def romanize(name):
+    """한글 이름 → 영어 대문자 호칭(국어 로마자 표기 기본형). '민지' → MINJI. 괄호·단계 코드는 뺀다."""
+    base = re.sub(r"\s*[\(\[].*?[\)\]]", "", name or "").strip()
+    base = re.sub(r"\s+[A-Za-z]\d*$", "", base).strip()
+    out = ""
+    for ch in base:
+        o = ord(ch) - 0xAC00
+        if 0 <= o < 11172:
+            out += _RR_I[o // 588] + _RR_V[(o % 588) // 28] + _RR_F[o % 28]
+        elif ch.isascii() and ch.isalnum():
+            out += ch.upper()
+        elif ch == " ":
+            out += " "
+    return out.strip() or "PERSON"
+
+
+def ms_lint(ctx, g):
+    """감독 답을 저장 전에 고친다(이름·길이·대사 시간·인물 정보). 고친 것 목록."""
+    notes = []
+    shots = [s for s in (g.get("shots") or []) if isinstance(s, dict)][:8]
+    for i, s in enumerate(shots):
+        try:
+            sec = float(s.get("sec") or 0)
+        except Exception:
+            sec = 0.0
+        lines = [d for d in (s.get("dialogue") or []) if isinstance(d, dict) and str(d.get("line") or "").strip()]
+        need = sum(len(re.sub(r"\s", "", d["line"])) for d in lines) / 5.0 + (1.0 if lines else 0)
+        if i == 0 and not lines and sec > 2.5:
+            sec = 2.0
+        lo = max(need, 1.5)
+        if sec < lo:
+            notes.append(f"샷{i + 1} {sec:g}→{_half(lo + 0.25):g}초(대사 시간)")
+            sec = _half(lo + 0.25)
+        s["sec"] = _half(sec)
+        for d in lines:
+            b = bible_entry(ctx, d.get("speaker"))
+            if b:
+                d["speaker"] = b["name"]
+        s["dialogue"] = lines
+    g["shots"] = shots
+    try:
+        hold = float(g.get("hold_end") if g.get("hold_end") is not None else 1)
+    except Exception:
+        hold = 1.0
+    g["hold_end"] = max(0.0, min(hold, 3.0))
+    if shots:   # 그 제작자 방식: 끝 여유(hold)는 마지막 샷 초 안에 들어간다(대사 시간 + 여유)
+        ls = shots[-1]
+        need_last = (sum(len(re.sub(r"\s", "", d["line"])) for d in ls["dialogue"]) / 5.0 + 1.0) if ls["dialogue"] else 1.5
+        if ls["sec"] < need_last + g["hold_end"]:
+            ls["sec"] = _half(need_last + g["hold_end"] + 0.25)
+    for s in shots:
+        for k in ("action", "expression"):
+            v = str(s.get(k) or "").strip()
+            s[k] = v[:1].upper() + v[1:] if v else ""
+    total = sum(s["sec"] for s in shots)
+    if total > MS_MAX:
+        notes.append(f"길이 {total:g}초 → {MS_MAX}초 이하로(대사 없는 샷부터 줄임)")
+        for s in sorted(shots, key=lambda x: (bool(x.get("dialogue")), -x["sec"])):
+            over = sum(x["sec"] for x in shots) - MS_MAX
+            if over <= 0:
+                break
+            s["sec"] = _half(s["sec"] - min(over, max(0, s["sec"] - 1.5)))
+    refs, seen = [], set()
+    for n in g.get("references") or []:
+        b = bible_entry(ctx, n)
+        if not b:
+            notes.append(f"바이블에 없는 참고 '{n}' 뺌")
+            continue
+        if b["name"] not in seen:
+            seen.add(b["name"])
+            refs.append(b["name"])
+    for s in shots:   # 말하는 인물이 참고에 없으면 넣는다(화면에 나오는 사람)
+        for d in s["dialogue"]:
+            b = bible_entry(ctx, d["speaker"])
+            if b and b.get("category") == "character" and b["name"] not in seen and not re.search(r"off.?screen|\(E\)|V\.?O", d.get("emotion") or "", re.I):
+                seen.add(b["name"])
+                refs.insert(sum(1 for r in refs if (bible_entry(ctx, r) or {}).get("category") == "character"), b["name"])
+                notes.append(f"말하는 인물 '{b['name']}' 참고에 추가")
+    g["references"] = refs[:8]
+    cast_in = g.get("cast") or {}
+    cast = {}
+    for n in g["references"]:
+        b = bible_entry(ctx, n) or {}
+        if b.get("category") != "character":
+            continue
+        c = cast_in.get(n) or next((v for k, v in cast_in.items() if bible_entry(ctx, k) and bible_entry(ctx, k)["name"] == n), None) or {}
+        lab = re.sub(r"[^A-Z0-9 \-]", "", str(c.get("label") or "").upper()).strip()
+        if not lab:
+            root = bible_entry(ctx, b.get("same_as")) if b.get("same_as") else None
+            lab = romanize((root or b).get("name"))
+            notes.append(f"'{n}' 영어 호칭이 없어 {lab}로")
+        cast[n] = {"label": lab, "face": str(c.get("face") or b.get("prompt_en") or b.get("description") or "")[:900],
+                   "wardrobe": str(c.get("wardrobe") or "as in the sheet")[:500], "voice": str(c.get("voice") or "")[:200]}
+    g["cast"] = cast
+    g["ref_notes"] = {k: str(v)[:300] for k, v in (g.get("ref_notes") or {}).items()}
+    # 영어 칸 안의 한글 인물 이름 → 영어 호칭(Seedance가 Image 번호의 인물과 연결하게)
+    names = sorted(((n, c["label"]) for n, c in cast.items()), key=lambda x: -len(x[0]))
+    names += [(re.sub(r"\s+[A-Za-z]\d*$|\s*\(.*?\)", "", n).strip(), lab) for n, lab in list(names)]
+    for s in shots:
+        for k in ("action", "expression", "props"):
+            v = str(s.get(k) or "")
+            for n, lab in names:
+                if n and n in v:
+                    v = v.replace(n, lab)
+            s[k] = v
+    for k in ("screen_direction", "location"):
+        v = str(g.get(k) or "")
+        for n, lab in names:
+            if n and n in v:
+                v = v.replace(n, lab)
+        g[k] = v
+    return notes
+
+
+def ms_label(g, name):
+    c = (g.get("cast") or {}).get(name)
+    if c:
+        return c["label"]
+    base = re.sub(r"\s*\(.*?\)", "", name or "").strip()
+    for k, v in (g.get("cast") or {}).items():
+        if re.sub(r"\s*\(.*?\)|\s+[A-Z]\d*$", "", k).strip() == re.sub(r"\s+[A-Z]\d*$", "", base):
+            return v["label"]
+    return (name or "SOMEONE").upper()
+
+
+def ms_ref_lines(ctx, g, prev_frame=False):
+    """레퍼런스 업로드 순서(이미지 번호 = 이 순서)."""
+    out = []
+    for n in g.get("references") or []:
+        b = bible_entry(ctx, n) or {}
+        if b.get("category") == "character":
+            out.append((n, f"{ms_label(g, n)}'s character sheet ({n})."))
+        else:
+            d = (g.get("ref_notes") or {}).get(n) or re.sub(r"\s+", " ", b.get("prompt_en") or b.get("description") or "")[:200]
+            out.append((n, f"{n}: {d.strip().rstrip('.')}." if d else f"{n}."))
+    if prev_frame:
+        out.append(("__prev__", "the LAST FRAME of the previous clip. This clip continues directly from it: the same people in the same places and postures "
+                                "(who sits, who stands, on which side), the same wardrobe, props, light and camera side."))
+    return out
+
+
+def ms_prompt(ctx, g, audio_names=None, prev_frame=False):
+    """감독 JSON → 그 제작자의 최신 프롬프트 틀 그대로(영어 칸 + 한국어 대사)."""
+    ar = setting(ctx, "generation", "aspect_ratio", "9:16")
+    audio_names = audio_names or []
+    out = ["REFERENCES"]
+    refs = ms_ref_lines(ctx, g, prev_frame)
+    img_no = {}
+    for k, (n, line) in enumerate(refs, 1):
+        img_no[n] = k
+        out.append(f"Image {k} = {line}")
+    for j, n in enumerate(audio_names, 1):
+        lab = ms_label(g, n)
+        out.append(f"Audio {j} = {lab}'s approved voice ({re.sub(r'[(（].*', '', n).strip()}). Every {lab} line must use exactly this voice and timbre; do not reuse its words.")
+    out += ["", "SERIES LOOK", MS_SERIES_LOOK, "", "FORMAT & FRAMING", MS_FRAMING.format(ar=ar), "", "IDENTITY LOCK", MS_IDENTITY]
+    for n, c in (g.get("cast") or {}).items():
+        out.append(f"{c['label']} = Image {img_no.get(n, '?')}. FACE: {c['face'].strip().rstrip('.')}. WARDROBE (fixed for the whole clip): {c['wardrobe'].strip().rstrip('.')}.")
+    speakers = []
+    for s in g.get("shots") or []:
+        for d in s.get("dialogue") or []:
+            if d["speaker"] not in speakers:
+                speakers.append(d["speaker"])
+    out += ["", "VOICES"]
+    if speakers:
+        out.append(MS_VOICES)
+        for n in speakers:
+            v = ((g.get("cast") or {}).get(n) or {}).get("voice") or "natural voice"
+            out.append(f"{ms_label(g, n)}: {v.strip().rstrip('.')}.")
+    else:
+        out.append(MS_NO_VOICE)
+    out += ["", "PERFORMANCE", MS_PERFORMANCE]
+    if g.get("lighting"):
+        lt = g["lighting"].strip().rstrip(".") + "."
+        out += ["", "LIGHTING", lt if "same light" in lt.lower() else lt + " The same light in every shot."]
+    sp = " ".join(x.strip().rstrip(".") + "." for x in (g.get("location"), ) if x and x.strip())
+    if g.get("screen_direction"):
+        sp += (" " if sp else "") + "SCREEN DIRECTION (180-degree rule): " + g["screen_direction"].strip().rstrip(".") + \
+              ". The camera stays on one side of this line in every shot (180-degree rule), over-the-shoulder shots included."
+    if sp:
+        out += ["", "SPACE & BLOCKING", sp]
+    out += ["", "SHOTS"]
+    shots = g.get("shots") or []
+    hold = float(g.get("hold_end") or 0)
+    hold_txt = MS_HOLD.format(h=f"{hold:g}", s="" if hold == 1 else "s") if hold > 0 else ""
+    for i, s in enumerate(shots, 1):
+        pre = (MS_OPEN if not s.get("dialogue") and s["sec"] <= 2.5 else MS_BEAT) + " " if i == 1 else ""
+        cam = ", ".join(x.strip() for x in (s.get("size"), s.get("angle"), s.get("move"), s.get("lens")) if x and str(x).strip())
+        body = " ".join(str(x).strip().rstrip(".") + "." for x in (s.get("action"), s.get("expression")) if x and str(x).strip())
+        if s.get("props"):
+            body += f" {str(s['props']).strip().rstrip('.')}."
+        line = f"Shot {i} ({s['sec']:g} seconds) - {pre}" + (cam + ". " if cam else "") + body
+        dl = [f"{ms_label(g, d['speaker'])} ({(d.get('emotion') or 'natural').strip()}): \"{d['line'].strip()}\"" for d in s.get("dialogue") or []]
+        if i == len(shots) and hold_txt:
+            if dl:
+                dl[-1] += " " + hold_txt
+            else:
+                line += " " + hold_txt
+        out.append(line.strip())
+        out += dl
+    amb = (g.get("ambience") or "natural room tone").strip().rstrip(".")
+    if speakers:
+        vs = " ".join(f"{ms_label(g, n)} speaks in exactly the voice of Audio {audio_names.index(n) + 1}." for n in speakers if n in audio_names)
+        audio = f"Native audio: {amb}, no music. Korean dialogue with natural lip sync, only the characters named above. " + (vs + " " if vs else "") + MS_NOMUSIC
+    else:
+        audio = f"Native audio: {amb}, no music. No dialogue: nobody speaks. " + MS_NOMUSIC
+    out += ["", "AUDIO", audio]
+    extra = " ".join(r.strip().rstrip(".") + "." for r in (g.get("rules_extra") or []) if isinstance(r, str) and r.strip())
+    rt = "" if any("slow motion" in str(s.get("move") or "") + str(s.get("action") or "") for s in shots) else " " + MS_REALTIME
+    out += ["", "RULES", (extra + " " if extra else "") + MS_RULES + rt]
+    total = sum(s["sec"] for s in shots)
+    out += ["", f"Total: {total:g}s / {len(shots)} shots / {ar}"]
+    return "\n".join(out)
+
+
+def ms_speakers(g):
+    seen = []
+    for s in g.get("shots") or []:
+        for d in s.get("dialogue") or []:
+            if d.get("speaker") and d["speaker"] not in seen:
+                seen.append(d["speaker"])
+    return seen
+
+
+@task("director")
+def t_director_dispatch(t):
+    """감독 일: 새 방식(멀티샷 생성 리스트·샷 리스트)이 기본. 컷 하나 보완·앞뒤 연결 점검은 그 컷의 방식대로."""
+    p = t.get("payload") or {}
+    if p.get("cut_id"):
+        cut = rpc("agent_get_cut", p_token=TOKEN, p_id=p["cut_id"]) or {}
+        if is_ms(cut):
+            return ms_revise(t, cut)
+        return t_director(t)
+    if not p.get("edge_check") and not p.get("legacy"):
+        ctx0 = rpc("agent_context", p_token=TOKEN, p_episode=t["episode_id"], p_version=p.get("script_version_id"))
+        if ms_method(ctx0):
+            return ms_director(t, ctx0)
+    return t_director(t)
+
+
+def ms_system(ctx):
+    return MS_DIRECTOR_SYS + role_lessons_block(series_lessons((ctx.get("series") or {}).get("id")), "감독") + f"""
+
+[시리즈 바이블 — 참고 자료 이름은 여기 이름 그대로. 인물 얼굴·체형은 영어 묘사를 따른다]
+{bible_text(ctx, 150)}"""
+
+
+def ms_cut_from(ctx, epno, no, gi, head, g):
+    fixes = ms_lint(ctx, g)
+    if not g["shots"]:
+        return None, fixes
+    spk = ms_speakers(g)[:3]
+    prev = bool(g.get("connect_prev"))
+    prompt = ms_prompt(ctx, g, spk, prev_frame=prev)
+    secs = sum(s["sec"] for s in g["shots"])
+    seconds = max(4, min(30, int(math.ceil(secs))))
+    usd = est_cut_usd(ctx, seconds, g["references"])
+    dlg = "\n".join(f"{d['speaker']}: {d['line']}" for s in g["shots"] for d in s.get("dialogue") or [])
+    ref_order = [f"{i}) {n}" for i, (n, _) in enumerate(ms_ref_lines(ctx, g, prev), 1) if n != "__prev__"] + \
+                ([f"{len(g['references']) + 1}) 앞 생성 마지막 프레임"] if prev else []) + [f"오디오) {n} 승인 목소리" for n in spk]
+    return {"cut_no": gi, "code": f"E{epno:02d}-S{no:02d}-G{gi:02d}", "scene_heading": head or g.get("title"), "seconds": seconds,
+            "summary": g.get("title") or "", "dialogue": dlg, "emotion": "", "prompt": prompt,
+            "reference_names": g["references"], "camera": f"{len(g['shots'])} shots", "director_note": g.get("checkpoint") or "",
+            "resolution": setting(ctx, "generation", "resolution", "480p"), "est_usd": usd,
+            "voice_lines": [{"speaker": d["speaker"], "text": d["line"], "direction": d.get("emotion") or "", "tags": ""}
+                            for s in g["shots"] for d in s.get("dialogue") or []],
+            "continue_prev": False,
+            "staging": {"method": "multishot", "title": g.get("title") or "", "shots": g["shots"], "cast": g["cast"], "ref_notes": g["ref_notes"],
+                        "references": g["references"], "voices": spk, "location": g.get("location") or "", "screen_direction": g.get("screen_direction") or "",
+                        "lighting": g.get("lighting") or "", "ambience": g.get("ambience") or "", "rules_extra": g.get("rules_extra") or [],
+                        "hold_end": g.get("hold_end"), "connect_prev": prev, "narration_slot": g.get("narration_slot") or "",
+                        "checkpoint": g.get("checkpoint") or "", "ref_order": ref_order, "lint": fixes, "secs": secs,
+                        "first_frame": "없음", "connect": "앞 생성 마지막 프레임에서 이어짐" if prev else "단독 생성",
+                        "auto_prompt": hashlib.sha1(prompt.encode()).hexdigest()[:16]}}, fixes
+
+
+def ms_director(t, ctx):
+    ep, p = t["episode_id"], t.get("payload") or {}
+    script = ctx.get("script")
+    if not script:
+        raise RuntimeError("확정된 대본이 없습니다. 대본 탭에서 정리본을 확정해 주세요")
+    e = ctx.get("episode") or {}
+    epno = int(e.get("number") or 0)
+    dmodel = setting(ctx, "generation", "claude_director", "claude-opus-5-5")
+    all_sc = split_scenes(script["content"])
+    want = set(int(x) for x in (p.get("scenes") or []))
+    todo = [s for s in all_sc if (not want or s[0] in want) and s[0]]
+    if not todo:
+        raise RuntimeError(f"{epno}화 확정 대본에서 설계할 씬을 찾지 못했습니다(요청 {sorted(want) or '전체'})")
+    heads = "\n".join(h for _, h, _ in all_sc if h)
+    system = ms_system(ctx)
+    saved, notes_all, prev_tail, total_usd = 0, [], "", 0.0
+    for no, head, body in todo:
+        i0 = next((i for i, s in enumerate(all_sc) if s[0] == no), 0)
+        prev = all_sc[i0 - 1][2][-2500:] if i0 > 0 else ""
+        if not prev_tail and i0 > 0:   # 앞 씬이 이미 설계돼 있으면 그 마지막 생성의 마지막 샷
+            pcs = [c for c in rpc("agent_list_cuts", p_token=TOKEN, p_episode=ep, p_scene=all_sc[i0 - 1][0]) or [] if is_ms(c)]
+            if pcs:
+                lc = sorted(pcs, key=lambda c: c["cut_no"])[-1]
+                ls = ((lc.get("staging") or {}).get("shots") or [{}])[-1]
+                prev_tail = f"{lc['code']} 마지막 샷: {ls.get('size')} · {ls.get('action')} / 축: {(lc.get('staging') or {}).get('screen_direction') or ''}"[:600]
+        user = f"""{epno}화 「{e.get('title') or ''}」 S#{no}을 생성 리스트·샷 리스트로 설계해 주세요.
+
+[대표 연출 메모 — 필수는 반드시 반영]
+{notes_text(ctx)}
+
+[직전 화가 끝났을 때 상태]
+{continuity_text(ctx)}
+
+[이 화 씬 목록]
+{heads or '-'}
+{('[바로 앞 씬 끝부분(흐름 참고, 설계하지 말 것)]' + chr(10) + prev + chr(10)) if prev else ''}{('[바로 앞 생성의 마지막 샷(같은 장소로 이어지면 그 자세·축에서)]' + chr(10) + prev_tail + chr(10)) if prev_tail else ''}
+[설계할 대본 S#{no}]
+{body}"""
+        progress(f"{epno}화 S#{no} 생성 리스트·샷 리스트 설계 중")
+        gens = []
+        for attempt in range(2):
+            text, _ = claude(dmodel, system, user + ("\n\n[중요] 지난 답 형식이 깨졌다. <json>{\"generations\": [...]}</json> 하나만." if attempt else ""),
+                             max_tokens=16000, stage="director", episode_id=ep, scene_no=no, note=f"{epno}화 S#{no} 생성 리스트·샷 리스트")
+            d = safe_json(text)
+            gens = [g for g in (d.get("generations") or []) if isinstance(g, dict) and g.get("shots")]
+            if gens:
+                break
+        if not gens:
+            notes_all.append(f"S#{no}: 감독 답이 형식에 맞지 않아 설계 못 함")
+            continue
+        cuts = []
+        for gi, g in enumerate(gens, 1):
+            c, fixes = ms_cut_from(ctx, epno, no, gi, head, g)
+            if not c:
+                continue
+            cuts.append(c)
+            total_usd += c["est_usd"] or 0
+            if fixes:
+                notes_all.append(f"{c['code']}: " + ", ".join(fixes))
+            last = g["shots"][-1]
+            prev_tail = f"{c['code']} 마지막 샷: {last.get('size')} · {last.get('action')} / 축: {g.get('screen_direction') or ''}"[:600]
+        guard_mine()
+        saved += rpc("agent_save_cuts", p_token=TOKEN, p_episode=ep, p_version=script["id"], p_scene=no, p_cuts=cuts) or 0
+        for c in rpc("agent_list_cuts", p_token=TOKEN, p_episode=ep, p_scene=no) or []:   # 첫 프레임이 없는 방식: 바로 '준비됨'
+            if is_ms(c) and c.get("prep_status") in ("none", None, "failed", "fix"):
+                rpc("agent_update_cut", p_token=TOKEN, p_id=c["id"], p={"prep_status": "ready"})
+    notify(f"{epno}화 생성 리스트·샷 리스트 완료", f"씬 {len(todo)}개 · 생성 {saved}개 · 예상 ${total_usd:.2f}\n제작 탭에서 생성 리스트·샷 리스트를 보고 생성 승인을 눌러 주세요"
+           + ("\n" + "\n".join(notes_all[:6]) if notes_all else ""))
+    return f"씬 {len(todo)}개 · 생성 {saved}개 설계(생성 리스트·샷 리스트) · 예상 ${total_usd:.2f}" + (" · " + " / ".join(notes_all[:4]) if notes_all else "")
+
+
+def ms_revise(t, cut):
+    """생성 하나 보완(대표 '보완해서 다시 만들기'): 지금 샷 리스트 + 대표 요청 → 감독이 그 생성만 다시 설계(v2)."""
+    ep = cut["episode_id"]
+    ctx = rpc("agent_context", p_token=TOKEN, p_episode=ep, p_version=cut.get("script_version_id"))
+    e = ctx.get("episode") or {}
+    epno = int(e.get("number") or 0)
+    st = cut.get("staging") or {}
+    cur = {k: st.get(k) for k in ("title", "references", "cast", "ref_notes", "location", "screen_direction", "lighting", "connect_prev", "ambience",
+                                  "rules_extra", "shots", "hold_end", "narration_slot", "checkpoint")}
+    body = next((b for n, _, b in split_scenes((ctx.get("script") or {}).get("content") or "") if n == cut["scene_no"]), "")
+    user = f"""{epno}화 {cut['code']} 생성을 대표 요청대로 고쳐 다시 설계한다(v2). 같은 대사·같은 장면 범위, 요청한 것만 바꾸고 나머지는 지금 설계를 지킨다.
+[대표 요청 — 최우선]
+{cut.get('fix_request') or '(없음: 지금 설계를 더 좋게)'}
+
+[지금 생성 설계(JSON)]
+{json.dumps(cur, ensure_ascii=False)[:9000]}
+
+[이 씬 대본]
+{body[:5000]}
+
+답은 생성 하나만: <json>{{"generations": [{{...}}]}}</json>"""
+    dmodel = setting(ctx, "generation", "claude_director", "claude-opus-5-5")
+    text, _ = claude(dmodel, ms_system(ctx), user, max_tokens=12000, stage="director", episode_id=ep, scene_no=cut["scene_no"], cut_code=cut.get("code"),
+                     note=f"{cut.get('code')} 생성 보완")
+    g = next((x for x in (safe_json(text).get("generations") or []) if isinstance(x, dict) and x.get("shots")), None)
+    if not g:
+        raise RuntimeError("감독 보완 답이 형식에 맞지 않았습니다. 다시 시도해 주세요")
+    c, fixes = ms_cut_from(ctx, epno, cut["scene_no"], cut["cut_no"], cut.get("scene_heading"), g)
+    if not c:
+        raise RuntimeError("감독 보완 결과에 샷이 없습니다")
+    approved = owner_approved(cut["id"])
+    rpc("agent_update_cut", p_token=TOKEN, p_id=cut["id"], p={
+        "prompt": c["prompt"], "staging": {**c["staging"], "version": int(st.get("version") or 1) + 1, "fixed_by": cut.get("fix_request") or ""},
+        "director_note": c["director_note"], "reference_names": c["reference_names"], "est_usd": c["est_usd"], "clear_fix": True,
+        "seconds": c["seconds"], "dialogue": c["dialogue"], "summary": c["summary"], "voice_lines": c["voice_lines"], "prep_status": "ready",
+        **({} if approved else {"status": "designed"})})
+    return f"{cut['code']} 보완(v{int(st.get('version') or 1) + 1}) · {c['seconds']}초 · 샷 {len(g['shots'])}개" + (" · " + ", ".join(fixes) if fixes else "")
+
+
+_MS_VOICE = {}
+
+
+def ms_voice_ref(ctx, ep, name):
+    """말하는 인물의 승인 목소리 → 참고 소리(8초 이하). 바이블에 저장된 영상 속 목소리 파일, 없으면 ElevenLabs 목소리로 짧은 샘플."""
+    info = rpc("agent_voice_of", p_token=TOKEN, p_episode=ep, p_name=name) or {}
+    vp, vid = info.get("voice_path") or "", info.get("voice_id") or ""
+    key = vp or vid
+    if not key:
+        return None
+    if key in _MS_VOICE:
+        return storage_signed_url("takes", _MS_VOICE[key], 7200)
+    work = os.path.join(HOME, "work", f"mv_{uuid.uuid4().hex[:6]}")
+    os.makedirs(work, exist_ok=True)
+    try:
+        src = os.path.join(work, "src")
+        if vp:
+            bucket, path = ("takes", vp[6:]) if vp.startswith("takes:") else ("bible", vp)
+            fetch_to(storage_signed_url(bucket, path, 900), src)
+        else:
+            with open(src, "wb") as f:
+                f.write(tts_line(vid, "안녕하세요. 오늘은 정말 긴 하루였어요. 그래도 끝까지 해 볼게요. 고마워요, 진심으로요.", "", "eleven_multilingual_v2"))
+        out = os.path.join(work, "v.mp3")
+        ff("-i", src, "-vn", "-t", "8", "-ac", "1", "-ar", "44100", "-b:a", "128k", out)
+        if media_secs(out) < 1.9:
+            return None
+        sid = ((ctx.get("series") or {}).get("id")) or "series"
+        pth = storage_upload(f"{sid}/voice_ref/{hashlib.sha1(key.encode()).hexdigest()[:12]}.mp3", out, "audio/mpeg")
+        _MS_VOICE[key] = pth
+        return storage_signed_url("takes", pth, 7200)
+    except Exception as ex:
+        log(f"{name} 목소리 참고 소리 실패(목소리 참고 없이 진행): {ex}")
+        return None
+    finally:
+        shutil.rmtree(work, ignore_errors=True)
+
+
+def ms_body(t, ctx, cut, gen, res):
+    """멀티샷 생성 요청 → (body, 참고 사진 주소들). 레퍼런스 업로드 순서 그대로 Image 1..n, 말하는 인물 목소리 Audio 1..n."""
+    st = cut.get("staging") or {}
+    ep = cut["episode_id"]
+    g = {k: st.get(k) for k in ("references", "cast", "ref_notes", "shots", "location", "screen_direction", "lighting", "ambience", "rules_extra", "hold_end")}
+    g["references"] = list(st.get("references") or cut.get("reference_names") or [])
+    imgs, missing, kept, textonly = [], [], [], []
+    for n in g["references"]:
+        b = bible_entry(ctx, n) or {}
+        pths = b.get("images") or []
+        if not pths and b.get("same_as"):
+            pths = (bible_entry(ctx, b["same_as"]) or {}).get("images") or []
+        if not pths:
+            if b.get("category") == "character":
+                missing.append(n)
+            else:   # 사진 없는 장소·소품은 참고 사진에서 빼고 글(장소·소품 묘사)로만
+                textonly.append(n)
+            continue
+        kept.append(n)
+        imgs.append(storage_signed_url("bible", pths[0], 7200))
+    g["references"] = kept
+    if textonly:
+        extra = "; ".join(f"{n}: {(g.get('ref_notes') or {}).get(n) or ((bible_entry(ctx, n) or {}).get('prompt_en') or '')[:200]}" for n in textonly)
+        g["location"] = ((g.get("location") or "").rstrip(". ") + ". Also in the scene (no reference image): " + extra).strip(". ")
+    if missing:
+        raise RuntimeError(f"{cut['code']}: 바이블 사진이 없는 참고 항목({', '.join(missing)}). 바이블에서 사진을 만든 뒤 다시 승인해 주세요")
+    prev_url = None
+    if st.get("connect_prev"):
+        allc = sorted([x for x in rpc("agent_list_cuts", p_token=TOKEN, p_episode=ep, p_scene=None) or [] if x.get("status") != "cancelled"],
+                      key=lambda x: (x["scene_no"], x["cut_no"]))
+        i = next((j for j, x in enumerate(allc) if x["id"] == cut["id"]), 0)
+        pc = allc[i - 1] if i > 0 else None
+        if pc and not pc.get("best_take_id") and pc.get("status") in ("approved", "generating", "reviewing") and waited(t) < 40 * 60:
+            raise Retry(300, f"앞 생성 {pc.get('code')}이 끝나면 그 마지막 프레임에서 이어 시작합니다")
+        if pc and pc.get("best_take_id"):
+            ptk = rpc("agent_get_take", p_token=TOKEN, p_id=pc["best_take_id"])
+            src = take_source(pc["best_take_id"], ptk)
+            lastjpg = os.path.join(HOME, "work", f"mslast_{pc['id']}.jpg")
+            ff("-sseof", "-0.1", "-i", src, "-frames:v", "1", "-q:v", "2", lastjpg)
+            sid = ((ctx.get("series") or {}).get("id")) or "series"
+            pth = storage_upload(f"{sid}/chain/{pc['id']}_{uuid.uuid4().hex[:6]}.jpg", lastjpg, "image/jpeg")
+            prev_url = storage_signed_url("takes", pth, 7200)
+    names, auds = [], []
+    for n in (st.get("voices") or [])[:3]:
+        u = ms_voice_ref(ctx, ep, n)
+        if u:
+            names.append(n)
+            auds.append(u)
+    cur = cut.get("prompt") or ""
+    owner_edit = bool(cur) and st.get("auto_prompt") and hashlib.sha1(cur.encode()).hexdigest()[:16] != st.get("auto_prompt")
+    if owner_edit or not g.get("shots"):   # 대표가 영문 프롬프트를 직접 고쳤으면 그대로(참고 사진·목소리만 붙임)
+        prompt = cur
+        progress(f"{cut['code']} 대표가 고친 영문 프롬프트 그대로 생성")
+    else:
+        prompt = ms_prompt(ctx, g, names, prev_frame=bool(prev_url))
+        if prompt != cur:   # 실제로 들어간 프롬프트(목소리·앞 프레임 반영)를 남긴다 — 생성 리스트의 '영문 프롬프트'
+            try:
+                rpc("agent_update_cut", p_token=TOKEN, p_id=cut["id"], p={"prompt": prompt, "staging": {**st, "auto_prompt": hashlib.sha1(prompt.encode()).hexdigest()[:16]}})
+            except Exception as ex:
+                log(f"프롬프트 기록 실패: {ex}")
+    urls = imgs[:8] + ([prev_url] if prev_url else [])
+    body = {"prompt": prompt, "duration": max(4, min(30, int(cut["seconds"]))), "resolution": res, "generate_audio": True,
+            "aspect_ratio": gen.get("aspect_ratio", "9:16"), "image_urls": urls}
+    if auds:
+        body["audio_urls"] = auds
+    progress(f"{cut['code']} 참고 사진 {len(urls)}장 · 목소리 {len(auds)}개 · {body['duration']}초 · 샷 {len(g.get('shots') or [])}개")
+    return body, urls
+
 
 
 VIDEO_REVIEW_RULES = """[영상감수자 — 영상을 만들기 전에 컷 설계(프롬프트)를 본다. 영상 생성 모델에서 의도대로 나오게 하는 것이 책임이다]
@@ -13178,6 +13780,7 @@ async function renderProduction(ep, quietRefresh = false) {
         <div class="tres ${t.status === 'failed' ? 'bad' : ''}">${esc(res)}</div>
         ${(t.progress_log || []).length ? `<details class="tlog"><summary>과정 기록 ${t.progress_log.length}줄${t.started_at && t.finished_at ? ` · ${Math.max(1, Math.round((new Date(t.finished_at) - new Date(t.started_at)) / 1000))}초 걸림` : ''}</summary>${t.progress_log.map(l => `<div><span class="quiet">${esc(new Date(l.at).toLocaleTimeString('ko-KR', { hour12: false }))}</span> ${esc(l.text)}</div>`).join('')}</details>` : ''}</div>`; }).join('')}</details>`; })()}
 
+  ${sceneNos.length ? msLists(ep, sceneNos, scenes, takes, urls, rate) : ''}
   ${sceneNos.length ? flowView(ep, sceneNos, scenes, scText, scInfo, rate, pkgs, takes, urls)
     : `<div class="card quiet">${confirmed ? '확정 대본에서 씬(S#)을 찾지 못했습니다. 대본 탭에서 씬 머리(S#1 | …)를 확인하세요.' : '대본을 확정하면 여기 왼쪽에 대본, 오른쪽에 씬별 컷(대사·장면·느낌·구도·조명·연출)이 나옵니다.'}</div>`}
   `;
@@ -13388,7 +13991,7 @@ function flowView(ep, sceneNos, scenes, scText, scInfo, rate, pkgs = [], takes =
         const shb = sh ? `<span class="shotb${cov ? ' cover' : ''}" title="${cov ? '덮는 쇼트: 주 화면의 소리는 그대로 두고 이 구간 동안 화면만 이 쇼트로 바뀝니다(대사 없음)' : '주 화면: 이 쇼트의 소리(대사·현장음)가 끊기지 않고 흐릅니다'}">${SHOT_ICON[sh.kind] || (cov ? '🔁' : '🎬')} ${esc(sh.kind || '')}${sh.speaker && !cov ? ' · ' + esc(sh.speaker) : ''}${cov ? ` · C${c._host ? c._host.cut_no : '?'} 위 ${(+sh.at || 0).toFixed(1)}~${((+sh.at || 0) + (+sh.len || 2)).toFixed(1)}초 덮기` : ''}</span>` : '';
         const nar = (sh?.narration || []).map(n => `🗣 ${n.speaker ? esc(n.speaker) + ': ' : ''}${esc(n.text)} <span class="quiet">(${n.path ? '목소리 준비됨' : n.error ? '⚠ ' + esc(n.error.slice(0, 80)) : '장면 준비 때 만듦'})</span>`).join('<br>');
         return `${ci && !cov ? flowConn(cs[ci - 1], c, 'inl') : ''}<div class="cut fcut${cov ? ' cover' : ''}" data-fcut="${c.id}">
-          <div class="fh"><b>C${c.cut_no}</b>${shb}<span class="tm">${fmtMS(at[c.id][0])}–${fmtMS(at[c.id][1])} · ${c.seconds}초</span>${pill(l, k)}
+          <div class="fh"><b>${c.staging?.method === 'multishot' ? 'G' + String(c.cut_no).padStart(2, '0') : 'C' + c.cut_no}</b>${shb}<span class="tm">${fmtMS(at[c.id][0])}–${fmtMS(at[c.id][1])} · ${c.seconds}초</span>${pill(l, k)}
             ${c.continue_prev ? '<span class="quiet" title="앞 컷 마지막 장면에서 이어 시작">↪ 앞 컷에서 이어짐</span>' : ''}${w.length ? pill('확인 ' + w.length, 'warn') : ''}</div>
           <dl>${dl ? fld('대사', dl) : '<dt>대사</dt><dd class="none">대사 없음</dd>'}${nar ? `<dt>내레이션</dt><dd>${nar}</dd>` : ''}${sh?.song ? `<dt>노래</dt><dd>🎵 곡의 ${(+sh.song.from).toFixed(1)}~${(+sh.song.to).toFixed(1)}초 구간에 입을 맞춰 부름</dd>` : ''}${fld('장면', c.summary)}${fld('느낌', c.emotion)}${fld('구도', st.composition || c.camera)}${fld('조명', st.lighting)}${fld('연출', st.blocking)}${fld('연결', st.connect || (c.continue_prev ? '앞 컷 마지막 장면에서 이어 시작' : ''))}</dl>
           ${w.length ? `<div class="fw">${w.map(esc).join('<br>')}</div>` : ''}
@@ -13414,6 +14017,48 @@ function flowView(ep, sceneNos, scenes, scText, scInfo, rate, pkgs = [], takes =
     <div class="pflow" style="margin-top:10px"><div class="pscript" id="pScript">${left}</div><div class="pcuts">${right}</div></div>
   </div>`;
 }
+
+// 새 방식(대표 결정 12/3, 다른 제작자 방식 그대로): 생성 리스트 · 샷 리스트 — 그 제작자의 엑셀과 같은 칸
+function msLists(ep, sceneNos, scenes, takes, urls, rate) {
+  const gens = sceneNos.flatMap(no => (scenes[no] || []).slice().sort((a, b) => a.cut_no - b.cut_no)).filter(c => c.staging?.method === 'multishot');
+  if (!gens.length) return '';
+  const tab = S.msTab || 'gen';
+  const vid = c => { const ts = takes.filter(x => x.cut_id === c.id); const sh = ts.find(x => x.id === c.best_take_id && urls[x.files?.preview]) || ts.filter(x => urls[x.files?.preview]).at(-1);
+    return sh ? `<button class="btn small primary" data-vplay="${esc(urls[sh.files.preview])}" data-vposter="${esc(urls[sh.files?.poster] || '')}" data-vtitle="${esc(c.code + ' · ' + c.seconds + '초' + (sh.take_no ? ' · v' + sh.take_no : ''))}">▶ 영상</button>` : ''; };
+  const acts = c => `${vid(c)}${['designed', 'failed', 'hold'].includes(c.status) ? `<button class="btn small" data-approve="${c.id}">🎬 생성 · ${usdKrw(c.est_usd, rate)}</button>` : ''}
+    ${['generating', 'approved'].includes(c.status) ? `<span class="quiet"><span class="spin"></span> ${c.status === 'generating' ? '생성 중' : '대기'}</span>` : ''}
+    ${['designed', 'failed', 'passed', 'hold'].includes(c.status) ? `<button class="btn small" data-fix="${c.id}" title="이 생성을 대표 요청대로 감독이 다시 설계(v2)하고 다시 만듭니다">✏️ 보완</button>` : ''}`;
+  const tot = gens.reduce((s, c) => s + (c.seconds || 0), 0), nShots = gens.reduce((s, c) => s + (c.staging?.shots || []).length, 0);
+  const genRows = gens.map(c => { const st = c.staging || {}; const [l, k] = CUT_STATUS[c.status] || [c.status, ''];
+    return `<tr data-fcut="${c.id}"><td><b>${esc(c.code)}</b>${st.version > 1 ? `<div class="quiet">v${st.version}</div>` : ''}</td><td>${esc(st.title || c.summary || '')}</td><td>${(+st.secs || c.seconds).toFixed(1).replace(/\.0$/, '')}</td>
+      <td><details><summary class="quiet">영문 프롬프트 ${(c.prompt || '').length.toLocaleString()}자</summary><pre class="doc" style="max-height:340px;font-size:12px;white-space:pre-wrap">${esc(c.prompt || '')}</pre>
+        <button class="btn small" data-mscopy="${c.id}">복사</button></details></td>
+      <td style="white-space:pre-line">${esc((st.ref_order || (c.reference_names || []).map((n, i) => `${i + 1}) ${n}`)).join('\n'))}</td>
+      <td>${esc(st.first_frame || '없음')}</td><td>${esc(st.connect || '단독 생성')}</td><td>${esc(st.narration_slot || '없음')}</td>
+      <td style="min-width:180px">${esc(st.checkpoint || c.director_note || '')}${(st.lint || []).length ? `<div class="quiet">자동 보정: ${esc(st.lint.join(', '))}</div>` : ''}</td>
+      <td>${pill(l, k)}</td><td><div class="row" style="gap:4px;flex-wrap:wrap">${acts(c)}</div></td></tr>`; }).join('');
+  const lab = (c, n) => (c.staging?.cast?.[n]?.label) || n;
+  const shotRows = gens.flatMap(c => (c.staging?.shots || []).map((s, i) => `<tr data-fcut="${c.id}"><td>${i ? '' : `<b>${esc(c.code)}</b>`}</td><td>${i + 1}</td><td>${(+s.sec).toFixed(1).replace(/\.0$/, '')}</td>
+      <td>${esc([s.size, s.angle, s.move, s.lens].filter(Boolean).join(' · '))}</td><td>${esc(s.action || '')}</td><td>${esc(s.expression || '')}</td><td>${esc(s.props || '')}</td>
+      <td>${(s.dialogue || []).map(d => `<div><b>${esc(d.speaker)}</b>${d.emotion ? ` <span class="quiet">(${esc(d.emotion)})</span>` : ''}: ${esc(d.line)}</div>`).join('')}</td><td>${esc(s.sound || '')}</td></tr>`)).join('');
+  return `<div class="card mslists">
+    <div class="row"><h3 style="margin:0">${ep.number}화 생성 리스트 · 샷 리스트</h3><span class="quiet">생성 ${gens.length}개 · 샷 ${nShots}개 · ${fmtMS(tot)}</span>
+      <span class="seg" style="margin-left:8px"><button data-mstab="gen" class="${tab === 'gen' ? 'on' : ''}">생성 리스트</button><button data-mstab="shot" class="${tab === 'shot' ? 'on' : ''}">샷 리스트</button></span>
+      <span class="quiet" style="margin-left:auto;font-size:12.5px">생성 1개 = Seedance 한 번(첫 프레임 없이 인물 시트·장소·소품 사진 + 승인 목소리 참고) · 고치려면 ✏️ 보완(감독이 v2로 다시 설계)</span></div>
+    <div class="mstab" data-mspane="gen" style="${tab === 'gen' ? '' : 'display:none'};overflow:auto;margin-top:8px"><table class="mstable">
+      <tr><th>생성 ID</th><th>씬</th><th>길이(초)</th><th>영문 프롬프트</th><th>레퍼런스 업로드 순서</th><th>첫 프레임</th><th>연결 방식</th><th>내레이션 자리(후반)</th><th>체크포인트</th><th>상태</th><th>영상</th></tr>${genRows}</table></div>
+    <div class="mstab" data-mspane="shot" style="${tab === 'shot' ? '' : 'display:none'};overflow:auto;margin-top:8px"><table class="mstable">
+      <tr><th>생성 ID</th><th>샷</th><th>초</th><th>샷 크기 · 카메라 · 렌즈</th><th>행동 · 동선</th><th>표정 변화</th><th>소품</th><th>대사</th><th>사운드</th></tr>${shotRows}</table></div>
+  </div>`;
+}
+document.addEventListener('click', ev => {
+  const tb = ev.target.closest('[data-mstab]');
+  if (tb) { S.msTab = tb.dataset.mstab; const card = tb.closest('.mslists');
+    card.querySelectorAll('[data-mstab]').forEach(b => b.classList.toggle('on', b === tb));
+    card.querySelectorAll('[data-mspane]').forEach(p => { p.style.display = p.dataset.mspane === S.msTab ? '' : 'none'; }); return; }
+  const cp = ev.target.closest('[data-mscopy]');
+  if (cp) { const pre = cp.closest('details')?.querySelector('pre'); if (pre) navigator.clipboard.writeText(pre.textContent).then(() => toast('영문 프롬프트를 복사했습니다')); }
+});
 // 대표 결정(11/30): 모든 화의 기본 = 쇼트 방식(EP02식). 컷 방식은 shot_mode.cut_episodes에 넣은 화만(default:false면 예전처럼 episodes만 쇼트)
 function isShotEp(id) {
   const c = S.shotCfg || {};
@@ -14235,7 +14880,7 @@ function bindProduction(ep, ctx) {
   // 보완해서 다시 만들기: 컷 아래에 프롬프트(고칠 수 있음) + 보완 내용 → 감독이 반영해 바로 다시 생성, 또는 고친 프롬프트로 바로 생성, 또는 보완만
   pane.querySelectorAll('[data-fix]').forEach(b => b.onclick = () => {
     const c = ctx.cuts.find(x => x.id === b.dataset.fix);
-    const card = b.closest('.cut'); if (!card) return;
+    const card = b.closest('.cut') || b.closest('td'); if (!card) return;
     const old = card.querySelector('.fixbox'); if (old) { old.remove(); return; }
     const auto = ['video', 'voice', 'emotion'].map(m => c.reviews?.['after_' + m]).filter(r => r && r.verdict !== 'pass' && r.fix).map(r => r.fix).join(' / ');
     const box = document.createElement('div'); box.className = 'fixbox';
