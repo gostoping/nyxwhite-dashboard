@@ -10,7 +10,7 @@ Supabase(중앙 기록 창고)만 바라보고 일합니다.
   새 버전이 시작에 계속 실패하면 이전 버전으로 되돌립니다.
 표준 라이브러리만 씁니다. 설정은 같은 폴더의 config.json(설치할 때 자동 생성)에 있습니다.
 """
-VERSION = "1.59.1"
+VERSION = "1.59.2"
 
 import base64
 import glob
@@ -6527,6 +6527,7 @@ MS_DIRECTOR_SYS = """너는 한국 실사 숏폼 드라마의 제작감독이다
 - references: 바이블 이름 그대로, 순서 = 나오는 인물(그 시점 모습 단계 이름, 예 '린 A1') → 중요 소품 → 장소. 최대 8개. 화면에 나오는 사람만.
   인물은 반드시 넣는다. 소품·장소는 바이블에 '(사진 있음)'인 것만 넣고, 사진 없는 소품·장소는 location·props 글로 묘사한다.
 - 대사 speaker는 references에 넣은 그 인물의 이름 그대로(예: references에 '린 H'면 speaker도 '린 H').
+  화면에 안 나오는 목소리(전화·방송·문밖 등)는 off_screen: true(그 사람은 references에 넣지 않고 cast에 label·voice만).
 - cast: references의 인물마다 {"label": 영어 대문자 호칭(같은 사람은 단계가 달라도 같은 호칭), "face": 바이블 영어 묘사에서 변하지 않는 얼굴·머리·체형만(나이·국적 인상·얼굴형·눈썹 모양·눈·코·입·점·머리 모양·키·체형) 60단어 이내 — 장면 지시(얼굴을 안 보인다 등)는 넣지 않고 rules_extra에,
   "wardrobe": 이 생성의 옷(바이블과 다르면 "WARDROBE OVERRIDE (only face and hair come from the sheet): ..."), "voice": 목소리 묘사(나이·톤·말투, 영어 한 줄)}.
 - ref_notes: 인물이 아닌 참고(소품·장소)마다 영어 짧은 묘사(눈에 보이는 것만).
@@ -6541,7 +6542,7 @@ MS_DIRECTOR_SYS = """너는 한국 실사 숏폼 드라마의 제작감독이다
  "cast": {"린 A1": {"label": "RIN", "face": "", "wardrobe": "", "voice": ""}}, "ref_notes": {"오디션장": ""},
  "location": "", "screen_direction": "", "lighting": "", "connect_prev": false, "ambience": "", "rules_extra": [],
  "shots": [{"sec": 2, "size": "Wide", "angle": "eye level", "move": "static", "lens": "35mm", "action": "", "expression": "", "props": "",
-            "dialogue": [{"speaker": "바이블 이름", "emotion": "영어 한두 단어", "line": "대사 원문"}], "sound": ""}],
+            "dialogue": [{"speaker": "바이블 이름", "emotion": "영어 한두 단어", "line": "대사 원문", "off_screen": false}], "sound": ""}],
  "hold_end": 1, "narration_slot": "", "checkpoint": ""}]}</json>"""
 
 
@@ -6649,7 +6650,10 @@ def ms_lint(ctx, g):
     for s in shots:   # 말하는 인물이 참고에 없으면 넣는다(화면에 나오는 사람)
         for d in s["dialogue"]:
             b = bible_entry(ctx, d["speaker"])
-            if b and b.get("category") == "character" and b["name"] not in seen and not re.search(r"off.?screen|\(E\)|V\.?O", d.get("emotion") or "", re.I):
+            if d.get("off_screen") or re.search(r"off.?screen|\(E\)|\bV\.O\.?|\bvoice.?over\b", d.get("emotion") or "", re.I):
+                d["off_screen"] = True
+                continue
+            if b and b.get("category") == "character" and b["name"] not in seen:
                 seen.add(b["name"])
                 refs.insert(sum(1 for r in refs if (bible_entry(ctx, r) or {}).get("category") == "character"), b["name"])
                 notes.append(f"말하는 인물 '{b['name']}' 참고에 추가")
@@ -6671,6 +6675,15 @@ def ms_lint(ctx, g):
         face = " ".join(x for x in re.split(r"(?<=\.)\s+", face) if not re.search(r"\b(in this (scene|clip|generation|shot)|never (her|his) (full )?face|only (her|his) back|single photorealistic|not a collage|one frame|character sheet)\b", x, re.I))
         cast[n] = {"label": lab, "face": face[:520],
                    "wardrobe": str(c.get("wardrobe") or "as in the sheet")[:500], "voice": str(c.get("voice") or "")[:200]}
+    for s in shots:   # 화면 밖 목소리(E): 사진 없이 호칭·목소리만
+        for d in s["dialogue"]:
+            n = d["speaker"]
+            if n in cast:
+                continue
+            b = bible_entry(ctx, n) or {}
+            c = cast_in.get(n) or {}
+            lab = re.sub(r"[^A-Z0-9 \-]", "", str(c.get("label") or "").upper()).strip() or romanize(b.get("same_as") or b.get("name") or n)
+            cast[n] = {"label": lab, "face": "", "wardrobe": "", "voice": str(c.get("voice") or "")[:200], "off_screen": True}
     g["cast"] = cast
     g["ref_notes"] = {k: str(v)[:300] for k, v in (g.get("ref_notes") or {}).items()}
     # 영어 칸 안의 한글 인물 이름 → 영어 호칭(Seedance가 Image 번호의 인물과 연결하게)
@@ -6734,6 +6747,8 @@ def ms_prompt(ctx, g, audio_names=None, prev_frame=False):
         out.append(f"Audio {j} = {lab}'s approved voice ({re.sub(r'[(（].*', '', n).strip()}). Every {lab} line must use exactly this voice and timbre; do not reuse its words.")
     out += ["", "SERIES LOOK", MS_SERIES_LOOK, "", "FORMAT & FRAMING", MS_FRAMING.format(ar=ar), "", "IDENTITY LOCK", MS_IDENTITY]
     for n, c in (g.get("cast") or {}).items():
+        if c.get("off_screen") or n not in img_no:
+            continue
         out.append(f"{c['label']} = Image {img_no.get(n, '?')}. FACE: {c['face'].strip().rstrip('.')}. WARDROBE (fixed for the whole clip): {c['wardrobe'].strip().rstrip('.')}.")
     speakers = []
     for s in g.get("shots") or []:
@@ -6769,7 +6784,7 @@ def ms_prompt(ctx, g, audio_names=None, prev_frame=False):
         if s.get("props"):
             body += f" {str(s['props']).strip().rstrip('.')}."
         line = f"Shot {i} ({s['sec']:g} seconds) - {pre}" + (cam + ". " if cam else "") + body
-        dl = [f"{ms_label(g, d['speaker'])} ({(d.get('emotion') or 'natural').strip()}): \"{d['line'].strip()}\"" for d in s.get("dialogue") or []]
+        dl = [f"{ms_label(g, d['speaker'])}{'(E)' if d.get('off_screen') else ''} ({(d.get('emotion') or 'natural').strip()}{', off screen' if d.get('off_screen') else ''}): \"{d['line'].strip()}\"" for d in s.get("dialogue") or []]
         if i == len(shots) and hold_txt:
             if dl:
                 dl[-1] += " " + hold_txt
