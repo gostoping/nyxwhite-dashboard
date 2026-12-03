@@ -518,7 +518,7 @@
     .card { border: 0; break-inside: avoid; }
     main { max-width: none; padding: 0; }
   }
-.mstable{border-collapse:collapse;font-size:12.5px;min-width:1100px}.mstable th,.mstable td{border:1px solid var(--line,#e5e5e5);padding:6px 8px;vertical-align:top;text-align:left}.mstable th{background:var(--soft,#f6f6f4);white-space:nowrap;position:sticky;top:0}
+.mstable{border-collapse:collapse;font-size:12.5px;min-width:1100px}.mstable th,.mstable td{border:1px solid var(--line,#e5e5e5);padding:6px 8px;vertical-align:top;text-align:left}.mstable th{background:var(--soft,#f6f6f4);white-space:nowrap;position:sticky;top:0}.msgen td:nth-child(2){min-width:170px}.mstable td:nth-child(5){min-width:200px}.mstable td:nth-child(1){white-space:nowrap}
 </style>
 </head>
 <body>
@@ -14094,7 +14094,7 @@ function msLists(ep, sceneNos, scenes, takes, urls, rate) {
     <div class="row"><h3 style="margin:0">${ep.number}화 생성 리스트 · 샷 리스트</h3><span class="quiet">생성 ${gens.length}개 · 샷 ${nShots}개 · ${fmtMS(tot)}</span>
       <span class="seg" style="margin-left:8px"><button data-mstab="gen" class="${tab === 'gen' ? 'on' : ''}">생성 리스트</button><button data-mstab="shot" class="${tab === 'shot' ? 'on' : ''}">샷 리스트</button></span>
       <span class="quiet" style="margin-left:auto;font-size:12.5px">생성 1개 = Seedance 한 번(첫 프레임 없이 인물 시트·장소·소품 사진 + 승인 목소리 참고) · 고치려면 ✏️ 보완(감독이 v2로 다시 설계)</span></div>
-    <div class="mstab" data-mspane="gen" style="${tab === 'gen' ? '' : 'display:none'};overflow:auto;margin-top:8px"><table class="mstable">
+    <div class="mstab" data-mspane="gen" style="${tab === 'gen' ? '' : 'display:none'};overflow:auto;margin-top:8px"><table class="mstable msgen">
       <tr><th>생성 ID</th><th>씬</th><th>길이(초)</th><th>영문 프롬프트</th><th>레퍼런스 업로드 순서</th><th>첫 프레임</th><th>연결 방식</th><th>내레이션 자리(후반)</th><th>체크포인트</th><th>상태</th><th>영상</th></tr>${genRows}</table></div>
     <div class="mstab" data-mspane="shot" style="${tab === 'shot' ? '' : 'display:none'};overflow:auto;margin-top:8px"><table class="mstable">
       <tr><th>생성 ID</th><th>샷</th><th>초</th><th>샷 크기 · 카메라 · 렌즈</th><th>행동 · 동선</th><th>표정 변화</th><th>소품</th><th>대사</th><th>사운드</th></tr>${shotRows}</table></div>
