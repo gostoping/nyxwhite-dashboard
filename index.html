@@ -589,7 +589,7 @@
   header .who { margin-left: 0; font-size: 12px; }
   header .hstat { font-size: 12px; color: var(--quiet); white-space: nowrap; }
   main { max-width: 1280px; padding: 28px 32px 90px; }
-  .subwrap { max-width: 1280px; margin: 0 auto; padding: 20px 32px 0; }
+  .subwrap { max-width: 1280px; margin: 0 auto; padding: 28px 32px 0; } .subwrap .phead { margin-bottom: 14px; } .subwrap:not([hidden]) + main { padding-top: 18px; }
   nav.subtabs { display: inline-flex; gap: 4px; flex-wrap: wrap; background: #E9E9E4; border-radius: 10px; padding: 4px; border: 0; }
   nav.subtabs[hidden] { display: none; }
   nav.subtabs button { border-radius: 8px; padding: 9px 14px; font-size: 13px; min-height: 40px; color: #3F3F3B; }
@@ -674,7 +674,18 @@
   .shottab { overflow-x: auto; border: 1px solid var(--line); border-radius: 10px; } .shottab table { font-size: 12.5px; min-width: 520px; } .shottab th { background: var(--soft); }
   .gdet details.pr { border: 1px solid var(--line); border-radius: 10px; padding: 10px 14px; font-size: 13px; }
   .changed { margin-left: auto; font-size: 13px; color: var(--warn); background: var(--warn-soft); border-radius: 8px; padding: 6px 8px 6px 12px; display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+  .seg2 { display: inline-flex; gap: 4px; flex-wrap: wrap; background: #E9E9E4; border-radius: 10px; padding: 4px; margin-top: 10px; }
+  .seg2 button { border: 0; background: transparent; color: #3F3F3B; border-radius: 8px; padding: 9px 14px; font: inherit; font-size: 13px; min-height: 40px; cursor: pointer; }
+  .seg2 button.on { background: #18181B; color: #fff; font-weight: 700; }
+  @media (prefers-color-scheme: dark) { .seg2 { background: #23262d; } .seg2 button { color: var(--quiet); } .seg2 button.on { background: #ecedf0; color: #111318; } }
+  .lrow { display: flex; flex-direction: column; gap: 10px; padding: 16px 0; border-top: 1px solid var(--line); }
+  .lsheets { display: flex; gap: 10px; overflow-x: auto; align-items: flex-start; padding-bottom: 4px; }
+  .lsheet { flex: 0 0 150px; display: flex; flex-direction: column; gap: 6px; cursor: pointer; }
+  .limg { height: 96px; border-radius: 8px; background: #E7E5E4 center/cover no-repeat; border: 1px solid var(--line); }
+  .limg.core { border: 2px solid var(--accent); }
+  .larr { align-self: center; color: #9CA3AF; font-size: 18px; margin-top: -24px; flex: none; }
   @media (max-width: 760px) {
+    .steps3 { grid-template-columns: 1fr !important; }
     header { padding: 8px 12px; } header nav.tabs { order: 3; flex: 1 1 100%; }
     main { padding: 16px 12px 90px; } .subwrap { padding: 12px 12px 0; } .card { padding: 14px 14px; }
     .phead h1 { font-size: 22px; } .modeseg { margin-left: 0; } .modeseg button { padding: 8px 12px; min-height: 40px; }
@@ -10057,7 +10068,7 @@ function renderShell() {
     <span class="who">${esc(S.user.email)}<br><span class="hide-m">기기: </span>${esc(S.device.name)}</span>
     <button class="helpbtn" id="helpBtn" aria-label="이 화면 사용법">사용법</button>
     <button class="bell" id="bell" aria-label="알림"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M6 8a6 6 0 0 1 12 0c0 7 3 9 3 9H3s3-2 3-9"/><path d="M10.3 21a1.94 1.94 0 0 0 3.4 0"/></svg><span class="badge" id="badge" hidden></span></button></header>
-  <div class="subwrap" id="subwrap" hidden><nav class="subtabs" id="subnav" hidden></nav></div>
+  <div class="subwrap" id="subwrap" hidden><div id="grphead"></div><nav class="subtabs" id="subnav" hidden></nav></div>
   <main id="main"></main><div id="npanel"></div>`;
   document.querySelectorAll('nav.tabs button').forEach(b => b.onclick = () => go(b.dataset.t === 'manage' ? (S.lastManage || 'agents') : b.dataset.t));
   $('#bell').onclick = toggleNotifPanel;
@@ -10152,7 +10163,8 @@ function go(tab) {
   document.querySelectorAll('nav.tabs button').forEach(b => b.classList.toggle('on', b.dataset.t === grp));
   const sub = $('#subnav');
   if (sub) {
-    const items = SUBNAV[grp];
+    const items = grp === 'home' && tab === 'home' ? null : SUBNAV[grp];
+    const gh = $('#grphead'); if (gh) gh.innerHTML = grp === 'manage' ? pageHead('에이전트 · 비용 · 설정 · 직원 · 기록 · 사용법', '관리') : grp === 'release' ? pageHead('완성본과 광고', '배포') : grp === 'home' && tab === 'directives' ? pageHead('말로 시키는 일', '지시') : '';
     sub.hidden = !items; const sw = $('#subwrap'); if (sw) sw.hidden = !items;
     sub.innerHTML = items ? items.map(([k, l]) => `<button data-st="${k}" class="${k === tab ? 'on' : ''}">${l}</button>`).join('') : '';
     sub.querySelectorAll('button').forEach(b => b.onclick = () => go(b.dataset.st));
@@ -10451,7 +10463,7 @@ async function viewHome(main) {
 
   main.innerHTML = `
   ${pageHead(series.length > 1 ? `<select id="hSer" aria-label="시리즈">${series.map(s => `<option value="${s.id}" ${s.id === S.seriesId ? 'selected' : ''}>${esc(s.title)}</option>`).join('')}</select>` : esc(ser?.title || '전체 시리즈'), '오늘 할 일',
-    `<button class="btn primary" id="hOpen" ${eps.length ? '' : 'disabled'}>⚡ 완전 자동 시작</button>`)}
+    `<button class="btn primary" id="hOpen" ${eps.length ? '' : 'disabled'}>⚡ 완전 자동 시작</button><button class="btn" data-hgo="directives" title="말로 시키는 일">지시</button>`)}
   ${live.map(runBox).join('')}${showDone ? runBox(lastDone) : ''}
   ${!live.length && !showDone ? `<section class="card" style="display:flex;flex-direction:column;gap:14px"><div class="row" style="gap:12px"><div class="sec-t">자동 진행 없음</div>${pill(S.mode === 'auto' ? '완전 자동' : '단계별 수동', S.mode === 'auto' ? 'accent' : '')}<span class="quiet" style="margin-left:auto">화를 고르고 어디서부터 어디까지만 정하면 알아서 이어 갑니다</span></div>
     ${(() => { const nx = eps.find(e => !stages[e.id]?.done.has(5)); return nx ? `<div class="quiet" style="font-size:13px">다음 차례: <b style="color:var(--ink)">${nx.number}화</b></div>${stepTiles(stages[nx.id], null, nx.id)}` : ''; })()}</section>` : ''}
@@ -10697,26 +10709,18 @@ async function viewScripts(main) {
     .in('episode_id', episodes.map(e => e.id))) : [];
 
   if (S.tab !== 'scripts') return;   // 불러오는 사이 다른 탭으로 갔으면 그리지 않는다
-  main.innerHTML = `
-  <div class="split">
-    <div>
-      <div class="card">
-        <label style="margin-top:0">시리즈</label>
-        <div class="row"><select id="ser" style="flex:1">${series.map(s => `<option value="${esc(s.id)}" ${s.id === S.seriesId ? 'selected' : ''}>${esc(s.title)}</option>`).join('')}</select>
-        <button class="btn small" id="addSer">+</button></div>
-      </div>
-      <div class="card">
-        <div class="row"><b>화 목록</b><button class="btn small" id="bulk" style="margin-left:auto">파일로 여러 화 넣기</button><button class="btn small" id="addEp">+ 화 추가</button></div>
-        ${episodes.length ? `<table>${episodes.map(e => {
-          const v = latest.find(l => l.episode_id === e.id);
-          const d = drafts.filter(x => x.episode_id === e.id).length;
-          return `<tr class="click" data-ep="${esc(e.id)}" ${e.id === S.episodeId ? 'style="background:var(--accent-soft)"' : ''}>
-            <td><b>${e.number}화</b> ${esc(e.title || '')}<br><span class="quiet">${v ? 'v' + v.version_no + ' 확정' : '확정본 없음'}${d ? ' · 초안 ' + d : ''}</span></td>
-            <td style="text-align:right">${pill(EP_STATUS[e.status] || e.status)}</td></tr>`; }).join('')}</table>`
-          : '<p class="quiet">아직 화가 없습니다. "+ 화 추가"를 누르세요.</p>'}
-      </div>
-    </div>
-    <div id="epPane">${S.episodeId && episodes.some(e => e.id === S.episodeId) ? '' : '<div class="card quiet">왼쪽에서 화를 고르세요.</div>'}</div>
+  const props = episodes.length ? await q(S.sb.from('story_proposals').select('episode_id').eq('status', 'proposed').in('episode_id', episodes.map(e => e.id))).catch(() => []) : [];
+  S.scSeriesTitle = series.find(x => x.id === S.seriesId)?.title || '';
+  main.innerHTML = `<div class="pcon">
+    <aside class="pside" aria-label="화 목록">
+      <div class="lab">시리즈</div>
+      <div class="row" style="gap:4px;flex-wrap:nowrap"><select id="ser" aria-label="시리즈" style="flex:1">${series.map(s => `<option value="${esc(s.id)}" ${s.id === S.seriesId ? 'selected' : ''}>${esc(s.title)} ▾</option>`).join('')}</select><button class="btn small" id="addSer" title="새 시리즈">+</button></div>
+      ${episodes.map(e => { const v = latest.find(l => l.episode_id === e.id); const d = drafts.some(x => x.episode_id === e.id); const pr = props.some(x => x.episode_id === e.id);
+        return `<button class="epi ${e.id === S.episodeId ? 'on' : ''}" data-ep="${esc(e.id)}" style="padding-left:12px">${e.number}화<small>${pr ? pill('제안', 'warn') : d ? pill('정리본', 'accent') : v ? pill('확정', 'good') : pill('원고', '')}</small></button>`; }).join('') || '<p class="quiet" style="padding:0 12px">아직 화가 없습니다</p>'}
+      <button class="btn" id="bulk" style="margin:12px 4px 0">+ 원고 올리기</button>
+      <button class="btn small" id="addEp" style="margin:6px 4px 0">+ 화 추가</button>
+    </aside>
+    <div class="pmain"><div id="epPane">${S.episodeId && episodes.some(e => e.id === S.episodeId) ? '' : `${pageHead(esc(S.scSeriesTitle), '대본')}<div class="card quiet">왼쪽에서 화를 고르세요.</div>`}</div></div>
   </div>`;
   $('#ser').onchange = e => { S.seriesId = e.target.value; S.episodeId = null; go('scripts'); };
   $('#addSer').onclick = guard(async () => {
@@ -10732,7 +10736,7 @@ async function viewScripts(main) {
     const r = await q(S.sb.from('episodes').insert({ series_id: S.seriesId, number: num, title }).select('id').single());
     S.episodeId = r.id; S.versionId = null; go('scripts');
   });
-  main.querySelectorAll('tr[data-ep]').forEach(tr => tr.onclick = () => { S.episodeId = tr.dataset.ep; S.versionId = null; go('scripts'); });
+  main.querySelectorAll('.pside [data-ep]').forEach(tr => tr.onclick = () => { S.episodeId = tr.dataset.ep; S.versionId = null; go('scripts'); });
   $('#bulk').onclick = () => { if (!S.seriesId) return toast('먼저 시리즈를 만드세요 (+ 버튼)'); S.episodeId = null; viewBulkImport($('#epPane'), series, episodes); };
   if (S.episodeId && episodes.some(e => e.id === S.episodeId)) await viewEpisode($('#epPane'), episodes.find(e => e.id === S.episodeId));
 }
@@ -10900,13 +10904,38 @@ async function viewEpisode(pane, ep) {
   const versions = await q(S.sb.from('v_script_versions').select('*').eq('episode_id', ep.id).order('created_at', { ascending: false }));
   const confirmed = versions.filter(v => v.version_no != null).sort((a, b) => b.version_no - a.version_no);
   const drafts = versions.filter(v => v.status === 'draft');
+  const cur = confirmed.find(v => v.status === 'confirmed') || confirmed[0];
+  const first = versions.at(-1);
+  const [props, gcuts] = await Promise.all([
+    q(S.sb.from('story_proposals').select('id,scene_no,kind,proposed_text,reason,current_text').eq('episode_id', ep.id).eq('status', 'proposed')).catch(() => []),
+    q(S.sb.from('production_cuts').select('scene_no,best_take_id,status,method:staging->>method').eq('episode_id', ep.id).neq('status', 'cancelled')).catch(() => []),
+  ]);
+  const baseText = cur ? await scriptTextOf(cur.id) : (drafts[0] || first) ? await scriptTextOf((drafts[0] || first).id) : '';
+  const scn = parseSceneList(baseText);
+  const scNos = Object.keys(scn).map(Number).filter(n => n > 0).sort((a, b) => a - b);
+  const gOf = n => gcuts.filter(c => c.scene_no === n && c.method === 'multishot');
+  const scState = n => { const g = gOf(n); if (!g.length) return pill('설계 전', ''); const d = g.filter(c => c.best_take_id).length;
+    return d === g.length ? pill(`생성 ${g.length} 완료`, 'good') : g.some(c => ['generating', 'approved'].includes(c.status)) ? pill(`생성 ${d}/${g.length}`, 'accent') : pill(`생성 ${d}/${g.length}`, 'warn'); };
+  const nGen = gcuts.filter(c => c.method === 'multishot').length;
   pane.innerHTML = `
-  <div class="card">
-    <div class="row"><h2 style="margin:0">${ep.number}화 ${esc(ep.title || '')}</h2>
-      <select id="epStatus" style="width:auto;margin-left:auto">${Object.entries(EP_STATUS).map(([k, l]) => `<option value="${k}" ${k === ep.status ? 'selected' : ''}>${l}</option>`).join('')}</select>
-      <button class="btn small" id="epDel" style="border-color:var(--bad);color:var(--bad)">이 화 지우기</button></div>
+  ${pageHead(`${esc(S.scSeriesTitle || '')} · ${ep.number}화`, ep.title || `${ep.number}화`,
+    `<select id="epStatus" aria-label="화 상태" style="width:auto;background:var(--panel)">${Object.entries(EP_STATUS).map(([k, l]) => `<option value="${k}" ${k === ep.status ? 'selected' : ''}>${l}</option>`).join('')}</select>`)}
+  <div class="steps3" style="display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px;margin-bottom:16px">
+    <div class="card" style="padding:16px 18px;margin:0"><div class="quiet" style="font-size:12px">원고</div><div style="font-weight:700;margin-top:4px">${first ? `대표 원고 · ${new Date(first.created_at).toLocaleDateString('ko-KR', { month: 'numeric', day: 'numeric' })}` : '아직 없음'}</div><div class="quiet" style="font-size:12px;margin-top:6px">${scNos.length ? `S#${scNos[0]}~${scNos.at(-1)} · 씬 ${scNos.length}` : '원고를 넣으세요'}</div></div>
+    <div class="card" style="padding:16px 18px;margin:0"><div class="quiet" style="font-size:12px">작가실 정리본</div><div style="font-weight:700;margin-top:4px">${drafts.length ? `확정 대기 ${drafts.length}개` : cur ? `v${cur.version_no} · ${esc((cur.change_summary || '감정선·씬 정리').slice(0, 24))}` : '아직 없음'}</div><div class="quiet" style="font-size:12px;margin-top:6px">${props.length ? `<span style="color:var(--warn)">흐름 변경 제안 ${props.length}</span>` : '흐름 변경 제안 없음'}</div></div>
+    <div class="card" style="padding:16px 18px;margin:0;${cur ? 'border:2px solid #10B981' : ''}"><div style="font-size:12px;color:${cur ? 'var(--good)' : 'var(--quiet)'}">확정본 (제작 기준)</div><div style="font-weight:700;margin-top:4px">${cur ? `v${cur.version_no} 확정 · ${cur.confirmed_at ? new Date(cur.confirmed_at).toLocaleDateString('ko-KR', { month: 'numeric', day: 'numeric' }) : ''}` : '확정 전'}</div><div style="font-size:12px;color:${cur ? 'var(--good)' : 'var(--quiet)'};margin-top:6px">${nGen ? `생성 ${nGen}개가 이 대본으로 설계됨` : cur ? '아직 생성 리스트 없음' : '확정해야 제작에 쓰입니다'}</div></div>
   </div>
+  ${scNos.length ? `<section class="card" aria-label="씬" style="padding:8px 0">
+    <div class="row" style="padding:12px 24px"><b style="font-size:16px">씬 ${scNos.length}</b><div class="row" style="margin-left:auto;gap:8px"><button class="btn" id="scWr">작가실 정리 다시</button>${drafts.length ? `<button class="btn dark" id="scConf">확정 → 제작으로</button>` : cur ? `<button class="btn dark" id="scGo">제작으로</button>` : ''}</div></div>
+    ${scNos.map(n => { const i = scn[n], ps = props.filter(p => +p.scene_no === n);
+      return `<div style="display:flex;gap:14px;align-items:flex-start;padding:12px 24px;border-top:1px solid var(--line);flex-wrap:wrap;${ps.length ? 'background:var(--warn-soft)' : ''}"><b style="width:44px;font-size:13px">S#${n}</b>
+        <div style="flex:1;min-width:200px;font-size:13px"><b>${esc(i.place || '')}</b>${i.cast ? ` · ${esc(i.cast)}` : ''}${i.time ? ` · ${esc(i.time)}` : ''}
+          ${ps.length ? ps.map(p => `<div style="color:var(--warn);margin-top:4px">흐름 변경 제안: ${esc(p.proposed_text)}${p.reason ? ` <span class="quiet">(${esc(p.reason)})</span>` : ''}</div>`).join('') : `<div class="quiet" style="margin-top:2px">${esc(i.summary || '')}</div>`}</div>
+        ${ps.length ? `<div class="row" style="gap:6px">${ps.map(p => `<button class="btn small" data-spno="${p.id}">그대로</button><button class="btn small" data-spok="${p.id}">바꾸기 → 작가실 반영</button>`).join('')}</div>` : scState(n)}</div>`; }).join('')}
+    ${props.filter(p => !p.scene_no || !scNos.includes(+p.scene_no)).length ? `<div class="quiet" style="padding:12px 24px;border-top:1px solid var(--line);font-size:12px">씬이 정해지지 않은 제안은 아래 '흐름 변경 제안'에 있습니다</div>` : ''}
+  </section>` : ''}
   <div id="propBox"></div>
+  <details class="card more" style="padding:12px 16px" ${!versions.length ? 'open' : ''}><summary style="cursor:pointer"><b>원고 넣기 · 확정 대기 초안 · 버전 기록 · 연출 메모</b> <button class="btn small" id="epDel" style="border-color:var(--bad);color:var(--bad);float:right">이 화 지우기</button></summary>
   <div id="notesBox"></div>
   <div class="card">
     <b>새 대본 넣기</b>
@@ -10932,7 +10961,7 @@ async function viewEpisode(pane, ep) {
       <span>→</span>
       <select id="cmpB" style="width:auto">${confirmed.map((v, i) => `<option value="${esc(v.id)}" ${i === 0 ? 'selected' : ''}>v${v.version_no}</option>`).join('')}</select>
       <button class="btn small" id="cmp">두 버전 비교</button></div>` : ''}
-  </div>
+  </div></details>
   <div id="detail"></div>`;
 
   if (!document.contains(pane)) return;   // 그사이 대본 탭이 다시 그려졌으면 옛 그리기는 멈춘다
@@ -10959,6 +10988,20 @@ async function viewEpisode(pane, ep) {
     toast(`v${no}로 확정했습니다`); S.versionId = b.dataset.confirm; go('scripts');
   }));
   pane.querySelectorAll('[data-view]').forEach(el => el.onclick = guard(() => showVersion(el.dataset.view)));
+  // 씬 줄의 제안: 그대로(반려) / 바꾸기(승인 → 작가실이 반영한 정리본 → 확정하면 제작에서 '이 씬만 다시 설계')
+  pane.querySelectorAll('[data-spok],[data-spno]').forEach(b => b.onclick = guard(async () => {
+    const ok = !!b.dataset.spok, id = b.dataset.spok || b.dataset.spno;
+    await q(S.sb.from('story_proposals').update({ status: ok ? 'approved' : 'rejected', decided_at: new Date().toISOString() }).eq('id', id));
+    toast(ok ? '승인했습니다 — 작가실이 반영한 정리본을 만들면 확정 후 제작에서 그 씬만 다시 설계합니다' : '그대로 두기로 했습니다'); go('scripts');
+  }));
+  { const b = $('#scWr'); if (b) b.onclick = guard(async () => {
+    if (!confirm('작가실이 이 화를 다시 정리합니다(승인한 흐름 변경 포함). Claude 비용 수백 원.')) return;
+    await q(S.sb.from('pipeline_tasks').insert({ kind: 'writers_room', episode_id: ep.id, payload: {} })); toast('작가실에 맡겼습니다'); }); }
+  { const b = $('#scConf'); if (b) b.onclick = guard(async () => {
+    if (!confirm('가장 최근 정리본을 확정하고 제작으로 갑니다. 확정하면 감독이 생성 리스트를 설계합니다.')) return;
+    const no = await q(S.sb.rpc('confirm_script_version', { p_id: drafts[0].id, p_note: null }));
+    toast(`v${no}로 확정했습니다`); S.episodeId = ep.id; go('production'); }); }
+  { const b = $('#scGo'); if (b) b.onclick = () => { S.episodeId = ep.id; go('production'); }; }
   if ($('#cmp')) $('#cmp').onclick = guard(() => compareVersions($('#cmpA').value, $('#cmpB').value));
   await renderNotes(ep);
   renderProposals(ep).catch(() => {});
@@ -11874,9 +11917,20 @@ async function viewBible(main) {
   const showPhotoBtn = S.bibleCat === 'all' || S.bibleCat === 'sponsor' || PHOTO_CATS.includes(S.bibleCat);
 
   if (tok !== S.bibleTok || S.tab !== 'bible') return;
+  // 동일인 계보: 코어(원래 인물) → 단계(A1·A2…), 사진 1장(3칸 시트)씩
+  const lineage = entries.filter(e => e.category === 'character' && !e.same_as && entries.some(x => x.same_as === e.id && x.stage)).map(core => {
+    const kids = entries.filter(x => x.same_as === core.id && x.stage);
+    const sheet = (e, isCore) => { const v = cur(e.id), img = (v?.image_paths || [])[0], d = S.designs?.[e.id];
+      const st = img ? (d && ['queued', 'training'].includes(d.status) ? pill('만드는 중', 'accent') : pill('승인', 'good')) : d && ['queued', 'training'].includes(d.status) ? pill('만드는 중', 'accent') : pill('사진 없음', 'warn');
+      return `<div class="lsheet" data-lin="${e.id}" title="카드로 이동"><div class="limg ${isCore ? 'core' : ''}" style="${img && urls[img] ? `background-image:url('${esc(urls[img])}')` : ''}"></div>
+        <div class="row" style="gap:6px;flex-wrap:nowrap"><b style="font-size:13px;white-space:nowrap">${isCore ? esc(e.name) + ' · 코어' : esc(e.stage)}</b>${st}</div></div>`; };
+    return `<div class="lrow"><div class="row" style="gap:10px"><b style="font-size:15px">${esc(core.name)}</b><span class="quiet" style="font-size:12px">단계 ${kids.length}</span></div>
+      <div class="lsheets">${sheet(core, true)}${kids.map(k => '<div class="larr" aria-hidden="true">→</div>' + sheet(k, false)).join('')}</div></div>`; });
+  const showLineage = lineage.length && ['all', 'character'].includes(S.bibleCat);
   main.innerHTML = `
-  <h2>시리즈 바이블</h2>
-  <p class="quiet">모든 화가 따르는 기준 원본입니다. 감독은 여기 적힌 문장만 프롬프트에 쓰고, 영상감수자는 여기 사진과 비교해 채점합니다. 적용은 대표만 할 수 있습니다.</p>
+  ${pageHead(`${esc(series.find(x => x.id === S.seriesId)?.title || '')} · 시리즈 바이블`, '바이블', `<button class="btn primary" id="bgptcast2">🧬 GPT 인물 자동생성 (코어 → 단계)</button>`)}
+  <p class="quiet" style="margin-top:-8px">모든 화가 따르는 기준 원본입니다. 감독은 여기 사진·문장을 영상의 참고 자료로 쓰고, 적용은 대표만 할 수 있습니다.</p>
+  ${showLineage ? `<section class="card" aria-label="동일인 계보" style="padding:8px 24px 16px"><div class="row" style="padding:12px 0"><b style="font-size:16px">동일인 계보</b><span class="quiet" style="font-size:12px">파란 테두리 = 코어(살이 찌고 변해도 같은 사람으로 보이게 하는 기준) · 단계는 코어를 참고해 순서대로 만듦 · 누르면 그 카드로</span></div>${lineage.join('')}</section>` : ''}
   <div class="card bhead">
     <div class="row"><select id="bser" style="flex:1;min-width:160px">${series.map(s => `<option value="${esc(s.id)}" ${s.id === S.seriesId ? 'selected' : ''}>${esc(s.title)}</option>`).join('')}</select>
       <button class="btn primary small" id="bnew" title="바이블에 새 항목(인물·장소·배경·소품·스타일·목소리·용어·배경음악)을 직접 등록합니다">+ 항목 추가</button></div>
@@ -11895,9 +11949,9 @@ async function viewBible(main) {
         <button class="btn small" id="hdrStyle" title="모든 화 공통 화면 규칙. 처음엔 작가실이 대본을 읽고 추천안을 올리고, 대표가 고쳐서 적용합니다">스타일·톤 ${cnt('style') ? `(${cnt('style')})` : '· 추천받기'}</button>
         <button class="btn small" id="hdrMusic" title="화별 배경음악 톤. 처음엔 작가실이 추천안을 올리고, 대표가 고쳐서 적용합니다. 편집실에서 ElevenLabs로 바로 곡을 만들 수 있습니다">배경음악 ${cnt('music') ? `(${cnt('music')})` : '· 추천받기'}</button></div></div>
     </div>
-    <div class="bcats">${[['all', `전체 ${entries.length}`], ...Object.entries(BIBLE_CAT).flatMap(([k, l]) => k === 'style'
+    <div class="bcats seg2">${[['all', `전체 ${entries.length}`], ...Object.entries(BIBLE_CAT).flatMap(([k, l]) => k === 'style'
         ? [['sponsor', `협찬 씬 ${entries.filter(x => x.origin === 'sponsor').length}`], [k, `${l} ${cnt(k)}`]] : [[k, `${l} ${cnt(k)}`]])].map(([k, l]) =>
-      `<button class="btn small ${S.bibleCat === k ? 'primary' : ''} ${k === 'sponsor' ? 'spon' : ''}" data-bc="${k}">${esc(l)}</button>`).join('')}</div>
+      `<button class="${S.bibleCat === k ? 'on' : ''} ${k === 'sponsor' ? 'spon' : ''}" data-bc="${k}">${esc(l)}</button>`).join('')}</div>
   </div>
   ${['style', 'music'].includes(S.bibleCat) ? `<div class="card" style="padding:10px 12px">
     <div class="row"><b>${S.bibleCat === 'music' ? '배경음악 톤' : '스타일·톤'}</b>
@@ -12152,6 +12206,12 @@ async function viewBible(main) {
   }
   const bgc = $('#bgptcast');
   if (bgc) bgc.onclick = guard(async () => { await startGptCast(); go('bible'); });
+  { const b2 = $('#bgptcast2'); if (b2) b2.onclick = () => { const b = $('#bgptcast'); if (b) b.click(); }; }
+  main.querySelectorAll('[data-lin]').forEach(el => el.onclick = () => {
+    const card = document.getElementById('be-' + el.dataset.lin)?.closest('.card');
+    if (card) { card.scrollIntoView({ behavior: 'smooth', block: 'center' }); card.classList.add('flash'); setTimeout(() => card.classList.remove('flash'), 3000); }
+    else { S.bibleCat = 'character'; go('bible'); }
+  });
   const bphotos = $('#bphotos');
   if (bphotos) bphotos.onclick = guard(async () => {
     if (!photoTodo.length) return alert(photoWhy());
@@ -14366,7 +14426,7 @@ async function renderProduction(ep, quietRefresh = false) {
       <div class="gm">${(+st.secs || c.seconds)}초 · 샷 ${(st.shots || []).length}${st.connect_prev ? ' · 이어짐' : ''}</div></div>${right}</div>`; };
   const gDet = c => { const st = c.staging || {}, tu = takeUrl(c);
     const refs = (st.ref_order || (c.reference_names || []).map((n, i) => `Image ${i + 1} · ${n}`)).map(r => String(r).replace(/^(\d+)\)\s*/, 'Image $1 · '));
-    const voices = (st.voices || []).map((v, i) => `Audio ${i + 1} · ${typeof v === 'string' ? v : (v.label || v.name || '')}`);
+    const voices = st.ref_order ? [] : (st.voices || []).map((v, i) => `Audio ${i + 1} · ${typeof v === 'string' ? v : (v.label || v.name || '')}`);
     return `<div class="gdet" data-gdet="${c.id}" ${c.id === S.genSel[ep.id] ? '' : 'hidden'}>
       <div class="row" style="gap:10px"><b style="font-size:17px">${esc(c.code)}</b><span class="quiet">${(+st.secs || c.seconds)}초 · 샷 ${(st.shots || []).length} · ${esc(c.resolution || '480p')}${st.connect_prev ? ' · 앞 생성에서 이어짐' : ''}</span> ${gStat(c)}
         <div class="row" style="margin-left:auto;gap:8px">${tu?.v ? `<button class="btn" data-vplay="${esc(tu.v)}" data-vposter="${esc(tu.p || '')}" data-vtitle="${esc(c.code + ' · ' + c.seconds + '초')}">▶ 영상</button>` : ''}
@@ -15803,7 +15863,7 @@ async function viewRelease(main) {
   const editState = e => { const fin = renders.find(r => r.episode_id === e.id && r.kind === 'final'); const pv = renders.find(r => r.episode_id === e.id);
     return fin ? '완성본 있음(OK 전)' : pv ? '가편집·미리보기' : '편집 전'; };
   main.innerHTML = `
-  <div class="row" style="margin-bottom:10px"><h2 style="margin:0 12px 0 0">배포</h2>
+  <div class="row" style="margin-bottom:10px">
     <select id="rSer" style="width:auto">${series.map(s => `<option value="${esc(s.id)}" ${s.id === S.seriesId ? 'selected' : ''}>${esc(s.title)}</option>`).join('')}</select></div>
   <p class="quiet">편집 탭에서 완성본에 <b>OK · 배포로 넘기기</b>를 누른 화가 여기 모입니다. 배포 담당 기준은 ${size}화 묶음 · 알림 ${R.notify_per_bundle || 1}번입니다(설정 → 배포).
     유튜브 자동 업로드는 아직 연결 전이라, 지금은 제목·설명·예약일을 정리하고 올린 뒤 공개 주소를 남기는 곳입니다.</p>
@@ -15958,9 +16018,10 @@ async function viewEdit(main) {
   const episodes = S.seriesId ? await q(S.sb.from('episodes').select('id,number,title').eq('series_id', S.seriesId).order('number')) : [];
   if (!S.episodeId || !episodes.some(e => e.id === S.episodeId)) S.episodeId = episodes[0]?.id || null;
   edStop();
+  const eEp = episodes.find(e => e.id === S.episodeId);
   main.innerHTML = `
+  ${pageHead(`${esc(series.find(x => x.id === S.seriesId)?.title || '')}${eEp ? ` · ${eEp.number}화${eEp.title ? ' ' + esc(eEp.title) : ''}` : ''}`, '편집', `<button class="btn primary" id="eToOut" title="지금 타임라인 그대로 미리보기 결과물을 만듭니다(비용 없음, 1분 안팎)">📥 지금 타임라인을 결과물로</button>`)}
   <div class="row" style="margin-bottom:10px">
-    <h2 style="margin:0 12px 0 0">편집실</h2>
     <select id="eSer" style="width:auto">${series.map(s => `<option value="${esc(s.id)}" ${s.id === S.seriesId ? 'selected' : ''}>${esc(s.title)}</option>`).join('')}</select>
     <span class="quiet" style="margin-left:6px">편집할 화</span><div class="epchips">${episodes.map(e => `<button class="chip ${e.id === S.episodeId ? 'on' : ''}" data-eep="${esc(e.id)}" title="${esc(e.title || '')}">${e.number}화</button>`).join('')}</div>
     <span id="eSave" class="quiet" style="margin-left:auto"></span>
@@ -15970,6 +16031,7 @@ async function viewEdit(main) {
   $('#eSer').onchange = e => { S.seriesId = e.target.value; S.episodeId = null; go('edit'); };
   main.querySelectorAll('[data-eep]').forEach(b => b.onclick = () => { S.episodeId = b.dataset.eep; go('edit'); });
   $('#eUndo').onclick = () => edUndo(); $('#eRedo').onclick = () => edRedo();
+  $('#eToOut').onclick = () => { const b = $('#eRPrev'); if (b) { b.scrollIntoView({ behavior: 'smooth', block: 'center' }); b.click(); } else toast('타임라인이 아직 없습니다'); };
   if (!S.episodeId) { $('#edPane').innerHTML = '<div class="card quiet">대본 탭에서 화를 먼저 만드세요.</div>'; return; }
   ED.ep = episodes.find(e => e.id === S.episodeId);
   await edLoad();
