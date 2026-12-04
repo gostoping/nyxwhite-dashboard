@@ -10249,7 +10249,7 @@ async function viewHome(main) {
   // 시작 범위 기본값: 고른 화에서 아직 안 끝난 첫 단계 ~ 결과물
   const doneAll = new Set([0, 1, 2, 3, 4, 5].filter(i => S.autoSel.every(id => stages[id]?.done.has(i))));
   const f0 = S.autoFrom ?? [0, 1, 2, 3, 4, 5].find(i => !doneAll.has(i)) ?? 0, t0 = S.autoTo ?? 5;
-  const offline = agents.filter(a => a.last_seen_at && !a.alive);
+  const offline = agents.filter(a => a.last_seen_at && !a.alive && ['office', 'server'].includes(a.role));   // 들고 다니는 노트북(이동용)이 꺼진 건 알리지 않음
   const waits = live.flatMap(r => Object.entries(r.state || {}).filter(([k, v]) => k !== '_last_wait' && v?.waiting).map(([ep, v]) => ({ run: r, ep, w: v.waiting })));
   const estFor = (ids, f, t) => {
     if (t < 3 || f > 3) return 0;
