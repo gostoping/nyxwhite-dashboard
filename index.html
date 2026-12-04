@@ -10443,7 +10443,7 @@ async function viewGuide(main) {
       <dt>비용은 어디서 나가나요?</dt><dd>대부분 영상 생성입니다. 1화(생성 12개 · 3분 남짓)는 영상만 약 ₩56,000이었습니다. 감독(Claude)·인물 사진(GPT)은 그보다 훨씬 적습니다. 관리 › 비용에서 화·단계별로 봅니다.</dd>
       <dt>같은 사람이 다르게 나와요</dt><dd>바이블에서 그 인물의 코어 사진부터 확인하세요. 코어를 다시 만들면 그 사람의 단계 사진도 코어를 참고해 다시 맞출 수 있습니다.</dd>
       <dt>영상 끝이 멈춰 있어요</dt><dd>타임라인을 자동으로 만들면 멈춘 끝을 잘라냅니다. 손으로는 편집 탭에서 컷 끝 손잡이를 당기면 됩니다.</dd>
-      <dt>대본을 고쳤는데 영상이 예전 그대로예요</dt><dd>대본을 새로 확정해도 이미 만든 생성은 그대로 둡니다. 제작 탭에서 바뀐 씬을 다시 설계하거나, 완전 자동을 '프롬프트부터'로 돌리세요.</dd>
+      <dt>대본을 고쳤는데 영상이 예전 그대로예요</dt><dd>대본을 새로 확정해도 이미 만든 생성은 그대로 둡니다. 제작 탭 위 노란 상자에 바뀐 씬이 나오면 <b>바뀐 씬만 다시 설계</b>를 누르고, 새 생성을 승인(또는 완전 자동을 '영상부터')하세요.</dd>
       <dt>예전 방식(컷·장면 사진) 자료는요?</dt><dd>백업해 두고 화면에서는 숨겼습니다. 지금은 생성 리스트·샷 리스트 방식만 씁니다.</dd>
     </dl></div>
   </div>`;
@@ -13984,7 +13984,7 @@ async function renderProduction(ep, quietRefresh = false) {
   { const sp0 = pane.querySelector('#pScript'); if (sp0) S.flowSpTop = sp0.scrollTop; }
   const [versions, cuts, tasks, pkgs, props, agents, costSet, gen, costRows] = await Promise.all([
     q(S.sb.from('script_versions').select('id,status,version_no,created_at,note').eq('episode_id', ep.id).order('created_at', { ascending: false })),
-    q(S.sb.from('production_cuts').select('*').eq('episode_id', ep.id).order('scene_no').order('cut_no')),
+    q(S.sb.from('production_cuts').select('*').eq('episode_id', ep.id).neq('status', 'cancelled').order('scene_no').order('cut_no')),
     q(S.sb.from('pipeline_tasks').select('id,kind,status,progress,progress_log,result,error,scene_no,cut_id,take_id,payload,platform,series_id,episode_id,created_at,started_at,finished_at,devices(name)').eq('episode_id', ep.id).order('created_at', { ascending: false }).limit(40))
       .catch(() => q(S.sb.from('pipeline_tasks').select('id,kind,status,progress,result,error,scene_no,cut_id,take_id,payload,platform,series_id,episode_id,created_at,started_at,finished_at,devices(name)').eq('episode_id', ep.id).order('created_at', { ascending: false }).limit(40))),
     q(S.sb.from('scene_packages').select('*').eq('episode_id', ep.id)),
@@ -14035,6 +14035,17 @@ async function renderProduction(ep, quietRefresh = false) {
   const scText = confirmed ? await scriptTextOf(confirmed.id) : '';
   if (seq !== S.prodSeq || !document.contains(pane)) return;
   const scInfo = parseSceneList(scText);
+  // 대본이 바뀐 씬: 생성이 예전 확정본으로 설계됐고, 그 씬 글이 새 확정본과 다르면
+  const changedScenes = [];
+  if (confirmed) {
+    const old = [...new Set(cuts.filter(c => c.status !== 'cancelled' && c.staging?.method === 'multishot' && c.script_version_id && c.script_version_id !== confirmed.id).map(c => c.script_version_id))];
+    for (const vid of old) {
+      const oi = parseSceneList(await scriptTextOf(vid));
+      cuts.filter(c => c.script_version_id === vid && c.status !== 'cancelled').forEach(c => {
+        if ((oi[c.scene_no]?.body || '') !== (scInfo[c.scene_no]?.body || '') && !changedScenes.includes(c.scene_no)) changedScenes.push(c.scene_no); });
+    }
+    changedScenes.sort((x, y) => x - y);
+  }
   const sceneNos = [...new Set([...Object.keys(scInfo).map(Number), ...Object.keys(scenes).map(Number)])].filter(n => n > 0 || scenes[n]).sort((a, b) => a - b);
   const totalSec = cuts.reduce((s, c) => s + (c.seconds || 0), 0);
   const busyKinds = new Set(openTasks.map(t => t.kind));
@@ -14156,11 +14167,17 @@ async function renderProduction(ep, quietRefresh = false) {
         ${(t.progress_log || []).length ? `<details class="tlog"><summary>과정 기록 ${t.progress_log.length}줄${t.started_at && t.finished_at ? ` · ${Math.max(1, Math.round((new Date(t.finished_at) - new Date(t.started_at)) / 1000))}초 걸림` : ''}</summary>${t.progress_log.map(l => `<div><span class="quiet">${esc(new Date(l.at).toLocaleTimeString('ko-KR', { hour12: false }))}</span> ${esc(l.text)}</div>`).join('')}</details>` : ''}</div>`; }).join('')}</details>`; })()}
 
   <details class="card pauto" id="pAuto" ${S.prodAutoOpen === ep.id ? 'open' : ''}><summary><b>⚡ 이 화 자동으로</b> <span class="quiet" style="font-size:12.5px">어디서부터 어디까지 정하면 그 구간을 알아서 이어 갑니다(멈출 일만 홈 '오늘 할 일'에)</span></summary><div id="pAutoBody"><p class="quiet">불러오는 중…</p></div></details>
+  ${changedScenes.length ? `<div class="msg warn" style="display:flex;gap:8px;align-items:center;flex-wrap:wrap"><span><b>대본 v${confirmed.version_no} 확정 뒤 바뀐 씬: ${changedScenes.map(n => 'S#' + n).join(', ')}</b> — 이 씬의 생성은 예전 대본으로 설계돼 있습니다.</span>
+    <button class="btn small primary" id="pRedesign" style="margin-left:auto">바뀐 씬만 다시 설계</button></div>` : ''}
   ${sceneNos.length ? msLists(ep, sceneNos, scenes, takes, urls, rate) : ''}
   ${sceneNos.length ? flowView(ep, sceneNos, scenes, scText, scInfo, rate, pkgs, takes, urls)
     : `<div class="card quiet">${confirmed ? '확정 대본에서 씬(S#)을 찾지 못했습니다. 대본 탭에서 씬 머리(S#1 | …)를 확인하세요.' : '대본을 확정하면 여기 왼쪽에 대본, 오른쪽에 씬별 컷(대사·장면·느낌·구도·조명·연출)이 나옵니다.'}</div>`}
   `;
 
+  { const rd = $('#pRedesign'); if (rd) rd.onclick = guard(async () => {
+    if (!confirm(`${changedScenes.map(n => 'S#' + n).join(', ')}을 새 확정본으로 다시 설계합니다.\n예전 생성은 보관(취소)되고 영상 파일은 그대로 남습니다. 새 생성은 승인해야 만들어집니다.`)) return;
+    await q(S.sb.rpc('nyx_redesign_scenes', { p_episode: ep.id, p_scenes: changedScenes })); toast('감독이 바뀐 씬을 다시 설계합니다'); renderProduction(ep);
+  }); }
   { const pa = $('#pAuto'); if (pa) { pa.ontoggle = () => { S.prodAutoOpen = pa.open ? ep.id : null; if (pa.open) prodAutoBody(ep).catch(console.error); }; if (pa.open) prodAutoBody(ep).catch(console.error); } }
   { const ph = $('#pSongs'); if (ph) { if (oldSongs && oldSongs.dataset.ep === ep.id) ph.replaceWith(oldSongs); else renderSongs(ep); } }
   const ng = $('#pNextGo'); if (ng) ng.onclick = () => go(next.go);
@@ -14216,6 +14233,7 @@ function parseSceneList(text) {
       cur = out[+m[1]] = out[+m[1]] || { time: parts[0] && /\d/.test(parts[0]) ? parts[0] : '', place: [parts[1] || (parts[0] && !/\d/.test(parts[0]) ? parts[0] : ''), (where || '').replace(/\/\s*$/, '').trim()].filter(Boolean).join(' · '), cast: (cast || '').trim(), summary: '' };
       continue;
     }
+    if (cur) cur.body = (cur.body || '') + line.replace(/\s+/g, '');
     const who = line.match(/^등장\s*[:：]\s*(.+)$/);
     if (cur && who) { if (!cur.cast) cur.cast = who[1].trim(); continue; }
     if (cur && !cur.summary) { const s = line.replace(/^[*>\-\s\[]+/, '').replace(/\]\s*$/, '').replace(/\*\*/g, ''); cur.summary = s.slice(0, 90) + (s.length > 90 ? '…' : ''); }
