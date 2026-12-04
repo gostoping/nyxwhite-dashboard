@@ -583,7 +583,7 @@ Supabase(중앙 기록 창고)만 바라보고 일합니다.
   새 버전이 시작에 계속 실패하면 이전 버전으로 되돌립니다.
 표준 라이브러리만 씁니다. 설정은 같은 폴더의 config.json(설치할 때 자동 생성)에 있습니다.
 """
-VERSION = "1.60.2"
+VERSION = "1.60.3"
 
 import base64
 import glob
@@ -7860,21 +7860,27 @@ def auto_s4_timeline(run, ep, st, es, ctx):
     key = hashlib.sha1(json.dumps([run["id"]] + [(c["id"], c["best_take_id"]) for c in cuts]).encode()).hexdigest()[:16]   # 실행마다 한 번은 새로 조립
     if (st.get("edit") or {}).get("auto_key") == key:
         return True, f"{ep['number']}화 타임라인 {len(cuts)}개"
-    clips, subs, trims = [], [], 0
+    clips, subs, trims, kept = [], [], 0, 0
     for c in cuts:
         tk = c["take"]
         src = float(tk.get("seconds") or c.get("seconds") or 5)
-        out = auto_freeze_out(tk, c.get("code") or "")
-        if out and out < src:
-            trims += 1
+        keep = ((st.get("edit") or {}).get("trims") or {}).get(tk["id"])
+        cin = 0
+        if keep and (float(keep.get("out") or src) < src - 0.05 or float(keep.get("in") or 0) > 0):   # 대표가 손으로 자른 것은 그대로
+            cin, out = float(keep.get("in") or 0), float(keep.get("out") or src)
+            kept += 1
         else:
-            out = src
+            out = auto_freeze_out(tk, c.get("code") or "")
+            if out and out < src:
+                trims += 1
+            else:
+                out = src
         cid = "c" + uuid.uuid4().hex[:7]
-        clips.append({"id": cid, "cut_id": c["id"], "take_id": tk["id"], "in": 0, "out": out, "src_len": src, "gap": 0, "voice_offset": 0, "voice_gain": 1})
-        subs += [s for s in auto_subs(cid, c.get("staging"), src) if s["rs"] < out]
+        clips.append({"id": cid, "cut_id": c["id"], "take_id": tk["id"], "in": cin, "out": out, "src_len": src, "gap": 0, "voice_offset": 0, "voice_gain": 1})
+        subs += [s for s in auto_subs(cid, c.get("staging"), src) if cin <= s["rs"] < out]
     tl = {"clips": clips, "music": [], "subs": subs, "settings": {"auto_key": key, "auto_run": run["id"]}}
     rpc("agent_auto_timeline", p_token=TOKEN, p_run=run["id"], p_episode=ep["id"], p_timeline=tl, p_render=False)
-    return True, f"{ep['number']}화 타임라인 조립 · 생성 {len(clips)}개 · {sum(c['out'] for c in clips):.0f}초" + (f" · 멈춘 끝 {trims}곳 잘라냄" if trims else "")
+    return True, f"{ep['number']}화 타임라인 조립 · 생성 {len(clips)}개 · {sum(c['out'] for c in clips):.0f}초" + (f" · 멈춘 끝 {trims}곳 잘라냄" if trims else "") + (f" · 대표가 자른 {kept}곳 유지" if kept else "")
 
 
 def auto_s5_render(run, ep, st, es, ctx):
