@@ -15268,6 +15268,19 @@ function edLayout(tl = ED.tl) {
 const edShotTl = (tl = ED.tl) => !!((tl.covers || []).length || (tl.vo || []).length || (tl.cover_pool || []).length);
 
 // 대사 → 자막 (화자 이름·괄호 지문 빼고, 컷 길이에 고르게)
+// 새 방식(생성 리스트·샷 리스트): 대사를 그 샷의 시간 칸 안에 놓는다(샷 시작 + 반 박자 ~ 샷 끝)
+function subsFromShots(clipId, st, dur) {
+  const shots = st?.shots || []; const tot = shots.reduce((s, x) => s + (+x.sec || 0), 0) || dur; const k = dur / tot;
+  const out = []; let t0 = 0;
+  for (const s of shots) {
+    const len = (+s.sec || 0) * k, lines = (s.dialogue || []).filter(d => d.line);
+    if (lines.length) { const span = Math.max(0.6, (len - 0.4) / lines.length);
+      lines.forEach((d, i) => out.push({ id: rid('s'), clip_id: clipId, rs: r3(t0 + 0.3 + i * span), re: r3(Math.min(dur, t0 + 0.3 + (i + 1) * span - 0.05)), text: String(d.line).trim() })); }
+    t0 += len;
+  }
+  return out;
+}
+const subsFor = (clipId, c, len) => c.staging?.method === 'multishot' ? subsFromShots(clipId, c.staging, len) : subsFromDialogue(clipId, c.dialogue, len);
 function subsFromDialogue(clipId, dialogue, dur) {
   const lines = String(dialogue || '').split('\n').map(l => l.replace(/^\s*[^:：]{1,12}[:：]\s*/, '').replace(/\([^)]*\)|\[[^\]]*\]/g, '').trim()).filter(Boolean);
   if (!lines.length) return [];
@@ -15478,7 +15491,7 @@ function edBuild(onlyPassed = true) {
     const len = +tk.seconds || +c.seconds || 5;
     const id = rid('c');
     clips.push({ id, cut_id: c.id, take_id: tk.id, in: 0, out: len, src_len: len, gap: 0, voice_offset: 0, voice_gain: 1 });
-    subs.push(...subsFromDialogue(id, c.dialogue, len));
+    subs.push(...subsFor(id, c, len));
   }
   return { clips, subs };
 }
@@ -15516,7 +15529,7 @@ async function edImport() {
     if (!tk) continue;
     const len = +tk.seconds || +c.seconds || 5, id = rid('c');
     clips.push({ id, cut_id: c.id, take_id: tk.id, in: 0, out: len, src_len: len, gap: 0, voice_offset: 0, voice_gain: 1 });
-    subs.push(...subsFromDialogue(id, c.dialogue, len));
+    subs.push(...subsFor(id, c, len));
   }
   if (!clips.length) return toast('가져올 만들어진 영상이 없습니다');
   let how = 'replace';
