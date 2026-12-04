@@ -10186,6 +10186,7 @@ async function episodeStages(epIds, seriesId) {
     seriesId ? q(S.sb.from('bible_entries').select('id,image_paths').eq('series_id', seriesId).eq('category', 'character')).catch(() => []) : [],
     q(S.sb.from('auto_runs').select('id,status,episode_ids,from_stage,to_stage,state').in('status', ['running', 'paused'])).catch(() => []),
   ]);
+  const busy = await q(S.sb.from('pipeline_tasks').select('episode_id,kind,cut_id').in('episode_id', epIds).in('status', ['queued', 'running']).in('kind', ['writers_room', 'director', 'gpt_cast', 'assemble'])).catch(() => []);
   const noPhoto = chars.filter(c => !(c.image_paths || []).length).length;
   const out = {};
   for (const id of epIds) {
@@ -10195,7 +10196,9 @@ async function episodeStages(epIds, seriesId) {
     const done = new Set();
     if (confs.some(c => c.episode_id === id)) done.add(0);
     if (done.has(0) && !noPhoto) done.add(1);
-    if (ms.length) done.add(2);
+    const bz = k => busy.some(t => t.episode_id === id && t.kind === k && !t.cut_id);
+    if (done.has(0) && bz('writers_room')) done.delete(0);
+    if (ms.length && !bz('director')) done.add(2);
     if (ms.length && ms.every(c => c.best_take_id)) done.add(3);
     if (pr?.first) done.add(4);
     if (pr?.first && rd?.status === 'done' && rd.rev === pr.rev) done.add(5);
