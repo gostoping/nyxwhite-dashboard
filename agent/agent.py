@@ -10,7 +10,7 @@ Supabase(중앙 기록 창고)만 바라보고 일합니다.
   새 버전이 시작에 계속 실패하면 이전 버전으로 되돌립니다.
 표준 라이브러리만 씁니다. 설정은 같은 폴더의 config.json(설치할 때 자동 생성)에 있습니다.
 """
-VERSION = "1.60.1"
+VERSION = "1.60.2"
 
 import base64
 import glob
@@ -7284,7 +7284,7 @@ def auto_s4_timeline(run, ep, st, es, ctx):
     cuts = [c for c in st.get("cuts") or [] if c.get("ms") and not c.get("auto_skip") and c.get("take")]
     if not cuts:
         return False, auto_wait("fail", f"{ep['number']}화 타임라인에 넣을 영상이 없습니다")
-    key = hashlib.sha1(json.dumps([(c["id"], c["best_take_id"]) for c in cuts]).encode()).hexdigest()[:16]
+    key = hashlib.sha1(json.dumps([run["id"]] + [(c["id"], c["best_take_id"]) for c in cuts]).encode()).hexdigest()[:16]   # 실행마다 한 번은 새로 조립
     if (st.get("edit") or {}).get("auto_key") == key:
         return True, f"{ep['number']}화 타임라인 {len(cuts)}개"
     clips, subs, trims = [], [], 0
