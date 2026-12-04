@@ -10,7 +10,7 @@ Supabase(중앙 기록 창고)만 바라보고 일합니다.
   새 버전이 시작에 계속 실패하면 이전 버전으로 되돌립니다.
 표준 라이브러리만 씁니다. 설정은 같은 폴더의 config.json(설치할 때 자동 생성)에 있습니다.
 """
-VERSION = "1.60.3"
+VERSION = "1.60.4"
 
 import base64
 import glob
@@ -7379,7 +7379,9 @@ def t_auto_run(t):
         return "자동 실행 완료"
     if not logs:
         rpc("agent_auto_update", p_token=TOKEN, p_id=rid, p=upd)
-    waits = [es.get("waiting") for es in state.values() if es.get("waiting")]
+    waits = [es.get("waiting") for es in state.values() if isinstance(es, dict) and es.get("waiting")]
+    if not waits:
+        state.pop("_last_wait", None)
     if waits and waits[0]["kind"] != (run.get("state") or {}).get("_last_wait"):
         notify("자동 실행: 대표 확인 필요", waits[0]["text"], "warning")
         state["_last_wait"] = waits[0]["kind"]
