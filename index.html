@@ -5,6 +5,8 @@
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="theme-color" content="#111318">
 <title>NYX WHITE DIRECTOR</title>
+<link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Noto+Sans+KR:wght@400;500;700&display=swap" rel="stylesheet">
 <style>
   :root {
     --bg: #f6f6f4; --panel: #ffffff; --ink: #17181c; --quiet: #6b6f78; --line: #e3e3df;
@@ -564,6 +566,124 @@
     main { max-width: none; padding: 0; }
   }
 .mstable{border-collapse:collapse;font-size:12.5px;min-width:1100px}.mstable th,.mstable td{border:1px solid var(--line,#e5e5e5);padding:6px 8px;vertical-align:top;text-align:left}.mstable th{background:var(--soft,#f6f6f4);white-space:nowrap;position:sticky;top:0}.msgen td:nth-child(2){min-width:170px}.mstable td:nth-child(5){min-width:200px}.mstable td:nth-child(1){white-space:nowrap}
+
+  /* ===== 리뉴얼 디자인(12/4 대표 선택: A안 + 제작 B안 콘솔) — 초안 캔버스와 같은 색·글꼴·크기 ===== */
+  :root { --bg: #F6F6F3; --panel: #FFFFFF; --ink: #18181B; --quiet: #6B6B66; --line: #E4E4E0; --line2: #D4D4CF; --soft: #FAFAF8;
+    --accent: #2563EB; --accent-soft: #EFF6FF; --accent-ink: #1E3A8A; --good: #065F46; --good-soft: #ECFDF5; --warn: #92400E; --warn-soft: #FFFBEB;
+    --bad: #991B1B; --bad-soft: #FEF2F2; --radius: 12px; }
+  @media (prefers-color-scheme: dark) {
+    :root { --bg: #111318; --panel: #1a1d23; --ink: #ecedf0; --quiet: #9aa0aa; --line: #2c3038; --line2: #3a3f48; --soft: #1e2128;
+      --accent: #6d97ff; --accent-soft: #1f2a44; --accent-ink: #b9cdff; --good: #6fd39a; --good-soft: #15291f; --warn: #f0b85a; --warn-soft: #2d2412; --bad: #ff8f8f; --bad-soft: #2f1818; }
+  }
+  html, body { font-family: 'Noto Sans KR', -apple-system, "Apple SD Gothic Neo", "Malgun Gothic", system-ui, sans-serif; }
+  header { position: sticky; top: 0; z-index: 6; flex-wrap: wrap; gap: 8px 16px; padding: 8px 24px; }
+  header .brand { font-size: 15px; letter-spacing: .5px; white-space: nowrap; }
+  header nav.tabs { position: static; flex: 1 1 480px; min-width: 0; display: flex; align-items: center; gap: 2px; padding: 0; border: 0; background: none; overflow-x: auto; }
+  nav.tabs button { padding: 10px 14px; min-height: 44px; color: var(--ink); font-size: 14px; border-radius: 8px; display: flex; align-items: center; }
+  nav.tabs button[data-t="manage"] { color: var(--quiet); margin-left: 0; }
+  nav.tabs button[data-t="scripts"] { margin-left: 0; }
+  nav.tabs button.on, nav.tabs button[data-t="manage"].on { background: #18181B; color: #fff; font-weight: 700; }
+  @media (prefers-color-scheme: dark) { nav.tabs button.on, nav.tabs button[data-t="manage"].on { background: #ecedf0; color: #111318; } }
+  nav.tabs .navsep { width: 1px; height: 20px; background: var(--line); margin: 0 6px; flex: none; }
+  nav.tabs .rmkdot { background: #DC2626; border-radius: 10px; padding: 1px 7px; font-size: 11px; margin-left: 6px; }
+  header .who { margin-left: 0; font-size: 12px; }
+  header .hstat { font-size: 12px; color: var(--quiet); white-space: nowrap; }
+  main { max-width: 1280px; padding: 28px 32px 90px; }
+  .subwrap { max-width: 1280px; margin: 0 auto; padding: 20px 32px 0; }
+  nav.subtabs { display: inline-flex; gap: 4px; flex-wrap: wrap; background: #E9E9E4; border-radius: 10px; padding: 4px; border: 0; }
+  nav.subtabs[hidden] { display: none; }
+  nav.subtabs button { border-radius: 8px; padding: 9px 14px; font-size: 13px; min-height: 40px; color: #3F3F3B; }
+  nav.subtabs button.on { background: #18181B; color: #fff; font-weight: 700; box-shadow: none; }
+  @media (prefers-color-scheme: dark) { nav.subtabs { background: #23262d; } nav.subtabs button { color: var(--quiet); } nav.subtabs button.on { background: #ecedf0; color: #111318; } }
+  .card { border-radius: 12px; padding: 20px 24px; margin-bottom: 16px; }
+  button.btn, a.btn { border-color: var(--line2); padding: 10px 16px; font-size: 13px; min-height: 40px; }
+  button.btn.small { padding: 6px 12px; font-size: 12.5px; min-height: 32px; }
+  button.btn.primary { background: var(--accent); border-color: var(--accent); font-weight: 700; }
+  button.btn.dark { background: #18181B; border-color: #18181B; color: #fff; font-weight: 700; }
+  .pill { border: 0; border-radius: 6px; padding: 3px 8px; background: #F1F1EE; color: #52524E; }
+  .pill.good { background: var(--good-soft); color: var(--good); } .pill.accent { background: var(--accent-soft); color: var(--accent-ink); }
+  .pill.warn { background: var(--warn-soft); color: var(--warn); } .pill.bad { background: var(--bad-soft); color: var(--bad); }
+  @media (prefers-color-scheme: dark) { .pill { background: #23262d; color: var(--quiet); } }
+  .phead { display: flex; flex-wrap: wrap; align-items: center; gap: 12px 16px; margin-bottom: 20px; }
+  .phead .psub { font-size: 13px; color: var(--quiet); }
+  .phead h1 { margin: 2px 0 0; font-size: 26px; line-height: 1.25; }
+  .phead select { width: auto; padding: 4px 8px; font-size: 13px; background: var(--panel); }
+  .modeseg { margin-left: auto; display: flex; background: #E9E9E4; border-radius: 10px; padding: 4px; }
+  .modeseg button { border: 0; background: transparent; color: #3F3F3B; border-radius: 8px; padding: 10px 16px; font: inherit; font-size: 13px; min-height: 44px; cursor: pointer; }
+  .modeseg button.on { background: #18181B; color: #fff; font-weight: 700; }
+  @media (prefers-color-scheme: dark) { .modeseg { background: #23262d; } .modeseg button { color: var(--quiet); } .modeseg button.on { background: #ecedf0; color: #111318; } }
+  .sec-t { font-weight: 700; font-size: 16px; }
+  .cols { display: flex; flex-wrap: wrap; gap: 20px; align-items: flex-start; } .cols > * { margin-bottom: 0; }
+  /* 단계 칸(자동 진행) */
+  .steps6 { display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); gap: 10px; }
+  .stp { display: block; text-decoration: none; color: inherit; border-radius: 10px; padding: 12px; background: var(--soft); border: 1px solid var(--line); cursor: pointer; min-width: 0; }
+  .stp .n { font-size: 12px; color: var(--quiet); } .stp .t { font-weight: 700; font-size: 14px; margin-top: 4px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .stp .d { font-size: 12px; color: var(--quiet); margin-top: 6px; }
+  .stp.done { background: var(--good-soft); border-color: #A7F3D0; } .stp.done .n, .stp.done .d { color: var(--good); }
+  .stp.run { background: var(--accent-soft); border: 2px solid var(--accent); } .stp.run .n, .stp.run .d { color: var(--accent-ink); }
+  .stp.stop { background: var(--bad-soft); border: 2px solid #FCA5A5; } .stp.stop .n, .stp.stop .d { color: var(--bad); }
+  .stp.out { opacity: .45; }
+  .bar { height: 6px; background: #DBEAFE; border-radius: 3px; margin-top: 8px; overflow: hidden; } .bar > i { display: block; height: 6px; background: var(--accent); border-radius: 3px; }
+  .bar.g { background: var(--line); } .bar.g > i { background: #9CA3AF; } .bar.ok { background: #A7F3D0; } .bar.ok > i { background: #10B981; }
+  .todo { display: flex; align-items: center; gap: 12px; padding: 12px; border-radius: 10px; background: #F5F5F4; flex-wrap: wrap; }
+  .todo.bad { background: var(--bad-soft); } .todo.warn { background: var(--warn-soft); }
+  .todo .tt { flex: 1; min-width: 200px; font-size: 14px; }
+  .eprow { display: block; text-decoration: none; color: inherit; font-size: 13px; padding: 2px 0; cursor: pointer; }
+  .eprow .r { display: flex; } .eprow .r span { margin-left: auto; color: var(--quiet); }
+  .eprow .r span.ok { color: var(--good); } .eprow .r span.run { color: var(--accent-ink); } .eprow .r span.bad { color: var(--bad); }
+  .runlog { display: flex; flex-direction: column; gap: 8px; font-size: 13px; } .runlog > div { display: flex; gap: 10px; } .runlog .tm { color: var(--quiet); width: 48px; flex: none; }
+  /* 시작 확인 창 */
+  .modal-bg { position: fixed; inset: 0; background: rgba(24,24,27,.45); z-index: 50; display: flex; align-items: flex-start; justify-content: center; padding: 70px 12px 20px; overflow-y: auto; }
+  .modal { width: 780px; max-width: 100%; background: var(--panel); border-radius: 14px; padding: 28px; display: flex; flex-direction: column; gap: 18px; box-shadow: 0 12px 40px rgba(0,0,0,.18); }
+  .modal h2 { margin: 4px 0 0; font-size: 22px; }
+  .opt { border: 1px solid var(--line2); background: var(--panel); color: var(--ink); border-radius: 8px; padding: 10px 14px; font: inherit; font-size: 13px; min-height: 44px; cursor: pointer; }
+  .opt.on { border: 2px solid var(--accent); background: var(--accent-soft); font-weight: 700; }
+  .estbox { background: var(--soft); border-radius: 10px; padding: 12px 14px; font-size: 13px; line-height: 1.6; }
+  /* 부터/까지 카드(초안 모양) */
+  .rp { display: flex; flex-direction: column; gap: 8px; }
+  .rp-row { display: flex; align-items: stretch; gap: 8px; grid-template-columns: none; }
+  .rp-h { flex: 0 0 44px; display: flex; align-items: center; font-size: 14px; font-weight: 700; color: var(--ink); }
+  .rp-cards { flex: 1; display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); gap: 6px; }
+  .rp-c { display: block; text-align: left; align-items: stretch; border: 1px solid var(--line2); background: var(--panel); border-radius: 10px; padding: 8px 10px; min-height: 58px; font-size: 13px; }
+  .rp-c .rp-l { font-weight: 700; } .rp-c .rp-s { display: block; font-size: 11px; color: var(--quiet); margin-top: 2px; }
+  .rp-c .rp-d { position: static; font-size: 11px; color: inherit; margin-left: 3px; }
+  .rp-c.in { border: 1px solid #93C5FD; background: var(--accent-soft); color: var(--accent-ink); } .rp-c.in .rp-s { color: #3B5BA9; }
+  .rp-c.on { border: 2px solid var(--accent); background: var(--accent); color: #fff; } .rp-c.on .rp-s { color: #DBEAFE; }
+  .rp-c:disabled { border: 1px dashed var(--line); background: var(--soft); color: #B4B4AE; opacity: 1; } .rp-c:disabled .rp-s { color: #B4B4AE; }
+  .rp-sum { margin: 2px 0 0 52px; }
+  /* 제작 콘솔(B안) */
+  .pcon { display: flex; flex-wrap: wrap; margin: -28px -32px 0; min-height: calc(100vh - 70px); }
+  .pside { flex: 0 1 210px; min-width: 190px; background: #FBFBF9; border-right: 1px solid var(--line); padding: 20px 10px; display: flex; flex-direction: column; gap: 2px; }
+  @media (prefers-color-scheme: dark) { .pside { background: var(--soft); } }
+  .pside .lab { font-size: 12px; color: var(--quiet); padding: 0 12px 8px; }
+  .pside select { background: transparent; border: 0; font-weight: 700; font-size: 13px; padding: 8px 12px; }
+  .pside .epi { display: flex; align-items: center; padding: 8px 12px 8px 22px; border-radius: 8px; border: 0; background: none; color: var(--ink); font: inherit; font-size: 13px; text-align: left; cursor: pointer; width: 100%; }
+  .pside .epi.on { background: #EEF2FF; font-weight: 700; } .pside .epi small { margin-left: auto; font-size: 11px; color: var(--quiet); font-weight: 400; }
+  @media (prefers-color-scheme: dark) { .pside .epi.on { background: var(--accent-soft); } }
+  .pmain { flex: 999 1 720px; min-width: 0; padding: 22px 26px; display: flex; flex-direction: column; gap: 14px; }
+  .pmain .card { margin-bottom: 0; }
+  .gcols { display: flex; flex-wrap: wrap; gap: 16px; align-items: flex-start; }
+  .glist { flex: 1 1 330px; min-width: 0; padding: 14px; } .gdetwrap { flex: 1.6 1 480px; min-width: 0; padding: 16px 20px; }
+  .gitem { display: flex; align-items: center; gap: 10px; padding: 8px 10px; border-radius: 10px; border: 1px solid var(--line); background: var(--panel); cursor: pointer; margin-bottom: 6px; }
+  .gitem.sel { border: 2px solid var(--accent); background: #F5F8FF; } @media (prefers-color-scheme: dark) { .gitem.sel { background: var(--accent-soft); } }
+  .gitem .th { width: 36px; height: 64px; border-radius: 5px; background: #3F3F46 center/cover no-repeat; flex: none; }
+  .gitem .gi { flex: 1; min-width: 0; } .gitem .gc { font-size: 13px; font-weight: 700; }
+  .gitem .gd { font-size: 12px; color: #52524E; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; } .gitem .gm { font-size: 11px; color: var(--quiet); }
+  .gdet { display: flex; flex-direction: column; gap: 12px; } .gdet[hidden] { display: none; }
+  .refchips { display: flex; gap: 6px; flex-wrap: wrap; font-size: 12px; } .refchips span { border: 1px solid var(--line); border-radius: 20px; padding: 5px 10px; background: var(--panel); }
+  .shottab { overflow-x: auto; border: 1px solid var(--line); border-radius: 10px; } .shottab table { font-size: 12.5px; min-width: 520px; } .shottab th { background: var(--soft); }
+  .gdet details.pr { border: 1px solid var(--line); border-radius: 10px; padding: 10px 14px; font-size: 13px; }
+  .changed { margin-left: auto; font-size: 13px; color: var(--warn); background: var(--warn-soft); border-radius: 8px; padding: 6px 8px 6px 12px; display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+  @media (max-width: 760px) {
+    header { padding: 8px 12px; } header nav.tabs { order: 3; flex: 1 1 100%; }
+    main { padding: 16px 12px 90px; } .subwrap { padding: 12px 12px 0; } .card { padding: 14px 14px; }
+    .phead h1 { font-size: 22px; } .modeseg { margin-left: 0; } .modeseg button { padding: 8px 12px; min-height: 40px; }
+    .steps6 { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+    .rp-h { flex-basis: 30px; font-size: 12px; } .rp-cards { gap: 3px; } .rp-c { padding: 6px 4px; min-height: 52px; font-size: 11.5px; } .rp-c .rp-s { display: none; } .rp-sum { margin-left: 38px; }
+    .pcon { margin: -16px -12px 0; } .pside { flex: 1 1 100%; max-width: none; flex-direction: row; overflow-x: auto; border-right: 0; border-bottom: 1px solid var(--line); white-space: nowrap; padding: 8px; }
+    .pside > * { flex: none; } .pside .lab { display: none; } .pside .epi { width: auto; padding: 8px 12px; } .pmain { padding: 14px 12px; }
+    .modal { padding: 18px; }
+  }
 </style>
 </head>
 <body>
@@ -9932,11 +10052,12 @@ function useDevice(d) {
 function renderShell() {
   $('#app').innerHTML = `
   <header><span class="brand">NYX WHITE DIRECTOR</span>
+  <nav class="tabs" aria-label="메뉴">${NAV.map(([k, l]) => `${k === 'scripts' || k === 'manage' ? '<span class="navsep" aria-hidden="true"></span>' : ''}<button data-t="${k}">${l}</button>`).join('')}</nav>
+  <span class="hstat" id="hstat"></span>
     <span class="who">${esc(S.user.email)}<br><span class="hide-m">기기: </span>${esc(S.device.name)}</span>
     <button class="helpbtn" id="helpBtn" aria-label="이 화면 사용법">사용법</button>
     <button class="bell" id="bell" aria-label="알림"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M6 8a6 6 0 0 1 12 0c0 7 3 9 3 9H3s3-2 3-9"/><path d="M10.3 21a1.94 1.94 0 0 0 3.4 0"/></svg><span class="badge" id="badge" hidden></span></button></header>
-  <nav class="tabs">${NAV.map(([k, l]) => `<button data-t="${k}">${l}</button>`).join('')}</nav>
-  <nav class="subtabs" id="subnav" hidden></nav>
+  <div class="subwrap" id="subwrap" hidden><nav class="subtabs" id="subnav" hidden></nav></div>
   <main id="main"></main><div id="npanel"></div>`;
   document.querySelectorAll('nav.tabs button').forEach(b => b.onclick = () => go(b.dataset.t === 'manage' ? (S.lastManage || 'agents') : b.dataset.t));
   $('#bell').onclick = toggleNotifPanel;
@@ -10032,7 +10153,7 @@ function go(tab) {
   const sub = $('#subnav');
   if (sub) {
     const items = SUBNAV[grp];
-    sub.hidden = !items;
+    sub.hidden = !items; const sw = $('#subwrap'); if (sw) sw.hidden = !items;
     sub.innerHTML = items ? items.map(([k, l]) => `<button data-st="${k}" class="${k === tab ? 'on' : ''}">${l}</button>`).join('') : '';
     sub.querySelectorAll('button').forEach(b => b.onclick = () => go(b.dataset.st));
   }
@@ -10165,24 +10286,41 @@ async function agentRows() {
 // 홈
 // ------------------------------------------------------------------
 // ------------------------------------------------------------------
-// 홈(리뉴얼 12/4): 오늘 할 일 + 완전 자동 시작 + 화별 진행(대본 → 결과물)
+// 홈(리뉴얼 12/4 · 대표가 고른 A안 초안 그대로): 머리 + 자동 진행 6칸 + 대표 확인 필요 | 화별 진행 + 진행 기록
 // ------------------------------------------------------------------
 const AUTO_STAGES = ['대본', '바이블 소재', '프롬프트', '영상', '타임라인', '결과물'];
+const AUTO_SUB = ['정리·확정', '인물·장소·소품', '생성·샷 리스트', '480p 생성', '조립·자막', '미리보기'];
 const AUTO_TAB = ['scripts', 'bible', 'production', 'production', 'edit', 'edit'];
 const AUTO_WAIT_KIND = { proposal: '대본 흐름 제안', script: '대본 없음', bible: '인물 시트', fail: '실패', twice: '두 번 실패', budget: '예산 한도' };
-// 위 줄 '부터' · 아래 줄 '까지' 카드(하나씩 누름). done = 이미 끝난 단계 번호 집합(✓ 표시만, 다시 할 수도 있음)
+// 진행 방식(완전 자동 / 단계별 수동): 화면마다 오른쪽 위. 이 브라우저에 기억
+S.mode = (() => { try { return localStorage.getItem('nyx.mode') || 'auto'; } catch (e) { return 'auto'; } })();
+const modeSeg = () => `<div class="modeseg" role="group" aria-label="진행 방식"><button data-mode="auto" class="${S.mode === 'auto' ? 'on' : ''}">완전 자동</button><button data-mode="manual" class="${S.mode === 'manual' ? 'on' : ''}">단계별 수동</button></div>`;
+const pageHead = (sub, title, extra = '') => `<div class="phead"><div><div class="psub">${sub}</div><h1>${esc(title)}</h1></div>${extra}${modeSeg()}</div>`;
+document.addEventListener('click', async ev => {
+  const b = ev.target.closest('[data-mode]'); if (!b) return;
+  const m = b.dataset.mode; if (m === S.mode) return;
+  if (m === 'manual') {
+    const live = await q(S.sb.from('auto_runs').select('id').eq('status', 'running')).catch(() => []);
+    if (live.length && !confirm('지금 자동 실행 중입니다. 자동 실행을 멈추고 단계별 수동으로 바꿀까요?\n(만들고 있는 영상은 끝까지 받고, 이미 만든 것은 그대로입니다)')) return;
+    for (const r of live) await q(S.sb.rpc('nyx_auto_control', { p_id: r.id, p_action: 'stop' })).catch(() => {});
+  }
+  S.mode = m; try { localStorage.setItem('nyx.mode', m); } catch (e) {}
+  if (m === 'auto' && S.tab === 'home') S.openStart = true;
+  go(S.tab);
+});
+// 위 줄 '부터' · 아래 줄 '까지' 카드(하나씩 누름). done = 이미 끝난 단계 번호 집합
 function rangePick(id, from, to, done = new Set()) {
   const card = (row, i) => {
     const on = row === 'f' ? i === from : i === to;
     const inr = i >= from && i <= to;
     const dis = row === 't' && i < from;
-    return `<button type="button" class="rp-c ${on ? 'on' : ''} ${inr ? 'in' : ''}" data-rp="${row}${i}" ${dis ? 'disabled' : ''}>
-      <span class="rp-n">${i + 1}</span><span class="rp-l">${AUTO_STAGES[i]}</span>${done.has(i) ? '<span class="rp-d">✓</span>' : ''}</button>`;
+    return `<button type="button" role="radio" aria-checked="${on}" class="rp-c ${on ? 'on' : inr && !dis ? 'in' : ''}" data-rp="${row}${i}" ${dis ? 'disabled' : ''}>
+      <span class="rp-l">${AUTO_STAGES[i]}</span>${done.has(i) ? '<span class="rp-d" aria-label="끝남">✓</span>' : ''}<span class="rp-s">${AUTO_SUB[i]}</span></button>`;
   };
   return `<div class="rp" id="${id}" data-from="${from}" data-to="${to}">
-    <div class="rp-row"><span class="rp-h">부터</span>${AUTO_STAGES.map((_, i) => card('f', i)).join('')}</div>
-    <div class="rp-row"><span class="rp-h">까지</span>${AUTO_STAGES.map((_, i) => card('t', i)).join('')}</div>
-    <p class="quiet rp-sum">${AUTO_STAGES[from]}부터 ${AUTO_STAGES[to]}까지 · ${to - from + 1}단계</p></div>`;
+    <div class="rp-row"><span class="rp-h">부터</span><div class="rp-cards" role="radiogroup" aria-label="부터">${AUTO_STAGES.map((_, i) => card('f', i)).join('')}</div></div>
+    <div class="rp-row"><span class="rp-h">까지</span><div class="rp-cards" role="radiogroup" aria-label="까지">${AUTO_STAGES.map((_, i) => card('t', i)).join('')}</div></div>
+    <p class="quiet rp-sum">${from === to ? `${AUTO_STAGES[from]} 한 단계만` : `${AUTO_STAGES[from]}부터 ${AUTO_STAGES[to]}까지 · ${to - from + 1}단계`} · ✓ = 이미 끝남 · 아래 줄에서 시작보다 앞 칸은 막힘</p></div>`;
 }
 function bindRangePick(id, done, onChange) {
   const el = document.getElementById(id); if (!el) return;
@@ -10200,115 +10338,142 @@ const rangeOf = id => { const el = document.getElementById(id); return el ? [+el
 // 화별 단계 상태(이미 끝났는가)
 async function episodeStages(epIds, seriesId) {
   if (!epIds.length) return {};
-  const [confs, cuts, projs, renders, chars, runs] = await Promise.all([
-    q(S.sb.from('script_versions').select('episode_id').eq('status', 'confirmed').in('episode_id', epIds)),
-    q(S.sb.from('production_cuts').select('episode_id,status,best_take_id,est_usd,method:staging->>method,skip:staging->>auto_skip').in('episode_id', epIds).neq('status', 'cancelled')),
+  const [confs, drafts, cuts, projs, renders, chars, runs, busy] = await Promise.all([
+    q(S.sb.from('script_versions').select('episode_id,version_no').eq('status', 'confirmed').in('episode_id', epIds)),
+    q(S.sb.from('script_versions').select('episode_id').eq('status', 'draft').in('episode_id', epIds)).catch(() => []),
+    q(S.sb.from('production_cuts').select('episode_id,status,best_take_id,est_usd,seconds,method:staging->>method,skip:staging->>auto_skip').in('episode_id', epIds).neq('status', 'cancelled')),
     q(S.sb.from('edit_projects').select('episode_id,rev,first:timeline->clips->0->>id').in('episode_id', epIds)),
-    q(S.sb.from('edit_renders').select('episode_id,status,rev,created_at').eq('kind', 'preview').in('episode_id', epIds).order('created_at', { ascending: false })),
+    q(S.sb.from('edit_renders').select('episode_id,status,rev,created_at,files').eq('kind', 'preview').in('episode_id', epIds).order('created_at', { ascending: false })),
     seriesId ? q(S.sb.from('bible_entries').select('id,image_paths').eq('series_id', seriesId).eq('category', 'character')).catch(() => []) : [],
     q(S.sb.from('auto_runs').select('id,status,episode_ids,from_stage,to_stage,state').in('status', ['running', 'paused'])).catch(() => []),
+    q(S.sb.from('pipeline_tasks').select('episode_id,kind,cut_id').in('episode_id', epIds).in('status', ['queued', 'running']).in('kind', ['writers_room', 'director', 'gpt_cast', 'assemble'])).catch(() => []),
   ]);
-  const busy = await q(S.sb.from('pipeline_tasks').select('episode_id,kind,cut_id').in('episode_id', epIds).in('status', ['queued', 'running']).in('kind', ['writers_room', 'director', 'gpt_cast', 'assemble'])).catch(() => []);
   const noPhoto = chars.filter(c => !(c.image_paths || []).length).length;
   const out = {};
   for (const id of epIds) {
     const ms = cuts.filter(c => c.episode_id === id && c.method === 'multishot' && c.skip !== 'true');
     const pr = projs.find(p => p.episode_id === id), rd = renders.find(r => r.episode_id === id);
     const run = runs.find(r => (r.episode_ids || []).includes(id));
-    const done = new Set();
-    if (confs.some(c => c.episode_id === id)) done.add(0);
-    if (done.has(0) && !noPhoto) done.add(1);
     const bz = k => busy.some(t => t.episode_id === id && t.kind === k && !t.cut_id);
-    if (done.has(0) && bz('writers_room')) done.delete(0);
+    const conf = confs.filter(c => c.episode_id === id).sort((a, b) => b.version_no - a.version_no)[0];
+    const done = new Set();
+    if (conf && !bz('writers_room')) done.add(0);
+    if (done.has(0) && !noPhoto) done.add(1);
     if (ms.length && !bz('director')) done.add(2);
     if (ms.length && ms.every(c => c.best_take_id)) done.add(3);
     if (pr?.first) done.add(4);
     if (pr?.first && rd?.status === 'done' && rd.rev === pr.rev) done.add(5);
-    out[id] = { done, ms, run, runStage: run ? (run.state?.[id]?.stage ?? run.from_stage) : null, waiting: run?.state?.[id]?.waiting || null,
-      left: ms.filter(c => !c.best_take_id), noPhoto };
+    out[id] = { done, ms, run, conf, draft: drafts.some(d => d.episode_id === id), runStage: run ? (run.state?.[id]?.stage ?? run.from_stage) : null, waiting: run?.state?.[id]?.waiting || null,
+      left: ms.filter(c => !c.best_take_id), noPhoto, render: rd, secs: ms.reduce((a, c) => a + (c.seconds || 0), 0), busyDir: bz('director'), busyWr: bz('writers_room') };
   }
   return out;
+}
+// 칸 하나(단계)의 한 줄 내용
+function stageLine(i, st) {
+  if (!st) return '';
+  if (i === 0) return st.conf ? `확정 v${st.conf.version_no}` : st.busyWr ? '작가실 정리 중' : st.draft ? '정리본 확정 전' : '원고';
+  if (i === 1) return st.noPhoto ? `사진 없는 인물 ${st.noPhoto}명` : '인물 시트 준비됨';
+  if (i === 2) return st.busyDir ? '감독 설계 중' : st.ms.length ? `생성 ${st.ms.length}개` : '설계 전';
+  if (i === 3) return st.ms.length ? `생성 ${st.ms.length - st.left.length} / ${st.ms.length}` : '—';
+  if (i === 4) return st.done.has(4) ? '조립됨' : '자동 조립';
+  return st.render?.status === 'done' ? `미리보기 ${fmtMS(st.render.files?.seconds || 0)}` : '미리보기';
+}
+function stepTiles(st, run, epId) {
+  const cur = run ? (run.state?.[epId]?.stage ?? run.from_stage) : -1, waiting = run?.state?.[epId]?.waiting;
+  return `<div class="steps6">${AUTO_STAGES.map((l, i) => {
+    const out = run && (i < run.from_stage || i > run.to_stage);
+    const k = st?.done.has(i) && !(run && i === cur) ? 'done' : run && i === cur ? (waiting ? 'stop' : 'run') : '';
+    const tail = k === 'run' && i === 3 && st?.ms.length ? `<div class="bar"><i style="width:${Math.round((st.ms.length - st.left.length) / st.ms.length * 100)}%"></i></div>`
+      : `<div class="d">${k === 'done' ? '완료' : k === 'run' ? '진행 중' : k === 'stop' ? '대표 확인 대기' : out ? '범위 밖' : '대기'}</div>`;
+    return `<a class="stp ${k} ${out ? 'out' : ''}" data-hgo="${AUTO_TAB[i]}" data-ep="${epId}"><div class="n">${i + 1} ${l}</div><div class="t">${esc(stageLine(i, st))}</div>${tail}</a>`; }).join('')}</div>`;
 }
 
 async function viewHome(main) {
   const series = await q(S.sb.from('series').select('id,title,on_hold').order('created_at'));
   if (!S.seriesId || !series.some(s => s.id === S.seriesId)) S.seriesId = (series.find(s => !s.on_hold) || series[0])?.id || null;
-  const [eps, runs, agents, rateRow] = await Promise.all([
+  const ser = series.find(s => s.id === S.seriesId);
+  const weekAgo = new Date(Date.now() - 7 * 864e5).toISOString();
+  const [eps, runs, agents, rateRow, props, week] = await Promise.all([
     S.seriesId ? q(S.sb.from('episodes').select('id,number,title,status').eq('series_id', S.seriesId).order('number')) : [],
     q(S.sb.from('auto_runs').select('*').order('created_at', { ascending: false }).limit(6)).catch(() => []),
     agentRows(),
     S.sb.from('cost_settings').select('krw_per_usd').eq('id', 1).maybeSingle().then(r => r.data, () => null),
+    q(S.sb.from('story_proposals').select('id,episode_id,scene_no').eq('status', 'proposed')).catch(() => []),
+    q(S.sb.from('cost_events').select('usd,krw').gte('occurred_at', weekAgo).limit(20000)).catch(() => []),
   ]);
   const rate = Number(rateRow?.krw_per_usd || 1340); S.prodRate = rate;
   const stages = await episodeStages(eps.map(e => e.id), S.seriesId);
   const live = runs.filter(r => ['running', 'paused'].includes(r.status) && (!r.series_id || r.series_id === S.seriesId));
   const lastDone = runs.find(r => !['running', 'paused'].includes(r.status) && r.series_id === S.seriesId);
   const epNo = id => eps.find(e => e.id === id)?.number;
-  S.autoSel = S.autoSel?.filter(id => eps.some(e => e.id === id));
-  if (!S.autoSel?.length) { const nx = eps.find(e => !stages[e.id]?.done.has(5)) || eps[0]; S.autoSel = nx ? [nx.id] : []; }
-  // 시작 범위 기본값: 고른 화에서 아직 안 끝난 첫 단계 ~ 결과물
-  const doneAll = new Set([0, 1, 2, 3, 4, 5].filter(i => S.autoSel.every(id => stages[id]?.done.has(i))));
-  const f0 = S.autoFrom ?? [0, 1, 2, 3, 4, 5].find(i => !doneAll.has(i)) ?? 0, t0 = S.autoTo ?? 5;
-  const offline = agents.filter(a => a.last_seen_at && !a.alive && ['office', 'server'].includes(a.role));   // 들고 다니는 노트북(이동용)이 꺼진 건 알리지 않음
+  const weekKrw = week.reduce((a, c) => a + Number(c.krw ?? Number(c.usd || 0) * rate), 0);
+  const offline = agents.filter(a => a.last_seen_at && !a.alive && ['office', 'server'].includes(a.role));
   const waits = live.flatMap(r => Object.entries(r.state || {}).filter(([k, v]) => k !== '_last_wait' && v?.waiting).map(([ep, v]) => ({ run: r, ep, w: v.waiting })));
-  const estFor = (ids, f, t) => {
-    if (t < 3 || f > 3) return 0;
-    let usd = 0, unknown = 0;
-    ids.forEach(id => { const st = stages[id]; if (st?.ms.length) usd += st.left.reduce((a, c) => a + Number(c.est_usd || 0), 0); else unknown++; });
-    return Math.round(usd * rate + unknown * 56000);
+  const propsBy = {}; props.forEach(p => { if (eps.some(e => e.id === p.episode_id)) (propsBy[p.episode_id] = propsBy[p.episode_id] || []).push(p); });
+  const hs = $('#hstat'); if (hs) hs.textContent = `${ser?.title || ''}${live.length ? ` · 자동 진행 ${live.length}` : ''}`;
+
+  // 자동 진행 상자(진행 중 · 멈춤 · 방금 끝남)
+  const runBox = r => {
+    const ids = r.episode_ids || []; const cur = ids.find(id => !r.state?.[id]?.done) || ids.at(-1);
+    const st = stages[cur], nW = ids.filter(id => r.state?.[id]?.waiting).length;
+    const done = !['running', 'paused'].includes(r.status);
+    const title = `${ids.map(epNo).filter(Boolean).map(n => n + '화').join(' · ')} · ${done ? (r.status === 'done' ? '결과물까지 끝' : '멈춤') : r.status === 'paused' ? '일시정지' : nW ? `대표 확인 ${nW}건 때문에 일부 대기` : '자동 진행 중'}`;
+    const tag = done ? pill(r.status === 'done' ? '완료' : '멈춤', r.status === 'done' ? 'good' : '') : r.status === 'paused' ? pill('일시정지', 'warn') : nW ? pill('멈춤', 'bad') : pill(`${AUTO_STAGES[r.from_stage]}부터 ${AUTO_STAGES[r.to_stage]}까지`, 'accent');
+    const foot = done ? `<div class="row" style="gap:10px">${st?.render?.status === 'done' ? `<button class="btn primary" data-hgo="edit" data-ep="${cur}">▶ 결과물 보기 ${fmtMS(st.render.files?.seconds || 0)}</button>` : ''}<button class="btn" data-hgo="edit" data-ep="${cur}">편집에서 손보기</button>
+        ${(() => { const nx = eps.find(e => e.number === (epNo(ids.at(-1)) || 0) + 1); return nx ? `<button class="btn" data-hnext="${nx.id}">${nx.number}화도 자동으로</button>` : ''; })()}</div>`
+      : `<div class="row" style="gap:10px">${r.status === 'paused' ? `<button class="btn primary" data-hctl="resume" data-id="${r.id}">다시 시작</button>` : `<button class="btn" data-hctl="pause" data-id="${r.id}">일시정지</button>`}
+        <button class="btn" data-hctl="stop" data-id="${r.id}">여기서부터 수동으로</button><span class="quiet" style="font-size:12px">일시정지해도 지금 만드는 생성은 끝까지 받습니다 · 단계 칸을 누르면 그 화면으로</span></div>`;
+    return `<section class="card" aria-label="자동 진행" style="display:flex;flex-direction:column;gap:16px">
+      <div class="row" style="gap:12px"><div class="sec-t">${esc(title)}</div>${tag}<div style="margin-left:auto;font-size:13px;color:#52524E">${done ? '실제' : ''} ₩${Number(r.spent_krw || 0).toLocaleString()} / 한도 ₩${Number(r.budget_krw).toLocaleString()}${done ? ` · ${fmt(r.finished_at || r.updated_at)}` : ''}</div></div>
+      ${stepTiles(st, done ? null : r, cur)}${foot}</section>`;
   };
+  const showDone = !live.length && lastDone && Date.now() - new Date(lastDone.finished_at || lastDone.updated_at) < 24 * 3600e3;
+
+  // 대표 확인 필요
+  const todo = [];
+  waits.forEach(({ run, ep, w }) => todo.push(`<div class="todo ${w.kind === 'budget' || w.kind === 'proposal' ? 'warn' : 'bad'}">${pill(AUTO_WAIT_KIND[w.kind] || '확인', w.kind === 'budget' || w.kind === 'proposal' ? 'warn' : 'bad')}
+    <div class="tt"><b>${epNo(ep) ? epNo(ep) + '화' : ''}</b> ${esc(w.text)}</div><div class="row" style="gap:6px">${w.kind === 'proposal' || w.kind === 'script' ? `<button class="btn dark" data-hgo="scripts" data-ep="${ep}">보고 정하기</button>`
+      : w.kind === 'bible' ? `<button class="btn dark" data-hgo="bible">바이블에서 보기</button>`
+      : w.kind === 'budget' ? `<button class="btn dark" data-hbud="${run.id}" data-cur="${run.budget_krw}">예산 늘리기</button>`
+      : w.kind === 'twice' ? `<button class="btn dark" data-hgo="production" data-ep="${ep}">보고 다시 만들기</button>${w.cut_id ? `<button class="btn" data-hskip="${w.cut_id}" data-run="${run.id}">이 생성 없이 진행</button>` : ''}`
+      : `<button class="btn dark" data-hgo="${AUTO_TAB[run.state?.[ep]?.stage ?? 0]}" data-ep="${ep}">보기</button>`}</div></div>`));
+  Object.entries(propsBy).forEach(([ep, ps]) => { if (waits.some(x => x.ep === ep && x.w.kind === 'proposal')) return;
+    todo.push(`<div class="todo">${pill('대본', '')}<div class="tt">${epNo(ep)}화 <b>${[...new Set(ps.map(p => p.scene_no).filter(Boolean))].map(n => 'S#' + n).join(' · ') || ''}</b> 흐름 변경 제안 ${ps.length}건</div><button class="btn" data-hgo="scripts" data-ep="${ep}">보고 정하기</button></div>`); });
+  offline.forEach(a => todo.push(`<div class="todo bad">${pill('에이전트', 'bad')}<div class="tt"><b>${esc(a.name)}</b> 꺼짐 — 켜져 있어야 자동 실행·제작이 진행됩니다</div><button class="btn" data-hgo="agents">에이전트 보기</button></div>`));
+
+  // 화별 진행: 진척(끝난 단계 수)과 지금 위치
+  const epLine = e => { const st = stages[e.id]; const n = st?.done.size || 0;
+    const now = st?.run ? st.runStage : [0, 1, 2, 3, 4, 5].find(i => !st?.done.has(i));
+    const lab = n === 6 ? `결과물 ${st.render?.files?.seconds ? fmtMS(st.render.files.seconds) : '✓'}` : st?.waiting ? `${AUTO_STAGES[now]} · 멈춤` : now === 3 && st?.ms.length ? `영상 ${st.ms.length - st.left.length}/${st.ms.length}` : now === 0 ? (st?.draft ? '정리본 확정 전' : '원고') : `${AUTO_STAGES[now]}${st?.run ? ' 진행 중' : ' 차례'}`;
+    const k = n === 6 ? 'ok' : st?.waiting ? 'bad' : st?.run ? 'run' : '';
+    return `<a class="eprow" data-pgo="${AUTO_TAB[Math.min(now ?? 5, 5)]}" data-ep="${e.id}"><div class="r"><b>${e.number}화</b><span class="${k}">${esc(lab)}</span></div><div class="bar ${n === 6 ? 'ok' : st?.run ? '' : 'g'}"><i style="width:${Math.round(n / 6 * 100)}%"></i></div></a>`; };
+  const logRun = live[0] || lastDone;
+
   main.innerHTML = `
-  <div class="row" style="gap:8px;align-items:center;margin-bottom:6px"><h2 style="margin:0">오늘 할 일</h2>
-    ${series.length > 1 ? `<select id="hSer" style="width:auto;margin-left:auto">${series.map(s => `<option value="${s.id}" ${s.id === S.seriesId ? 'selected' : ''}>${esc(s.title)}</option>`).join('')}</select>` : `<span class="quiet" style="margin-left:auto">${esc(series[0]?.title || '')}</span>`}</div>
-  ${waits.length ? `<div class="card hw">${waits.map(({ run, ep, w }) => `<div class="hw-it">
-      ${pill(AUTO_WAIT_KIND[w.kind] || '확인', w.kind === 'budget' || w.kind === 'proposal' ? 'warn' : 'bad')}
-      <span class="hw-t"><b>자동 실행 멈춤 · ${esc(epNo(ep) ? epNo(ep) + '화' : '')}</b> ${esc(w.text)}</span>
-      <span class="row" style="gap:4px">${w.kind === 'proposal' || w.kind === 'script' ? `<button class="btn small primary" data-hgo="scripts" data-ep="${ep}">대본에서 정하기</button>`
-        : w.kind === 'bible' ? `<button class="btn small primary" data-hgo="bible">바이블 보기</button>`
-        : w.kind === 'budget' ? `<button class="btn small primary" data-hbud="${run.id}" data-cur="${run.budget_krw}">예산 늘리기</button>`
-        : w.kind === 'twice' ? `<button class="btn small primary" data-hgo="production" data-ep="${ep}">제작에서 보기</button>${w.cut_id ? `<button class="btn small" data-hskip="${w.cut_id}" data-run="${run.id}">이 생성 빼고 진행</button>` : ''}`
-        : `<button class="btn small primary" data-hgo="${AUTO_TAB[run.state?.[ep]?.stage ?? 0]}" data-ep="${ep}">보기</button>`}</span></div>`).join('')}</div>` : ''}
-  ${offline.length ? `<div class="msg err" style="margin-bottom:10px">에이전트 꺼짐: ${offline.map(a => esc(a.name)).join(', ')} — 켜져 있어야 자동 실행·제작이 진행됩니다. <a href="#agents" data-hgo="agents">에이전트 보기</a></div>` : ''}
-  <div id="inbox"></div>
-
-  ${live.map(r => { const e1 = (r.episode_ids || []).map(epNo).filter(Boolean); const cur = (r.episode_ids || []).find(id => !r.state?.[id]?.done) || r.episode_ids?.[0];
-    const stg = r.state?.[cur]?.stage ?? r.from_stage;
-    return `<div class="card autorun ${r.status}">
-    <div class="row" style="gap:8px"><b>${r.status === 'paused' ? '⏸ 자동 실행 일시정지' : '▶ 자동 실행 중'}</b>
-      <span class="quiet">${e1.map(n => n + '화').join(', ')} · ${AUTO_STAGES[r.from_stage]}부터 ${AUTO_STAGES[r.to_stage]}까지</span>
-      <span style="margin-left:auto" class="row">${r.status === 'paused' ? `<button class="btn small primary" data-hctl="resume" data-id="${r.id}">다시 시작</button>` : `<button class="btn small" data-hctl="pause" data-id="${r.id}">일시정지</button>`}
-        <button class="btn small danger" data-hctl="stop" data-id="${r.id}">멈추고 수동으로</button></span></div>
-    <div class="ar-steps">${AUTO_STAGES.map((l, i) => `<span class="ar-s ${i < r.from_stage || i > r.to_stage ? 'out' : i < stg ? 'ok' : i === stg ? 'now' : ''}">${i < stg && i >= r.from_stage ? '✓ ' : ''}${l}</span>`).join('<span class="ar-a">›</span>')}</div>
-    <div class="row quiet" style="font-size:12.5px;gap:12px"><span>예산 ₩${Number(r.budget_krw).toLocaleString()} 중 ₩${Number(r.spent_krw || 0).toLocaleString()} 사용</span><span>시작 ${fmt(r.started_at)}</span></div>
-    ${(r.log || []).length ? `<details><summary class="quiet" style="font-size:12.5px">진행 기록 ${(r.log || []).length}개</summary><ul class="ar-log">${(r.log || []).slice(0, 15).map(l => `<li><span class="quiet">${esc(fmt(l.at))}</span> ${esc(l.text)}</li>`).join('')}</ul></details>` : ''}
-  </div>`; }).join('')}
-
-  <div class="card autostart" ${live.length ? 'style="opacity:.75"' : ''}>
-    <div class="row" style="gap:8px"><h3 style="margin:0">⚡ 완전 자동</h3><span class="quiet" style="font-size:12.5px">고른 화를 정한 구간만큼 알아서 이어 만듭니다. 대본 흐름 제안·두 번 실패·예산 한도만 멈추고 여기 위에 올립니다.</span></div>
-    <div class="as-sec"><span class="as-h">어떤 화</span><div class="as-eps">${eps.map(e => `<label class="as-ep ${S.autoSel.includes(e.id) ? 'on' : ''}"><input type="checkbox" data-asep="${e.id}" ${S.autoSel.includes(e.id) ? 'checked' : ''}>${e.number}화${stages[e.id]?.done.has(5) ? ' ✓' : ''}</label>`).join('') || '<span class="quiet">화가 없습니다 — 대본 탭에서 만드세요</span>'}</div></div>
-    <div class="as-sec"><span class="as-h">어디서 어디까지</span>${rangePick('hRange', f0, t0, doneAll)}</div>
-    <div class="as-sec"><span class="as-h">예산 한도</span><div class="row" style="gap:6px">₩<input id="hBudget" type="number" step="10000" min="0" style="width:130px" value="${S.autoBudget || Math.max(50000, Math.ceil(estFor(S.autoSel, f0, t0) * 1.3 / 10000) * 10000)}">
-      <span class="quiet" id="hEst" style="font-size:12.5px"></span></div></div>
-    <div class="row" style="justify-content:flex-end;gap:8px"><span class="quiet" style="font-size:12.5px">${live.length ? '지금 실행 중인 자동 실행은 멈추고 새로 시작합니다' : ''}</span><button class="btn primary" id="hStart" ${eps.length ? '' : 'disabled'}>자동으로 시작</button></div>
+  ${pageHead(series.length > 1 ? `<select id="hSer" aria-label="시리즈">${series.map(s => `<option value="${s.id}" ${s.id === S.seriesId ? 'selected' : ''}>${esc(s.title)}</option>`).join('')}</select>` : esc(ser?.title || '전체 시리즈'), '오늘 할 일',
+    `<button class="btn primary" id="hOpen" ${eps.length ? '' : 'disabled'}>⚡ 완전 자동 시작</button>`)}
+  ${live.map(runBox).join('')}${showDone ? runBox(lastDone) : ''}
+  ${!live.length && !showDone ? `<section class="card" style="display:flex;flex-direction:column;gap:14px"><div class="row" style="gap:12px"><div class="sec-t">자동 진행 없음</div>${pill(S.mode === 'auto' ? '완전 자동' : '단계별 수동', S.mode === 'auto' ? 'accent' : '')}<span class="quiet" style="margin-left:auto">화를 고르고 어디서부터 어디까지만 정하면 알아서 이어 갑니다</span></div>
+    ${(() => { const nx = eps.find(e => !stages[e.id]?.done.has(5)); return nx ? `<div class="quiet" style="font-size:13px">다음 차례: <b style="color:var(--ink)">${nx.number}화</b></div>${stepTiles(stages[nx.id], null, nx.id)}` : ''; })()}</section>` : ''}
+  <div class="cols">
+    <section class="card" aria-label="대표 확인 필요" style="flex:3 1 440px"><div class="sec-t" style="margin-bottom:12px">대표 확인 필요 ${todo.length}</div>
+      <div style="display:flex;flex-direction:column;gap:10px">${todo.join('') || '<div class="quiet">지금 대표님이 정할 것은 없습니다.</div>'}</div>
+      <details style="margin-top:14px"><summary class="quiet" style="cursor:pointer">적용 대기함 · 정리본·제안·바이블 수정안·실패한 일</summary><div id="inbox" style="margin-top:10px"></div></details></section>
+    <section class="card" aria-label="화별 진행" style="flex:2 1 300px"><div class="sec-t" style="margin-bottom:12px">화별 진행</div>
+      <div style="display:flex;flex-direction:column;gap:12px;max-height:420px;overflow-y:auto;padding-right:4px">${eps.map(epLine).join('') || '<span class="quiet">화가 없습니다 — 대본 탭에서 만드세요</span>'}</div>
+      <div style="border-top:1px solid var(--line);padding-top:12px;margin-top:12px;display:flex;color:#52524E;font-size:13px">이번 주 비용<b style="margin-left:auto;color:var(--ink)">₩${Math.round(weekKrw).toLocaleString()}</b></div></section>
   </div>
+  ${logRun && (logRun.log || []).length ? `<section class="card" aria-label="진행 기록"><div class="sec-t" style="margin-bottom:10px">진행 기록</div><div class="runlog">${(logRun.log || []).slice(0, 12).map(l => `<div><span class="tm">${esc(new Date(l.at).toLocaleTimeString('ko-KR', { hour: '2-digit', minute: '2-digit', hour12: false }))}</span><span>${esc(l.text)}</span></div>`).join('')}</div></section>` : ''}
+  <div id="hModal"></div>`;
 
-  <h3>화별 진행</h3>
-  <div class="card" style="padding:6px 8px;overflow-x:auto"><table class="pipe"><tr><th>화</th>${AUTO_STAGES.map((l, i) => `<th>${i + 1} ${l}</th>`).join('')}</tr>
-    ${eps.map(e => { const st = stages[e.id] || { done: new Set() };
-      return `<tr><td><b>${e.number}화</b> <span class="quiet">${esc(e.title || '')}</span></td>${AUTO_STAGES.map((_, i) => {
-        const now = st.run && st.runStage === i, ok = st.done.has(i);
-        const txt = ok ? '✓' : now ? (st.waiting ? '멈춤' : '진행 중') : i === 3 && st.ms.length ? `${st.ms.length - st.left.length}/${st.ms.length}` : i === 1 && st.noPhoto && st.done.has(0) ? `사진 ${st.noPhoto}명 없음` : '·';
-        return `<td class="pc ${ok ? 'ok' : ''} ${now ? (st.waiting ? 'wait' : 'now') : ''}" data-pgo="${AUTO_TAB[i]}" data-ep="${e.id}">${txt}</td>`; }).join('')}</tr>`; }).join('')}
-  </table></div>
-  ${lastDone ? `<p class="quiet" style="font-size:12.5px">마지막 자동 실행: ${(lastDone.episode_ids || []).map(epNo).filter(Boolean).map(n => n + '화').join(', ')} · ${lastDone.status === 'done' ? '끝' : '멈춤'} · ₩${Number(lastDone.spent_krw || 0).toLocaleString()} · ${fmt(lastDone.finished_at || lastDone.updated_at)}</p>` : ''}
-  <p class="quiet" style="font-size:12.5px">에이전트: ${agents.map(a => `${esc(a.name)} ${a.alive ? (a.paused ? '일시정지' : '켜짐') : a.last_seen_at ? '꺼짐' : '설치 전'}`).join(' · ') || '없음'}</p>`;
-
-  const hs = $('#hSer'); if (hs) hs.onchange = e => { S.seriesId = e.target.value; S.autoSel = null; go('home'); };
+  const sel = $('#hSer'); if (sel) sel.onchange = e => { S.seriesId = e.target.value; S.autoSel = null; go('home'); };
   main.querySelectorAll('[data-hgo]').forEach(b => b.onclick = e => { e.preventDefault(); if (b.dataset.ep) S.episodeId = b.dataset.ep; go(b.dataset.hgo); });
   main.querySelectorAll('[data-pgo]').forEach(td => td.onclick = () => { S.episodeId = td.dataset.ep; go(td.dataset.pgo); });
   main.querySelectorAll('[data-hctl]').forEach(b => b.onclick = guard(async () => {
-    if (b.dataset.hctl === 'stop' && !confirm('자동 실행을 멈춥니다. 지금 만들고 있는 영상은 끝까지 만들고, 그 다음부터는 각 탭에서 손으로 진행합니다.')) return;
-    await q(S.sb.rpc('nyx_auto_control', { p_id: b.dataset.id, p_action: b.dataset.hctl })); go('home');
+    if (b.dataset.hctl === 'stop' && !confirm('자동 실행을 여기서 멈춥니다. 지금 만들고 있는 영상은 끝까지 받고, 그 다음부터는 각 탭에서 손으로 진행합니다.')) return;
+    await q(S.sb.rpc('nyx_auto_control', { p_id: b.dataset.id, p_action: b.dataset.hctl }));
+    if (b.dataset.hctl === 'stop') { S.mode = 'manual'; try { localStorage.setItem('nyx.mode', 'manual'); } catch (e) {} }
+    go('home');
   }));
   main.querySelectorAll('[data-hbud]').forEach(b => b.onclick = guard(async () => {
     const v = prompt('새 예산 한도(원)', String(Math.round(Number(b.dataset.cur) * 1.5 / 10000) * 10000)); if (!v) return;
@@ -10319,28 +10484,72 @@ async function viewHome(main) {
     if (!confirm('이 생성은 빼고 타임라인을 만듭니다. 나중에 제작 탭에서 따로 만들 수 있습니다.')) return;
     await q(S.sb.rpc('nyx_auto_skip_cut', { p_cut: b.dataset.hskip })); await q(S.sb.rpc('nyx_auto_control', { p_id: b.dataset.run, p_action: 'kick' })); go('home');
   }));
-  const showEst = () => {
-    const [f, t] = rangeOf('hRange'); const est = estFor(S.autoSel, f, t); const o = $('#hEst');
-    if (o) o.textContent = f > 3 ? '영상을 만들지 않는 구간 — 타임라인·결과물은 에이전트 컴퓨터가 만들어 비용이 없습니다' : t < 3 ? '영상을 만들지 않는 구간 — 작가실·감독(Claude)·인물 시트(GPT) 비용만 듭니다(한 화 프롬프트 약 ₩2,500)' : `예상 영상 비용 약 ₩${est.toLocaleString()}${S.autoSel.some(id => !stages[id]?.ms.length) ? ' (설계 전인 화는 1화 실제 ₩56,000 기준)' : ''}`;
-  };
-  bindRangePick('hRange', doneAll, (f, t) => { S.autoFrom = f; S.autoTo = t; showEst(); });
-  showEst();
-  main.querySelectorAll('[data-asep]').forEach(c => c.onchange = () => {
-    S.autoSel = [...main.querySelectorAll('[data-asep]:checked')].map(x => x.dataset.asep); S.autoFrom = S.autoTo = undefined; go('home');
-  });
-  $('#hBudget').oninput = e => { S.autoBudget = e.target.value; };
-  $('#hStart').onclick = guard(async () => {
-    const [f, t] = rangeOf('hRange'); const bud = parseInt($('#hBudget').value, 10) || 0;
-    const ids = eps.filter(e => S.autoSel.includes(e.id)).map(e => e.id);
-    if (!ids.length) return toast('화를 하나 이상 고르세요');
-    if (t >= 3 && f <= 3 && bud <= 0) return toast('영상까지 가려면 예산 한도를 정하세요');
-    if (!confirm(`${ids.map(epNo).map(n => n + '화').join(', ')}\n${AUTO_STAGES[f]}부터 ${AUTO_STAGES[t]}까지 자동으로 진행합니다.${t >= 3 && f <= 3 ? `\n영상 생성 예산 한도 ₩${bud.toLocaleString()} — 이 안에서는 대표 승인 없이 만듭니다.` : ''}${live.length ? '\n지금 실행 중인 자동 실행은 멈춥니다.' : ''}`)) return;
-    await q(S.sb.rpc('nyx_auto_start', { p_series: S.seriesId, p_episodes: ids, p_from: f, p_to: t, p_budget: bud }));
-    S.autoBudget = S.autoFrom = S.autoTo = undefined;
-    toast('자동 실행을 시작했습니다'); go('home');
-  });
+  main.querySelectorAll('[data-hnext]').forEach(b => b.onclick = () => { S.autoSel = [b.dataset.hnext]; S.autoScope = 'one'; openAutoStart(eps, stages, rate, live, ser); });
+  $('#hOpen').onclick = () => openAutoStart(eps, stages, rate, live, ser);
+  if (S.openStart) { S.openStart = false; if (!live.length && eps.length) openAutoStart(eps, stages, rate, live, ser); }
   renderInbox().catch(e => console.warn('대기함 실패', e));
 }
+
+// 완전 자동 시작 확인 창(초안 Auto1): 범위 · 어디서부터 어디까지 · 예산 · 단계별 예상
+function openAutoStart(eps, stages, rate, live, ser) {
+  const box = $('#hModal'); if (!box) return;
+  const firstOpen = eps.find(e => !stages[e.id]?.done.has(5)) || eps[0];
+  S.autoScope = S.autoScope || 'one';
+  if (!S.autoSel?.length || !S.autoSel.every(id => eps.some(e => e.id === id))) S.autoSel = firstOpen ? [firstOpen.id] : [];
+  const ids = () => S.autoScope === 'all' ? eps.map(e => e.id) : S.autoSel;
+  const doneOf = () => new Set([0, 1, 2, 3, 4, 5].filter(i => ids().length && ids().every(id => stages[id]?.done.has(i))));
+  // 단계별 예상(원): 대본 ₩300 · 인물 시트(없는 사람 수 × ₩350) · 프롬프트 ₩2,500 · 영상(설계된 생성의 예상값, 설계 전이면 1화 실제 ₩56,000)
+  const per = (f, t) => {
+    const n = ids().length, e = [0, 0, 0, 0, 0, 0];
+    if (f <= 0 && t >= 0) e[0] = 300 * n;
+    if (f <= 1 && t >= 1) e[1] = Math.round((stages[ids()[0]]?.noPhoto || 0) * 350);
+    if (f <= 2 && t >= 2) e[2] = ids().filter(id => !stages[id]?.ms.length || f <= 2).length * 2500;
+    if (f <= 3 && t >= 3) e[3] = ids().reduce((a, id) => { const st = stages[id]; return a + (st?.ms.length && f > 2 ? Math.round(st.left.reduce((x, c) => x + Number(c.est_usd || 0), 0) * rate) : 56000); }, 0);
+    return e;
+  };
+  const draw = () => {
+    const done = doneOf();
+    let [f, t] = S.autoRange || [[0, 1, 2, 3, 4, 5].find(i => !done.has(i)) ?? 0, 5];
+    const e = per(f, t), tot = e.reduce((a, b) => a + b, 0);
+    const bud = S.autoBudget ?? Math.max(30000, Math.ceil(tot * 1.25 / 10000) * 10000);
+    const epNames = ids().map(id => eps.find(x => x.id === id)?.number).filter(Boolean);
+    box.innerHTML = `<div class="modal-bg" id="amBg"><div class="modal" role="dialog" aria-label="완전 자동 시작">
+      <div><div class="quiet">${esc(ser?.title || '')}</div><h2>완전 자동으로 만들까요?</h2></div>
+      <div><div style="font-size:13px;font-weight:700;margin-bottom:8px">범위</div>
+        <div class="row" style="gap:8px"><button class="opt ${S.autoScope === 'one' ? 'on' : ''}" data-scope="one">이 화만 (${eps.find(x => x.id === S.autoSel[0])?.number || '?'}화)</button>
+          <button class="opt ${S.autoScope === 'pick' ? 'on' : ''}" data-scope="pick">화 고르기</button><button class="opt ${S.autoScope === 'all' ? 'on' : ''}" data-scope="all">시리즈 전체 ${eps.length}화</button></div>
+        ${S.autoScope !== 'all' ? `<div class="as-eps" style="margin-top:10px">${eps.map(x => `<label class="as-ep ${S.autoSel.includes(x.id) ? 'on' : ''}"><input type="${S.autoScope === 'one' ? 'radio' : 'checkbox'}" name="amEp" data-amep="${x.id}" ${S.autoSel.includes(x.id) ? 'checked' : ''}>${x.number}화${stages[x.id]?.done.has(5) ? ' ✓' : ''}</label>`).join('')}</div>` : ''}</div>
+      <div><div class="row" style="gap:10px;margin-bottom:10px;align-items:baseline"><b style="font-size:13px">어디서부터 어디까지</b><span class="quiet" style="font-size:12px">위에서 하나, 아래에서 하나</span>
+        <span style="margin-left:auto;font-size:13px;color:var(--accent-ink);font-weight:700">${AUTO_STAGES[f]}${f === t ? ' 한 단계' : `부터 ${AUTO_STAGES[t]}까지`} · 예상 ₩${tot.toLocaleString()}</span></div>
+        ${rangePick('amRange', f, t, done)}
+        <div class="quiet" style="font-size:12px;margin-top:6px">예: 대본은 직접 확정했으면 "바이블 소재부터 결과물까지" · 생성 리스트를 손봤으면 "영상부터 타임라인까지" · 이미 끝난 칸은 건너뜁니다</div></div>
+      <div><div style="font-size:13px;font-weight:700;margin-bottom:8px">예산 한도</div><div class="row" style="gap:10px">₩<input id="amBud" type="number" step="10000" min="0" value="${bud}" aria-label="예산 한도" style="width:160px;font-size:15px;background:var(--panel)">
+        <span class="quiet">예상 ₩${tot.toLocaleString()} · 한도에 닿으면 멈춤</span></div></div>
+      <div class="estbox">단계별 예상: ${AUTO_STAGES.map((l, i) => i >= f && i <= t ? `${l} ₩${e[i].toLocaleString()}` : '').filter(Boolean).join(' · ')}${ids().some(id => !stages[id]?.ms.length) && f <= 3 && t >= 3 ? ' (설계 전인 화의 영상은 1화 실제 비용 기준)' : ''}<br>
+        <span class="quiet">대본 흐름 제안 · 인물 시트 실패 · 두 번 실패 · 예산 한도 때만 멈추고 "오늘 할 일"로 알립니다 · ${epNames.length > 1 ? '화는 차례대로 하나씩' : ''}</span>${live.length ? '<br><b>지금 실행 중인 자동 실행은 멈추고 새로 시작합니다</b>' : ''}</div>
+      <div class="row" style="gap:10px;justify-content:flex-end"><button class="btn" id="amNo">취소</button><button class="btn primary" id="amGo" style="padding:12px 22px;font-size:15px" ${ids().length ? '' : 'disabled'}>₩${Number(bud).toLocaleString()} 안에서 자동 시작</button></div>
+    </div></div>`;
+    S.autoRange = [f, t];
+    bindRangePick('amRange', done, (a, b) => { S.autoRange = [a, b]; S.autoBudget = undefined; draw(); });
+    box.querySelectorAll('[data-scope]').forEach(b => b.onclick = () => { S.autoScope = b.dataset.scope; if (S.autoScope === 'one') S.autoSel = S.autoSel.slice(0, 1); S.autoRange = S.autoBudget = undefined; draw(); });
+    box.querySelectorAll('[data-amep]').forEach(c => c.onchange = () => {
+      S.autoSel = S.autoScope === 'one' ? [c.dataset.amep] : [...box.querySelectorAll('[data-amep]:checked')].map(x => x.dataset.amep);
+      S.autoRange = S.autoBudget = undefined; draw(); });
+    $('#amBud').oninput = ev => { S.autoBudget = parseInt(ev.target.value, 10) || 0; $('#amGo').textContent = `₩${S.autoBudget.toLocaleString()} 안에서 자동 시작`; };
+    const close = () => { box.innerHTML = ''; };
+    $('#amNo').onclick = close; $('#amBg').onclick = ev => { if (ev.target.id === 'amBg') close(); };
+    $('#amGo').onclick = guard(async () => {
+      const b = parseInt($('#amBud').value, 10) || 0, list = eps.filter(x => ids().includes(x.id)).map(x => x.id);
+      if (!list.length) return toast('화를 하나 이상 고르세요');
+      if (t >= 3 && f <= 3 && b <= 0) return toast('영상까지 가려면 예산 한도를 정하세요');
+      await q(S.sb.rpc('nyx_auto_start', { p_series: S.seriesId, p_episodes: list, p_from: f, p_to: t, p_budget: b }));
+      S.autoBudget = S.autoRange = undefined; S.mode = 'auto'; try { localStorage.setItem('nyx.mode', 'auto'); } catch (e) {}
+      close(); toast('자동 실행을 시작했습니다'); go('home');
+    });
+  };
+  draw();
+}
+
 function human(text) {
   let t = String(text ?? '');
   for (const [k, v] of Object.entries(JOB_NAME)) t = t.split(k).join(v);
@@ -13935,18 +14144,20 @@ async function viewProduction(main) {
   const episodes = S.seriesId ? await q(S.sb.from('episodes').select('id,number,title,status,hold_note').eq('series_id', S.seriesId).order('number'))
     .catch(() => q(S.sb.from('episodes').select('id,number,title,status').eq('series_id', S.seriesId).order('number'))) : [];
   if (!S.episodeId || !episodes.some(e => e.id === S.episodeId)) S.episodeId = (episodes.find(e => e.status !== 'on_hold') || episodes[0])?.id || null;
-  main.innerHTML = `
-    <div class="row" style="margin-bottom:12px">
-      <h2 style="margin:0 12px 0 0">제작</h2>
-      <select id="pSer" style="width:auto">${series.map(s => `<option value="${esc(s.id)}" ${s.id === S.seriesId ? 'selected' : ''}>${esc(s.title)}${s.on_hold ? ' (보류)' : ''}</option>`).join('')}</select>
-      ${curSer ? `<button class="btn small" id="pSerHold">${curSer.on_hold ? '이 시리즈 보류 풀기' : '이 시리즈 보류'}</button>` : ''}
-      <span class="quiet" id="pSum" style="margin-left:auto"></span>
-      ${episodes.length ? `<button class="btn small" id="pMulti">${S.multiOpen ? '여러 화 한꺼번에 ▴' : '여러 화 한꺼번에 ▾'}</button>` : ''}
-    </div>
-    ${curSer?.on_hold ? `<div class="msg warn">이 시리즈는 보류 중입니다${curSer.hold_note ? ` (${esc(curSer.hold_note)})` : ''}. 새 일은 시작되지 않습니다. 자료는 모두 그대로 있으니 "보류 풀기"로 이어서 만들 수 있습니다.</div>` : ''}
-    <div class="epstrip">${episodes.map(e => `<button class="eps ${e.id === S.episodeId ? 'on' : ''}" data-pep="${esc(e.id)}"><b>${e.number}화</b><small data-epst="${esc(e.id)}">&nbsp;</small></button>`).join('') || '<span class="quiet">대본 탭에서 화를 먼저 만드세요</span>'}</div>
-    <div id="prodMulti" ${S.multiOpen ? '' : 'hidden'}><div id="prodBoard"></div><div id="prodPick"></div></div>
-    <div id="prodPane"><p class="quiet">불러오는 중…</p></div>`;
+  main.innerHTML = `<div class="pcon">
+    <aside class="pside" aria-label="시리즈와 화">
+      <div class="lab">시리즈 · 화</div>
+      <select id="pSer" aria-label="시리즈">${series.map(s => `<option value="${esc(s.id)}" ${s.id === S.seriesId ? 'selected' : ''}>▾ ${esc(s.title)}${s.on_hold ? ' (보류)' : ''}</option>`).join('')}</select>
+      ${episodes.map(e => `<button class="epi ${e.id === S.episodeId ? 'on' : ''}" data-pep="${esc(e.id)}">${e.number}화<small data-epst="${esc(e.id)}">&nbsp;</small></button>`).join('') || '<span class="quiet" style="padding:8px 12px">대본 탭에서 화를 먼저 만드세요</span>'}
+      ${curSer ? `<button class="epi" id="pSerHold" style="margin-top:12px;color:var(--quiet)">${curSer.on_hold ? '이 시리즈 보류 풀기' : '이 시리즈 보류'}</button>` : ''}
+      ${episodes.length ? `<button class="epi" id="pMulti" style="color:var(--quiet)">${S.multiOpen ? '여러 화 한꺼번에 ▴' : '여러 화 한꺼번에 ▾'}</button>` : ''}
+    </aside>
+    <div class="pmain">
+      ${curSer?.on_hold ? `<div class="msg warn">이 시리즈는 보류 중입니다${curSer.hold_note ? ` (${esc(curSer.hold_note)})` : ''}. 새 일은 시작되지 않습니다. 자료는 모두 그대로 있으니 "보류 풀기"로 이어서 만들 수 있습니다.</div>` : ''}
+      <span id="pSum" hidden></span>
+      <div id="prodMulti" ${S.multiOpen ? '' : 'hidden'}><div id="prodBoard"></div><div id="prodPick"></div></div>
+      <div id="prodPane"><p class="quiet">불러오는 중…</p></div>
+    </div></div>`;
   renderBoard().catch(console.error); renderPicker(episodes).catch(console.error);
   const pm = $('#pMulti'); if (pm) pm.onclick = () => { S.multiOpen = !S.multiOpen; $('#prodMulti').hidden = !S.multiOpen; pm.textContent = S.multiOpen ? '여러 화 한꺼번에 ▴' : '여러 화 한꺼번에 ▾'; };
   $('#pSer').onchange = e => { S.seriesId = e.target.value; S.episodeId = null; go('production'); };
@@ -14139,11 +14350,56 @@ async function renderProduction(ep, quietRefresh = false) {
     + (more.length ? `<details class="cmore pmore"><summary title="자주 쓰지 않는 것">⋯</summary><div>${more.join('')}</div></details>` : '');
 
   const costBox = prodCostBox(costRows || [], rate);
+  // ---- B안 콘솔: 생성 리스트(왼쪽) + 고른 생성 자세히(오른쪽) ----
+  const gens = cuts.filter(c => c.staging?.method === 'multishot').sort((a, b) => a.scene_no - b.scene_no || a.cut_no - b.cut_no);
+  const gTot = gens.reduce((a, c) => a + (c.seconds || 0), 0), gShots = gens.reduce((a, c) => a + (c.staging?.shots || []).length, 0);
+  const gPend = gens.filter(c => ['designed', 'failed', 'hold'].includes(c.status));
+  const gPendUsd = gPend.reduce((a, c) => a + Number(c.est_usd || 0), 0);
+  S.genSel = S.genSel || {};
+  if (!gens.some(c => c.id === S.genSel[ep.id])) S.genSel[ep.id] = (gens.find(c => !c.best_take_id) || gens[0])?.id;
+  const takeUrl = c => { const ts = takes.filter(x => x.cut_id === c.id); const t = ts.find(x => x.id === c.best_take_id) || ts.filter(x => x.files?.preview).at(-1); return t ? { v: urls[t.files?.preview], p: urls[t.files?.poster], t } : null; };
+  const gStat = c => { const [l, k] = c.status === 'passed' || c.best_take_id && !['generating', 'approved'].includes(c.status) ? ['완료', 'good'] : CUT_STATUS[c.status] || [c.status, '']; return pill(c.status === 'designed' ? '승인 대기' : l, k); };
+  const gItem = c => { const st = c.staging || {}, tu = takeUrl(c);
+    const right = ['designed', 'failed', 'hold'].includes(c.status) && !c.best_take_id ? `<button class="btn small dark" data-approve="${c.id}">생성 ${usdKrw(c.est_usd, rate)}</button>` : ['generating', 'approved'].includes(c.status) ? `<span class="pill accent"><span class="spin"></span> 생성 중</span>` : gStat(c);
+    return `<div class="gitem ${c.id === S.genSel[ep.id] ? 'sel' : ''}" data-gsel="${c.id}"><div class="th" style="${tu?.p ? `background-image:url('${esc(tu.p)}')` : ''}"></div>
+      <div class="gi"><div class="gc">${esc(c.code)}${st.version > 1 ? ` v${st.version}` : ''}</div><div class="gd">${esc(st.title || c.summary || c.scene_heading || '')}</div>
+      <div class="gm">${(+st.secs || c.seconds)}초 · 샷 ${(st.shots || []).length}${st.connect_prev ? ' · 이어짐' : ''}</div></div>${right}</div>`; };
+  const gDet = c => { const st = c.staging || {}, tu = takeUrl(c);
+    const refs = (st.ref_order || (c.reference_names || []).map((n, i) => `Image ${i + 1} · ${n}`)).map(r => String(r).replace(/^(\d+)\)\s*/, 'Image $1 · '));
+    const voices = (st.voices || []).map((v, i) => `Audio ${i + 1} · ${typeof v === 'string' ? v : (v.label || v.name || '')}`);
+    return `<div class="gdet" data-gdet="${c.id}" ${c.id === S.genSel[ep.id] ? '' : 'hidden'}>
+      <div class="row" style="gap:10px"><b style="font-size:17px">${esc(c.code)}</b><span class="quiet">${(+st.secs || c.seconds)}초 · 샷 ${(st.shots || []).length} · ${esc(c.resolution || '480p')}${st.connect_prev ? ' · 앞 생성에서 이어짐' : ''}</span> ${gStat(c)}
+        <div class="row" style="margin-left:auto;gap:8px">${tu?.v ? `<button class="btn" data-vplay="${esc(tu.v)}" data-vposter="${esc(tu.p || '')}" data-vtitle="${esc(c.code + ' · ' + c.seconds + '초')}">▶ 영상</button>` : ''}
+          ${['designed', 'failed', 'hold'].includes(c.status) ? `<button class="btn primary" data-approve="${c.id}">🎬 생성 · ${usdKrw(c.est_usd, rate)}</button>` : ''}
+          ${['designed', 'failed', 'passed', 'hold'].includes(c.status) ? `<button class="btn" data-fix="${c.id}">✏ 보완</button>` : ''}</div></div>
+      ${c.status === 'failed' ? `<div class="msg err" style="margin:0">${esc((takes.filter(x => x.cut_id === c.id).at(-1)?.error) || '생성 실패')}</div>` : ''}
+      ${refs.length || voices.length ? `<div class="refchips">${[...refs, ...voices].map(r => `<span>${esc(r)}</span>`).join('')}</div>` : ''}
+      ${(st.shots || []).length ? `<div class="shottab"><table><thead><tr><th>샷</th><th>초</th><th>크기 · 카메라</th><th>행동 · 표정</th><th>대사</th></tr></thead><tbody>
+        ${st.shots.map((x, i) => `<tr><td>${i + 1}</td><td>${(+x.sec).toFixed(1).replace(/\.0$/, '')}</td><td>${esc([x.size, x.angle, x.lens].filter(Boolean).join(' · '))}</td>
+          <td>${esc(String(x.action || '').replace(/^Shot \d+[^-–—]*[-–—]\s*/, ''))}${x.expression ? `<div class="quiet">${esc(x.expression)}</div>` : ''}</td>
+          <td>${(x.dialogue || []).map(d => `<div><b>${esc(d.speaker || '')}</b> ${esc(d.line || '')}</div>`).join('') || '—'}</td></tr>`).join('')}</tbody></table></div>` : ''}
+      <details class="pr"><summary style="cursor:pointer">영문 프롬프트 ${(c.prompt || '').length.toLocaleString()}자 · 복사</summary><pre class="doc" style="max-height:360px;font-size:12px;margin-top:8px">${esc(c.prompt || '')}</pre><button class="btn small" data-mscopy="${c.id}" style="margin-top:6px">복사</button></details>
+      ${st.checkpoint || c.director_note ? `<div class="quiet" style="font-size:12px">체크포인트: ${esc(st.checkpoint || c.director_note)}</div>` : ''}
+    </div>`; };
+  const newTop = `${pageHead(`${esc(seriesTitle)} · ${ep.number}화${ep.title ? ' ' + esc(ep.title) : ''}${gens.length ? ` · 생성 ${gens.length} · ${fmtMS(gTot)}` : ''}`, '제작')}
+  <details class="card pauto" id="pAuto" ${S.prodAutoOpen === ep.id || (S.prodAutoOpen !== 'closed:' + ep.id && S.mode === 'auto') ? 'open' : ''} style="padding:10px 14px"><summary style="display:flex;align-items:center;gap:10px;min-height:44px"><b style="font-size:14px">⚡ 이 화 자동으로</b><span class="quiet" style="font-size:13px">어디서부터 어디까지 정하면 그 구간을 알아서 이어 갑니다</span><span class="quiet" style="margin-left:auto;font-size:12px">펼치기·접기</span></summary><div id="pAutoBody"><p class="quiet">불러오는 중…</p></div></details>
+  <div class="row" style="gap:10px">
+    ${gPend.length ? `<button class="btn primary" data-msall>승인 대기 ${gPend.length}개 생성 · ${usdKrw(gPendUsd, rate)}</button>` : ''}
+    ${confirmed ? `<button class="btn" data-msredo>${gens.length ? '생성 리스트 다시 만들기' : '생성 리스트 만들기(감독)'}</button>` : `<button class="btn" data-hgo2="scripts">대본 확정하러 가기</button>`}
+    ${gens.some(c => c.best_take_id) ? `<button class="btn" data-hgo2="edit">타임라인으로 보내기</button>` : ''}
+    ${changedScenes.length ? `<span class="changed">대본 바뀜: ${changedScenes.map(n => 'S#' + n).join(' · ')} <button class="btn small dark" id="pRedesign">이 씬만 다시 설계</button></span>` : ''}
+  </div>
+  ${gens.length ? `<div class="gcols">
+    <section class="card glist" aria-label="생성 리스트"><div class="row" style="margin-bottom:10px"><b style="font-size:15px">생성 리스트</b><span class="quiet" style="margin-left:auto;font-size:12px">씬 ${new Set(gens.map(c => c.scene_no)).size} · 샷 ${gShots}</span></div>${gens.map(gItem).join('')}</section>
+    <section class="card gdetwrap" aria-label="생성 자세히">${gens.map(gDet).join('')}</section></div>`
+    : `<div class="card"><b>${esc(next.t)}</b><div class="quiet">${esc(next.d)}</div></div>`}`;
   const oldSongs = $('#pSongs');
   pane.innerHTML = `
   ${stale.length ? `<div class="msg warn"><b>PPL 수정 전에 만든 컷 ${stale.length}개</b> — ${[...new Set(stale.map(c => c.scene_no))].map(s => 'S' + s).join(', ')}에 PPL이 들어갔지만 이 컷들은 그 전에 설계·생성됐습니다(비용 때문에 자동으로 다시 만들지 않음).
     PPL 수정본을 확정했다면 해당 씬을 다시 설계하세요: ${[...new Set(stale.map(c => c.scene_no))].map(s => `<button class="btn small" data-pplredo="${s}">S${s} PPL 반영해 다시 설계</button>`).join(' ')}</div>` : ''}
-  <div class="card ephead">
+  ${newTop}
+  <details class="card more" style="padding:12px 16px"><summary style="cursor:pointer"><b>자세히</b> <span class="quiet">진행 단계 · 작가실 · 대본 감수 · 이 화 실제 비용 · 설정</span></summary>
+  <div class="ephead" style="margin-top:10px">
     <div class="row" style="gap:10px">
       <h3 style="margin:0">${ep.number}화</h3><span class="quiet">${esc(ep.title || '')}</span>
       ${cuts.length ? pill(`${sceneNos.length}씬 · ${cuts.length}컷 · ${Math.floor(totalSec / 60)}분 ${totalSec % 60}초`, passed === cuts.length ? 'good' : 'accent') : ''}
@@ -14172,7 +14428,7 @@ async function renderProduction(ep, quietRefresh = false) {
         <div class="row" style="margin-top:8px;gap:8px;${srAp && srAp.st !== 'fail' ? 'display:none' : ''}"><button class="btn small primary" id="srApply" ${busyKinds.has('writers_room') || busyKinds.has('director') ? 'disabled' : ''}>그대로 적용하기</button>
           <span class="quiet">작가실이 위 내용을 모두 고친 정리본을 만들어 바로 확정 → 감독이 컷을 다시 설계합니다(이미 생성한 컷은 그대로). 감독만 고칠 것(컷 누락)이면 그 씬만 다시 설계합니다.</span></div>` : ''}</details>` : ''}
     ${online.length ? '' : '<div class="msg err">켜져 있는 에이전트가 없습니다. 버튼을 눌러도 에이전트가 켜질 때까지 기다립니다.</div>'}
-  </div>
+  </div></details>
 
   ${failedNow.length ? `<div class="card" style="border-color:var(--bad)"><div class="row"><b>${ep.number}화 — 해결이 필요한 실패 ${failedNow.length}건</b></div>${failedNow.map(failCard).join('')}</div>` : ''}
   ${openTasks.length ? `<div class="card tasklist"><div class="row"><b>${ep.number}화에서 지금 하는 일 ${openTasks.length}개</b><span class="quiet">다른 화의 일은 위 '여러 화 한꺼번에' · 8초마다 새로 고침</span></div>
@@ -14192,10 +14448,9 @@ async function renderProduction(ep, quietRefresh = false) {
         ${(t.progress_log || []).length ? `<details class="tlog"><summary>과정 기록 ${t.progress_log.length}줄${t.started_at && t.finished_at ? ` · ${Math.max(1, Math.round((new Date(t.finished_at) - new Date(t.started_at)) / 1000))}초 걸림` : ''}</summary>${t.progress_log.map(l => `<div><span class="quiet">${esc(new Date(l.at).toLocaleTimeString('ko-KR', { hour12: false }))}</span> ${esc(l.text)}</div>`).join('')}</details>` : ''}</div>`; }).join('')}</details>`; })()}
 
   <details class="card pauto" id="pAuto" ${S.prodAutoOpen === ep.id ? 'open' : ''}><summary><b>⚡ 이 화 자동으로</b> <span class="quiet" style="font-size:12.5px">어디서부터 어디까지 정하면 그 구간을 알아서 이어 갑니다(멈출 일만 홈 '오늘 할 일'에)</span></summary><div id="pAutoBody"><p class="quiet">불러오는 중…</p></div></details>
-  ${changedScenes.length ? `<div class="msg warn" style="display:flex;gap:8px;align-items:center;flex-wrap:wrap"><span><b>대본 v${confirmed.version_no} 확정 뒤 바뀐 씬: ${changedScenes.map(n => 'S#' + n).join(', ')}</b> — 이 씬의 생성은 예전 대본으로 설계돼 있습니다.</span>
-    <button class="btn small primary" id="pRedesign" style="margin-left:auto">바뀐 씬만 다시 설계</button></div>` : ''}
+  ${sceneNos.length ? `<details class="card more" style="padding:12px 16px" ${S.prodFlowOpen ? 'open' : ''} id="pFlowD"><summary style="cursor:pointer"><b>표로 보기 · 대본과 나란히 보기</b> <span class="quiet">생성 리스트·샷 리스트 표(복사용) · 왼쪽 대본 / 오른쪽 생성</span></summary>` : ''}
   ${sceneNos.length ? msLists(ep, sceneNos, scenes, takes, urls, rate) : ''}
-  ${sceneNos.length ? flowView(ep, sceneNos, scenes, scText, scInfo, rate, pkgs, takes, urls)
+  ${sceneNos.length ? flowView(ep, sceneNos, scenes, scText, scInfo, rate, pkgs, takes, urls) + '</details>'
     : `<div class="card quiet">${confirmed ? '확정 대본에서 씬(S#)을 찾지 못했습니다. 대본 탭에서 씬 머리(S#1 | …)를 확인하세요.' : '대본을 확정하면 여기 왼쪽에 대본, 오른쪽에 씬별 컷(대사·장면·느낌·구도·조명·연출)이 나옵니다.'}</div>`}
   `;
 
@@ -14203,7 +14458,20 @@ async function renderProduction(ep, quietRefresh = false) {
     if (!confirm(`${changedScenes.map(n => 'S#' + n).join(', ')}을 새 확정본으로 다시 설계합니다.\n예전 생성은 보관(취소)되고 영상 파일은 그대로 남습니다. 새 생성은 승인해야 만들어집니다.`)) return;
     await q(S.sb.rpc('nyx_redesign_scenes', { p_episode: ep.id, p_scenes: changedScenes })); toast('감독이 바뀐 씬을 다시 설계합니다'); renderProduction(ep);
   }); }
-  { const pa = $('#pAuto'); if (pa) { pa.ontoggle = () => { S.prodAutoOpen = pa.open ? ep.id : null; if (pa.open) prodAutoBody(ep).catch(console.error); }; if (pa.open) prodAutoBody(ep).catch(console.error); } }
+  { const pa = $('#pAuto'); if (pa) { pa.ontoggle = () => { S.prodAutoOpen = pa.open ? ep.id : 'closed:' + ep.id; if (pa.open) prodAutoBody(ep).catch(console.error); }; if (pa.open) prodAutoBody(ep).catch(console.error); } }
+  { const fd = $('#pFlowD'); if (fd) fd.ontoggle = () => { S.prodFlowOpen = fd.open; }; }
+  pane.querySelectorAll('[data-gsel]').forEach(it => it.addEventListener('click', ev => { if (ev.target.closest('button')) return;
+    S.genSel[ep.id] = it.dataset.gsel;
+    pane.querySelectorAll('[data-gsel]').forEach(x => x.classList.toggle('sel', x === it));
+    pane.querySelectorAll('[data-gdet]').forEach(d => { d.hidden = d.dataset.gdet !== it.dataset.gsel; });
+    if (innerWidth < 900) pane.querySelector(`[data-gdet="${it.dataset.gsel}"]`)?.scrollIntoView({ behavior: 'smooth', block: 'start' }); }));
+  { const b = pane.querySelector('[data-msall]'); if (b) b.onclick = () => { const a = $('#pApproveAll'); if (a) a.click(); else toast('승인할 생성이 없습니다'); }; }
+  { const b = pane.querySelector('[data-msredo]'); if (b) b.onclick = guard(async () => {
+    if ((S.prodOpenTasks || []).some(t => t.kind === 'director')) return toast('감독이 이미 설계하고 있습니다');
+    if (!confirm(gens.length ? '승인 전인 생성은 감독이 새로 설계합니다. 이미 만든 영상은 그대로 둡니다(바뀐 씬을 통째로 다시 하려면 "이 씬만 다시 설계").' : '감독이 확정 대본으로 생성 리스트·샷 리스트를 만듭니다(Claude 비용, 한 화 약 ₩2,500).')) return;
+    await q(S.sb.from('pipeline_tasks').insert({ kind: 'director', episode_id: ep.id, payload: { script_version_id: confirmed.id } })); toast('감독에게 맡겼습니다'); renderProduction(ep, true);
+  }); }
+  pane.querySelectorAll('[data-hgo2]').forEach(b => b.onclick = () => go(b.dataset.hgo2));
   { const ph = $('#pSongs'); if (ph) { if (oldSongs && oldSongs.dataset.ep === ep.id) ph.replaceWith(oldSongs); else renderSongs(ep); } }
   const ng = $('#pNextGo'); if (ng) ng.onclick = () => go(next.go);
   const oa = $('#pOpenAll'); if (oa) oa.onclick = () => pane.querySelectorAll('details.scene').forEach(d => { d.open = true; });
@@ -15325,7 +15593,7 @@ function bindProduction(ep, ctx) {
   // 보완해서 다시 만들기: 컷 아래에 프롬프트(고칠 수 있음) + 보완 내용 → 감독이 반영해 바로 다시 생성, 또는 고친 프롬프트로 바로 생성, 또는 보완만
   pane.querySelectorAll('[data-fix]').forEach(b => b.onclick = () => {
     const c = ctx.cuts.find(x => x.id === b.dataset.fix);
-    const card = b.closest('.cut') || b.closest('td'); if (!card) return;
+    const card = b.closest('.cut') || b.closest('.gdet') || b.closest('td'); if (!card) return;
     const old = card.querySelector('.fixbox'); if (old) { old.remove(); return; }
     const auto = ['video', 'voice', 'emotion'].map(m => c.reviews?.['after_' + m]).filter(r => r && r.verdict !== 'pass' && r.fix).map(r => r.fix).join(' / ');
     const box = document.createElement('div'); box.className = 'fixbox';
