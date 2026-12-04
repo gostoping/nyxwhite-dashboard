@@ -15604,7 +15604,7 @@ function bindProduction(ep, ctx) {
   const approveRun = async (list, cost, btnEl) => {
     const nr = list.filter(c => c.prep_status !== 'ready');
     if (nr.length && !confirm(`${nr.length}개 컷은 장면 사진 준비가 끝나지 않았습니다:\n${nr.slice(0, 8).map(c => `· S#${c.scene_no} C${c.cut_no} — ${prepWhy(c)}`).join('\n')}\n\n그래도 생성할까요? 사진이 없으면 바이블 사진을 참고로만 만듭니다.`)) return;
-    if (!confirm(`컷 ${list.length}개 영상을 생성합니다.\n예상 비용 ${usdKrw(cost, ctx.rate)} (Higgsfield 잔액에서 빠집니다)\n생성 → 영상 감수 → 씬 폴더 보관까지 자동으로 이어집니다.`)) return;
+    if (!confirm(`생성 ${list.length}개를 영상으로 만듭니다(${list.slice(0, 4).map(c => c.code).join(', ')}${list.length > 4 ? ' …' : ''}).\n예상 비용 ${usdKrw(cost, ctx.rate)} (영상 서비스 잔액에서 빠집니다)\n다 만들어지면 씬 폴더에 보관되고, 타임라인으로 보낼 수 있습니다.`)) return;
     // 확인 즉시 버튼을 끄고 '맡기는 중'으로(화면이 새로 그려질 때까지 몇 초 동안 또 눌리던 문제)
     [btnEl, $('#pApproveAll')].filter(Boolean).forEach(b => { b.disabled = true; b.innerHTML = '<span class="spin"></span> 영상 생성 맡기는 중…'; });
     // 화면이 몇 초 늦어도 같은 컷을 두 번 결제하지 않게: 지금도 대기 상태인 컷만 승인하고, 이미 생성 일이 걸린 컷은 뺀다
