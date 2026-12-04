@@ -122,6 +122,7 @@
     .rp-row { grid-template-columns: 28px repeat(6, minmax(0, 1fr)); gap: 3px; } .rp-c { font-size: 11px; padding: 6px 1px; } .rp-sum { margin-left: 32px; }
     .autostart .as-sec { grid-template-columns: 1fr; gap: 4px; }
   }
+  .pauto summary { cursor: pointer; } .pauto .rp { margin-top: 10px; }
   .center { max-width: 420px; margin: 8vh auto; }
   .split { display: grid; gap: 12px; grid-template-columns: 300px 1fr; }
   @media (max-width: 760px) {
@@ -14073,7 +14074,7 @@ async function viewProduction(main) {
   S.prodTimer = setInterval(() => {
     if (S.tab !== 'production' || !$('#prodPane')) { clearInterval(S.prodTimer); S.prodTimer = null; return; }
     const playing = [...document.querySelectorAll('#prodPane video, #prodPane audio')].some(m => !m.paused);
-    if (S.prodBusy && !playing && !document.querySelector('#prodPane :is(input,textarea,select):focus, #prodPane .rngbox, #prodPane .fixbox')) renderProduction(episodes.find(e => e.id === S.episodeId), true).catch(() => {});
+    if (S.prodBusy && !playing && !document.querySelector('#prodPane :is(input,textarea,select):focus, #prodPane .rngbox, #prodPane .fixbox, #prodPane details#pAuto[open]')) renderProduction(episodes.find(e => e.id === S.episodeId), true).catch(() => {});
     renderBoard().catch(() => {});
     if (!document.querySelector('#prodPick :is(input[type=number]):focus') && (S.prodTick = (S.prodTick || 0) + 1) % 2 === 0) renderPicker(episodes).catch(() => {});   // 화별 현황도 16초마다
   }, 8000);
@@ -14289,11 +14290,13 @@ async function renderProduction(ep, quietRefresh = false) {
         <div class="tres ${t.status === 'failed' ? 'bad' : ''}">${esc(res)}</div>
         ${(t.progress_log || []).length ? `<details class="tlog"><summary>과정 기록 ${t.progress_log.length}줄${t.started_at && t.finished_at ? ` · ${Math.max(1, Math.round((new Date(t.finished_at) - new Date(t.started_at)) / 1000))}초 걸림` : ''}</summary>${t.progress_log.map(l => `<div><span class="quiet">${esc(new Date(l.at).toLocaleTimeString('ko-KR', { hour12: false }))}</span> ${esc(l.text)}</div>`).join('')}</details>` : ''}</div>`; }).join('')}</details>`; })()}
 
+  <details class="card pauto" id="pAuto" ${S.prodAutoOpen === ep.id ? 'open' : ''}><summary><b>⚡ 이 화 자동으로</b> <span class="quiet" style="font-size:12.5px">어디서부터 어디까지 정하면 그 구간을 알아서 이어 갑니다(멈출 일만 홈 '오늘 할 일'에)</span></summary><div id="pAutoBody"><p class="quiet">불러오는 중…</p></div></details>
   ${sceneNos.length ? msLists(ep, sceneNos, scenes, takes, urls, rate) : ''}
   ${sceneNos.length ? flowView(ep, sceneNos, scenes, scText, scInfo, rate, pkgs, takes, urls)
     : `<div class="card quiet">${confirmed ? '확정 대본에서 씬(S#)을 찾지 못했습니다. 대본 탭에서 씬 머리(S#1 | …)를 확인하세요.' : '대본을 확정하면 여기 왼쪽에 대본, 오른쪽에 씬별 컷(대사·장면·느낌·구도·조명·연출)이 나옵니다.'}</div>`}
   `;
 
+  { const pa = $('#pAuto'); if (pa) { pa.ontoggle = () => { S.prodAutoOpen = pa.open ? ep.id : null; if (pa.open) prodAutoBody(ep).catch(console.error); }; if (pa.open) prodAutoBody(ep).catch(console.error); } }
   { const ph = $('#pSongs'); if (ph) { if (oldSongs && oldSongs.dataset.ep === ep.id) ph.replaceWith(oldSongs); else renderSongs(ep); } }
   const ng = $('#pNextGo'); if (ng) ng.onclick = () => go(next.go);
   const oa = $('#pOpenAll'); if (oa) oa.onclick = () => pane.querySelectorAll('details.scene').forEach(d => { d.open = true; });
@@ -14528,6 +14531,31 @@ function flowView(ep, sceneNos, scenes, scText, scInfo, rate, pkgs = [], takes =
 }
 
 // 새 방식(대표 결정 12/3, 다른 제작자 방식 그대로): 생성 리스트 · 샷 리스트 — 그 제작자의 엑셀과 같은 칸
+
+// 제작 탭 '이 화 자동으로': 홈의 완전 자동과 같은 엔진, 이 화 하나만
+async function prodAutoBody(ep) {
+  const box = $('#pAutoBody'); if (!box) return;
+  const stages = await episodeStages([ep.id], S.seriesId); const st = stages[ep.id];
+  const rate = S.prodRate || 1340;
+  const live = (await q(S.sb.from('auto_runs').select('id,status,episode_ids,from_stage,to_stage,budget_krw,spent_krw,state').in('status', ['running', 'paused'])).catch(() => []))
+    .find(r => (r.episode_ids || []).includes(ep.id));
+  const f0 = [0, 1, 2, 3, 4, 5].find(i => !st.done.has(i)) ?? 0;
+  const est = Math.round(st.left.reduce((a, c) => a + Number(c.est_usd || 0), 0) * rate) || (st.ms.length ? 0 : 56000);
+  box.innerHTML = `${live ? `<div class="msg" style="margin:8px 0">이 화는 지금 자동 실행 중입니다(${AUTO_STAGES[live.from_stage]}부터 ${AUTO_STAGES[live.to_stage]}까지 · 지금 ${AUTO_STAGES[live.state?.[ep.id]?.stage ?? live.from_stage]}${live.state?.[ep.id]?.waiting ? ' · 멈춤: ' + esc(live.state[ep.id].waiting.text) : ''}). <a href="#home" id="pAutoHome">홈에서 보기</a></div>` : ''}
+    ${rangePick('pRange', f0, 5, st.done)}
+    <div class="row" style="gap:6px;margin-top:8px">예산 한도 ₩<input id="pBudget" type="number" step="10000" min="0" style="width:120px" value="${Math.max(30000, Math.ceil(est * 1.3 / 10000) * 10000)}">
+      <span class="quiet" style="font-size:12.5px">남은 생성 ${st.left.length}개 · 예상 약 ₩${est.toLocaleString()}</span>
+      <button class="btn primary small" id="pAutoGo" style="margin-left:auto">${ep.number}화 자동으로 시작</button></div>`;
+  bindRangePick('pRange', st.done);
+  const ah = $('#pAutoHome'); if (ah) ah.onclick = e => { e.preventDefault(); go('home'); };
+  $('#pAutoGo').onclick = guard(async () => {
+    const [f, t] = rangeOf('pRange'), bud = parseInt($('#pBudget').value, 10) || 0;
+    if (t >= 3 && f <= 3 && bud <= 0) return toast('영상까지 가려면 예산 한도를 정하세요');
+    if (!confirm(`${ep.number}화 ${AUTO_STAGES[f]}부터 ${AUTO_STAGES[t]}까지 자동으로 진행합니다.${t >= 3 && f <= 3 ? `\n예산 ₩${bud.toLocaleString()} 안에서는 대표 승인 없이 영상을 만듭니다.` : ''}\n(이 시리즈에서 실행 중인 다른 자동 실행은 멈춥니다)`)) return;
+    await q(S.sb.rpc('nyx_auto_start', { p_series: S.seriesId, p_episodes: [ep.id], p_from: f, p_to: t, p_budget: bud }));
+    toast('자동 실행을 시작했습니다 — 홈에서 진행을 볼 수 있습니다'); prodAutoBody(ep);
+  });
+}
 function msLists(ep, sceneNos, scenes, takes, urls, rate) {
   const gens = sceneNos.flatMap(no => (scenes[no] || []).slice().sort((a, b) => a.cut_no - b.cut_no)).filter(c => c.staging?.method === 'multishot');
   if (!gens.length) return '';
