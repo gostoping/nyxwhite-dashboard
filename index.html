@@ -583,7 +583,7 @@ Supabase(중앙 기록 창고)만 바라보고 일합니다.
   새 버전이 시작에 계속 실패하면 이전 버전으로 되돌립니다.
 표준 라이브러리만 씁니다. 설정은 같은 폴더의 config.json(설치할 때 자동 생성)에 있습니다.
 """
-VERSION = "1.60.0"
+VERSION = "1.60.1"
 
 import base64
 import glob
@@ -7794,25 +7794,41 @@ def auto_s3_video(run, ep, st, es, ctx, money):
     return False, None
 
 
-def auto_freeze_out(take):
-    """영상 끝이 멈춘 화면이면 멈춘 곳 + 0.5초에서 자른다(자를 필요 없으면 None)."""
+def auto_freeze_out(take, code=""):
+    """영상 끝이 멈춘 화면이면 멈춘 곳 + 0.5초에서 자른다(자를 필요 없으면 None).
+    두 가지로 본다: freezedetect(완전 정지) + mpdecimate(거의 같은 프레임을 버린 뒤 마지막으로 움직인 프레임 — 잡음이 낀 정지도 잡음)."""
     pth = ((take or {}).get("files") or {}).get("preview")
     if not pth:
+        log(f"멈춘 끝 찾기: {code} 미리보기 파일 없음")
         return None
+    os.makedirs(os.path.join(HOME, "work"), exist_ok=True)
     work = os.path.join(HOME, "work", f"fz_{uuid.uuid4().hex[:6]}.mp4")
     try:
         fetch_to(storage_signed_url("takes", pth, 900), work)
         dur = media_secs(work)
-        r = subprocess.run([ffmpeg(), "-hide_banner", "-i", work, "-vf", "freezedetect=n=-55dB:d=1.5", "-an", "-f", "null", "-"],
+        r = subprocess.run([ffmpeg(), "-hide_banner", "-i", work, "-vf", "freezedetect=n=-50dB:d=1.2", "-an", "-f", "null", "-"],
                            capture_output=True, timeout=180)
         err = r.stderr.decode("utf-8", "replace")
         starts = [float(x) for x in re.findall(r"freeze_start:\s*([\d.]+)", err)]
         ends = [float(x) for x in re.findall(r"freeze_end:\s*([\d.]+)", err)]
-        if starts and (len(ends) < len(starts)) and starts[-1] > 3 and dur - starts[-1] >= 1.5:
-            return round(starts[-1] + 0.5, 2)
+        cand = []
+        if starts and (len(ends) < len(starts) or ends[-1] >= dur - 0.3) and starts[-1] > 3:
+            cand.append(starts[-1])
+        r2 = subprocess.run([ffmpeg(), "-hide_banner", "-i", work, "-vf", "mpdecimate=hi=256:lo=128:frac=0.1,showinfo", "-an", "-f", "null", "-"],
+                            capture_output=True, timeout=180)
+        pts = [float(x) for x in re.findall(r"pts_time:\s*([\d.]+)", r2.stderr.decode("utf-8", "replace"))]
+        if pts and pts[-1] > 3:
+            cand.append(pts[-1])
+        stop = min(cand) if cand else None
+        if stop is not None and dur - stop >= 1.3:
+            out = round(stop + 0.5, 2)
+            progress(f"{code} 끝 {dur - stop:.1f}초 멈춤 → {out}초에서 자름")
+            return out
+        progress(f"{code} 끝 멈춤 없음({dur:.1f}초{f' · 마지막 움직임 {stop:.1f}초' if stop is not None else ''})")
         return None
     except Exception as ex:
-        log(f"멈춘 끝 찾기 실패: {ex}")
+        log(f"멈춘 끝 찾기 실패({code}): {ex}")
+        progress(f"{code} 멈춘 끝 찾기 실패: {str(ex)[:120]}")
         return None
     finally:
         try:
@@ -7848,7 +7864,7 @@ def auto_s4_timeline(run, ep, st, es, ctx):
     for c in cuts:
         tk = c["take"]
         src = float(tk.get("seconds") or c.get("seconds") or 5)
-        out = auto_freeze_out(tk)
+        out = auto_freeze_out(tk, c.get("code") or "")
         if out and out < src:
             trims += 1
         else:
