@@ -10321,7 +10321,7 @@ async function viewHome(main) {
   }));
   const showEst = () => {
     const [f, t] = rangeOf('hRange'); const est = estFor(S.autoSel, f, t); const o = $('#hEst');
-    if (o) o.textContent = t < 3 || f > 3 ? '영상을 만들지 않는 구간 — 대본·감독(Claude)·인물 시트 비용만 듭니다' : `예상 영상 비용 약 ₩${est.toLocaleString()}${S.autoSel.some(id => !stages[id]?.ms.length) ? ' (설계 전인 화는 1화 실제 ₩56,000 기준)' : ''}`;
+    if (o) o.textContent = f > 3 ? '영상을 만들지 않는 구간 — 타임라인·결과물은 에이전트 컴퓨터가 만들어 비용이 없습니다' : t < 3 ? '영상을 만들지 않는 구간 — 작가실·감독(Claude)·인물 시트(GPT) 비용만 듭니다(한 화 프롬프트 약 ₩2,500)' : `예상 영상 비용 약 ₩${est.toLocaleString()}${S.autoSel.some(id => !stages[id]?.ms.length) ? ' (설계 전인 화는 1화 실제 ₩56,000 기준)' : ''}`;
   };
   bindRangePick('hRange', doneAll, (f, t) => { S.autoFrom = f; S.autoTo = t; showEst(); });
   showEst();
