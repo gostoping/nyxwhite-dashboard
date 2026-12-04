@@ -10709,6 +10709,7 @@ async function viewScripts(main) {
     .in('episode_id', episodes.map(e => e.id))) : [];
 
   if (S.tab !== 'scripts') return;   // 불러오는 사이 다른 탭으로 갔으면 그리지 않는다
+  if (!S.episodeId || !episodes.some(e => e.id === S.episodeId)) S.episodeId = episodes[0]?.id || null;
   const props = episodes.length ? await q(S.sb.from('story_proposals').select('episode_id').eq('status', 'proposed').in('episode_id', episodes.map(e => e.id))).catch(() => []) : [];
   S.scSeriesTitle = series.find(x => x.id === S.seriesId)?.title || '';
   main.innerHTML = `<div class="pcon">
@@ -16418,7 +16419,7 @@ function edClipBlock(x) {
   const c = x.c, tk = takeOf(c), cut = cutOf(c), poster = ED.urls[tk.files?.poster];
   const sel = ED.sel?.type === 'clip' && ED.sel.id === c.id;
   const pend = ED.tl.pending?.[c.cut_id];
-  const warn = pend ? ' ed-pending' : cut.best_take_id && cut.best_take_id !== c.take_id ? ' ed-newtake' : tk.verdict !== 'pass' ? ' ed-unpassed' : '';
+  const warn = pend ? ' ed-pending' : cut.best_take_id && cut.best_take_id !== c.take_id ? ' ed-newtake' : tk.verdict !== 'pass' && !(cut.staging?.method === 'multishot' && cut.best_take_id === c.take_id) ? ' ed-unpassed' : '';
   return `${+c.gap > 0 ? `<div class="ed-gap" data-gap="${c.id}" style="left:${(x.start - c.gap) * ED.pps}px;width:${c.gap * ED.pps}px" title="정적 ${c.gap}초"></div>` : ''}
     <div class="ed-clip${sel ? ' sel' : ''}${warn}${ED.loop === c.id ? ' loop' : ''}" data-clip="${c.id}" style="left:${x.start * ED.pps}px;width:${Math.max(4, x.dur * ED.pps - 2)}px;${poster ? `background-image:url('${poster}')` : ''}">
       <i class="h l" data-trim="in"></i><span>${esc(clipCode(c))}<small>${pend ? '🔄 다시 만드는 중' : x.dur.toFixed(1) + 's' + (spd(c) !== 1 ? ` ⏩${spd(c)}배` : '')}</small></span><i class="h r" data-trim="out"></i></div>`;
@@ -16679,7 +16680,7 @@ function edInspector() {
     $('#sDel').onclick = () => edChange(tl => { tl.subs = tl.subs.filter(y => y.id !== s.id); }, { keepSel: false });
   } else {
     const st = ED.tl.settings;
-    const unp = L.clips.filter(x => takeOf(x.c).verdict !== 'pass').length;
+    const unp = L.clips.filter(x => takeOf(x.c).verdict !== 'pass' && !(x.cut?.staging?.method === 'multishot' || ED.cuts.find(k => k.id === x.c.cut_id)?.staging?.method === 'multishot')).length;
     box.innerHTML = `<b>${ED.ep.number}화 「${esc(ED.ep.title || '')}」</b>
       <div class="ed-stats"><div><b>${L.clips.length}</b><span>컷</span></div><div><b>${fmtT(L.total)}</b><span>길이</span></div>
         <div><b>${L.subs.length}</b><span>자막</span></div><div><b>${ED.tl.music.length}</b><span>음악</span></div></div>
@@ -17634,7 +17635,7 @@ async function edRenderOut() {
   const make = kind => guard(async () => {
     await edSave();
     if (!ED.tl.clips.length) return toast('타임라인이 비어 있습니다');
-    if (kind === 'final' && ED.L.clips.some(x => takeOf(x.c).verdict !== 'pass') && !confirm('감수 통과 전 컷이 들어 있습니다. 그래도 완성본을 만들까요?')) return;
+    if (kind === 'final' && ED.L.clips.some(x => takeOf(x.c).verdict !== 'pass' && ED.cuts.find(k => k.id === x.c.cut_id)?.staging?.method !== 'multishot') && !confirm('감수 통과 전 컷이 들어 있습니다. 그래도 완성본을 만들까요?')) return;
     const r = await q(S.sb.from('edit_renders').insert({ project_id: ED.proj.id, episode_id: ED.ep.id, kind, rev: ED.proj.rev, timeline: ED.tl }).select('id').single());
     await q(S.sb.from('pipeline_tasks').insert({ kind: 'assemble', episode_id: ED.ep.id, platform: kind === 'final' && hasWin ? 'server' : null, payload: { render_id: r.id } }));
     toast(kind === 'final' ? '완성본을 만들기 시작했습니다' : '지금 타임라인을 결과물로 가져오는 중입니다(1분 안팎)'); edRenderOut(); edPollRenders();
