@@ -16691,6 +16691,7 @@ function edInspector() {
       fz.disabled = true; fz.textContent = '찾는 중…';
       try { const r = await edFindFreeze(c);
         if (r.stop && r.stop < +c.out) { edChange(() => { c.out = r3(Math.max(+c.in + 0.3, r.stop)); }); toast(`끝 ${(r.dur - r.moved).toFixed(1)}초가 멈춰 있어 ${r.stop}초에서 잘랐습니다(⌘Z로 되돌리기)`); }
+        else if (r.stop) toast(`끝 ${(r.dur - r.moved).toFixed(1)}초가 멈춰 있지만 이미 그 앞(${(+c.out).toFixed(1)}초)에서 잘려 있습니다`);
         else toast(r.moved != null ? `멈춘 끝이 없습니다(마지막 움직임 ${r.moved.toFixed(1)}초)` : '끝 8초 동안 화면이 거의 움직이지 않습니다 — 직접 확인해 주세요');
       } finally { const b2 = $('#iFreeze'); if (b2) { b2.disabled = false; b2.textContent = '멈춘 끝 자동 찾기'; } }
     }); }
