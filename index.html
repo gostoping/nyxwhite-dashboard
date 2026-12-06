@@ -10566,7 +10566,7 @@ function openAutoStart(eps, stages, rate, live, ser) {
   };
   const draw = () => {
     const done = doneOf();
-    let [f, t] = S.autoRange || [[0, 1, 2, 3, 4, 5].find(i => !done.has(i)) ?? 0, 5];
+    let [f, t] = S.autoRange || [[0, 1, 2, 3, 4, 5].find(i => !done.has(i)) ?? 4, 5];   // 다 끝난 화면 타임라인부터 다시
     const e = per(f, t), tot = e.reduce((a, b) => a + b, 0);
     const bud = S.autoBudget ?? Math.max(30000, Math.ceil(tot * 1.25 / 10000) * 10000);
     const epNames = ids().map(id => eps.find(x => x.id === id)?.number).filter(Boolean);
