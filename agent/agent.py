@@ -10,7 +10,7 @@ Supabase(중앙 기록 창고)만 바라보고 일합니다.
   새 버전이 시작에 계속 실패하면 이전 버전으로 되돌립니다.
 표준 라이브러리만 씁니다. 설정은 같은 폴더의 config.json(설치할 때 자동 생성)에 있습니다.
 """
-VERSION = "1.60.4"
+VERSION = "1.60.5"
 
 import base64
 import glob
@@ -7222,36 +7222,50 @@ def auto_s3_video(run, ep, st, es, ctx, money):
 
 
 def auto_freeze_out(take, code=""):
-    """영상 끝이 멈춘 화면이면 멈춘 곳 + 0.5초에서 자른다(자를 필요 없으면 None).
-    두 가지로 본다: freezedetect(완전 정지) + mpdecimate(거의 같은 프레임을 버린 뒤 마지막으로 움직인 프레임 — 잡음이 낀 정지도 잡음)."""
+    """영상 끝이 멈춘 화면이면 마지막으로 움직인 곳 + 0.5초에서 자른다(자를 필요 없으면 None).
+    편집 탭의 '멈춘 끝 자동 찾기' 버튼과 똑같은 방식·기준(대표 결정 12/6: 자동과 수동을 하나로):
+    끝 8초를 0.2초 간격·48×84 작은 화면으로 보고, 맨 끝 화면과의 평균 차이가 2.2를 넘는 마지막 순간 = 마지막 움직임.
+    그 뒤로 1.3초 이상 멈춰 있으면 자른다."""
     pth = ((take or {}).get("files") or {}).get("preview")
     if not pth:
         log(f"멈춘 끝 찾기: {code} 미리보기 파일 없음")
         return None
     os.makedirs(os.path.join(HOME, "work"), exist_ok=True)
     work = os.path.join(HOME, "work", f"fz_{uuid.uuid4().hex[:6]}.mp4")
+    W, H = 48, 84
+    fsz = W * H * 3
     try:
         fetch_to(storage_signed_url("takes", pth, 900), work)
         dur = media_secs(work)
-        r = subprocess.run([ffmpeg(), "-hide_banner", "-i", work, "-vf", "freezedetect=n=-50dB:d=1.2", "-an", "-f", "null", "-"],
-                           capture_output=True, timeout=180)
-        err = r.stderr.decode("utf-8", "replace")
-        starts = [float(x) for x in re.findall(r"freeze_start:\s*([\d.]+)", err)]
-        ends = [float(x) for x in re.findall(r"freeze_end:\s*([\d.]+)", err)]
-        cand = []
-        if starts and (len(ends) < len(starts) or ends[-1] >= dur - 0.3) and starts[-1] > 3:
-            cand.append(starts[-1])
-        r2 = subprocess.run([ffmpeg(), "-hide_banner", "-i", work, "-vf", "mpdecimate=hi=256:lo=128:frac=0.1,showinfo", "-an", "-f", "null", "-"],
-                            capture_output=True, timeout=180)
-        pts = [float(x) for x in re.findall(r"pts_time:\s*([\d.]+)", r2.stderr.decode("utf-8", "replace"))]
-        if pts and pts[-1] > 3:
-            cand.append(pts[-1])
-        stop = min(cand) if cand else None
-        if stop is not None and dur - stop >= 1.3:
-            out = round(stop + 0.5, 2)
-            progress(f"{code} 끝 {dur - stop:.1f}초 멈춤 → {out}초에서 자름")
+        if not dur or dur < 3:
+            return None
+        start = max(0.0, dur - 8.2)
+        r = subprocess.run([ffmpeg(), "-hide_banner", "-loglevel", "error", "-ss", f"{start:.3f}", "-i", work, "-an",
+                            "-vf", f"fps=5,scale={W}:{H}", "-f", "rawvideo", "-pix_fmt", "rgb24", "-"], capture_output=True, timeout=180)
+        raw = r.stdout
+        frames = [raw[i:i + fsz] for i in range(0, len(raw) - fsz + 1, fsz)]
+        r2 = subprocess.run([ffmpeg(), "-hide_banner", "-loglevel", "error", "-sseof", "-0.1", "-i", work, "-an", "-frames:v", "1",
+                             "-vf", f"scale={W}:{H}", "-f", "rawvideo", "-pix_fmt", "rgb24", "-"], capture_output=True, timeout=60)
+        last = r2.stdout[:fsz] if len(r2.stdout) >= fsz else (frames[-1] if frames else None)
+        if not frames or not last:
+            return None
+
+        def diff(a, b2):
+            return sum(abs(x - y) for x, y in zip(a, b2)) / (W * H) / 3
+
+        moved = None
+        for k in range(len(frames) - 1, -1, -1):
+            t = start + k * 0.2
+            if t > dur - 0.25 or t <= max(2.0, dur - 8):
+                continue
+            if diff(frames[k], last) > 2.2:
+                moved = t
+                break
+        if moved is not None and dur - moved >= 1.3:
+            out = round(moved + 0.5, 2)
+            progress(f"{code} 끝 {dur - moved:.1f}초 멈춤 → {out}초에서 자름")
             return out
-        progress(f"{code} 끝 멈춤 없음({dur:.1f}초{f' · 마지막 움직임 {stop:.1f}초' if stop is not None else ''})")
+        progress(f"{code} 끝 멈춤 없음({dur:.1f}초{f' · 마지막 움직임 {moved:.1f}초' if moved is not None else ''})")
         return None
     except Exception as ex:
         log(f"멈춘 끝 찾기 실패({code}): {ex}")
