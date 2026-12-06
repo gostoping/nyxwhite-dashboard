@@ -10483,7 +10483,7 @@ async function viewHome(main) {
   // 대표 확인 필요
   const todo = [];
   waits.forEach(({ run, ep, w }) => todo.push(`<div class="todo ${w.kind === 'budget' || w.kind === 'proposal' ? 'warn' : 'bad'}">${pill(AUTO_WAIT_KIND[w.kind] || '확인', w.kind === 'budget' || w.kind === 'proposal' ? 'warn' : 'bad')}
-    <div class="tt"><b>${epNo(ep) ? epNo(ep) + '화' : ''}</b> ${esc(w.text)}</div><div class="row" style="gap:6px">${w.kind === 'proposal' || w.kind === 'script' ? `<button class="btn dark" data-hgo="scripts" data-ep="${ep}">보고 정하기</button>`
+    <div class="tt">${epNo(ep) && !String(w.text).startsWith(epNo(ep) + '화') ? `<b>${epNo(ep)}화</b> ` : ''}${esc(w.text)}</div><div class="row" style="gap:6px">${w.kind === 'proposal' || w.kind === 'script' ? `<button class="btn dark" data-hgo="scripts" data-ep="${ep}">보고 정하기</button>`
       : w.kind === 'bible' ? `<button class="btn dark" data-hgo="bible">바이블에서 보기</button>`
       : w.kind === 'budget' ? `<button class="btn dark" data-hbud="${run.id}" data-cur="${run.budget_krw}">예산 늘리기</button>`
       : w.kind === 'twice' ? `<button class="btn dark" data-hgo="production" data-ep="${ep}">보고 다시 만들기</button>${w.cut_id ? `<button class="btn" data-hskip="${w.cut_id}" data-run="${run.id}">이 생성 없이 진행</button>` : ''}`
@@ -11039,7 +11039,8 @@ async function viewEpisode(pane, ep) {
     q(S.sb.from('story_proposals').select('id,scene_no,kind,proposed_text,reason,current_text').eq('episode_id', ep.id).eq('status', 'proposed')).catch(() => []),
     q(S.sb.from('production_cuts').select('scene_no,best_take_id,status,method:staging->>method').eq('episode_id', ep.id).neq('status', 'cancelled')).catch(() => []),
   ]);
-  const baseText = cur ? await scriptTextOf(cur.id) : (drafts[0] || first) ? await scriptTextOf((drafts[0] || first).id) : '';
+  // 확정 대기 정리본이 있으면 그것을(지금 확정할 대본), 없으면 확정본을 씬으로 보여 준다
+  const baseText = drafts[0] ? await scriptTextOf(drafts[0].id) : cur ? await scriptTextOf(cur.id) : first ? await scriptTextOf(first.id) : '';
   const scn = parseSceneList(baseText);
   const scNos = Object.keys(scn).map(Number).filter(n => n > 0).sort((a, b) => a - b);
   const gOf = n => gcuts.filter(c => c.scene_no === n && c.method === 'multishot');
@@ -11055,7 +11056,7 @@ async function viewEpisode(pane, ep) {
     <div class="card" style="padding:16px 18px;margin:0;${cur ? 'border:2px solid #10B981' : ''}"><div style="font-size:12px;color:${cur ? 'var(--good)' : 'var(--quiet)'}">확정본 (제작 기준)</div><div style="font-weight:700;margin-top:4px">${cur ? `v${cur.version_no} 확정 · ${cur.confirmed_at ? new Date(cur.confirmed_at).toLocaleDateString('ko-KR', { month: 'numeric', day: 'numeric' }) : ''}` : '확정 전'}</div><div style="font-size:12px;color:${cur ? 'var(--good)' : 'var(--quiet)'};margin-top:6px">${nGen ? `생성 ${nGen}개가 이 대본으로 설계됨` : cur ? '아직 생성 리스트 없음' : '확정해야 제작에 쓰입니다'}</div></div>
   </div>
   ${scNos.length ? `<section class="card" aria-label="씬" style="padding:8px 0">
-    <div class="row" style="padding:12px 24px"><b style="font-size:16px">씬 ${scNos.length}</b><div class="row" style="margin-left:auto;gap:8px"><button class="btn" id="scWr">작가실 정리 다시</button>${drafts.length ? `<button class="btn dark" id="scConf">확정 → 제작으로</button>` : cur ? `<button class="btn dark" id="scGo">제작으로</button>` : ''}</div></div>
+    <div class="row" style="padding:12px 24px"><b style="font-size:16px">씬 ${scNos.length}</b><span class="quiet" style="font-size:12px">${drafts[0] ? '확정 대기 정리본 기준' : cur ? `확정본 v${cur.version_no} 기준` : '원고 기준'}</span><div class="row" style="margin-left:auto;gap:8px"><button class="btn" id="scWr">작가실 정리 다시</button>${drafts.length ? `<button class="btn dark" id="scConf">확정 → 제작으로</button>` : cur ? `<button class="btn dark" id="scGo">제작으로</button>` : ''}</div></div>
     ${scNos.map(n => { const i = scn[n], ps = props.filter(p => +p.scene_no === n);
       return `<div style="display:flex;gap:14px;align-items:flex-start;padding:12px 24px;border-top:1px solid var(--line);flex-wrap:wrap;${ps.length ? 'background:var(--warn-soft)' : ''}"><b style="width:44px;font-size:13px">S#${n}</b>
         <div style="flex:1;min-width:200px;font-size:13px"><b>${esc(i.place || '')}</b>${i.cast ? ` · ${esc(i.cast)}` : ''}${i.time ? ` · ${esc(i.time)}` : ''}
