@@ -11042,6 +11042,7 @@ async function viewEpisode(pane, ep) {
   // 확정 대기 정리본이 있으면 그것을(지금 확정할 대본), 없으면 확정본을 씬으로 보여 준다
   const baseText = drafts[0] ? await scriptTextOf(drafts[0].id) : cur ? await scriptTextOf(cur.id) : first ? await scriptTextOf(first.id) : '';
   const scn = parseSceneList(baseText);
+  const firstNos = first ? Object.keys(parseSceneList(await scriptTextOf(first.id))).map(Number).filter(n => n > 0).sort((x, y) => x - y) : [];
   const scNos = Object.keys(scn).map(Number).filter(n => n > 0).sort((a, b) => a - b);
   const gOf = n => gcuts.filter(c => c.scene_no === n && c.method === 'multishot');
   const scState = n => { const g = gOf(n); if (!g.length) return pill('설계 전', ''); const d = g.filter(c => c.best_take_id).length;
@@ -11051,7 +11052,7 @@ async function viewEpisode(pane, ep) {
   ${pageHead(`${esc(S.scSeriesTitle || '')} · ${ep.number}화`, ep.title || `${ep.number}화`,
     `<select id="epStatus" aria-label="화 상태" style="width:auto;background:var(--panel)">${Object.entries(EP_STATUS).map(([k, l]) => `<option value="${k}" ${k === ep.status ? 'selected' : ''}>${l}</option>`).join('')}</select>`)}
   <div class="steps3" style="display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px;margin-bottom:16px">
-    <div class="card" style="padding:16px 18px;margin:0"><div class="quiet" style="font-size:12px">원고</div><div style="font-weight:700;margin-top:4px">${first ? `대표 원고 · ${new Date(first.created_at).toLocaleDateString('ko-KR', { month: 'numeric', day: 'numeric' })}` : '아직 없음'}</div><div class="quiet" style="font-size:12px;margin-top:6px">${scNos.length ? `S#${scNos[0]}~${scNos.at(-1)} · 씬 ${scNos.length}` : '원고를 넣으세요'}</div></div>
+    <div class="card" style="padding:16px 18px;margin:0"><div class="quiet" style="font-size:12px">원고</div><div style="font-weight:700;margin-top:4px">${first ? `대표 원고 · ${new Date(first.created_at).toLocaleDateString('ko-KR', { month: 'numeric', day: 'numeric' })}` : '아직 없음'}</div><div class="quiet" style="font-size:12px;margin-top:6px">${firstNos.length ? `S#${firstNos[0]}~${firstNos.at(-1)} · 씬 ${firstNos.length}` : first ? '씬 구분 전' : '원고를 넣으세요'}</div></div>
     <div class="card" style="padding:16px 18px;margin:0"><div class="quiet" style="font-size:12px">작가실 정리본</div><div style="font-weight:700;margin-top:4px">${drafts.length ? `확정 대기 ${drafts.length}개` : cur ? `v${cur.version_no} · ${esc((cur.change_summary || '감정선·씬 정리').slice(0, 24))}` : '아직 없음'}</div><div class="quiet" style="font-size:12px;margin-top:6px">${props.length ? `<span style="color:var(--warn)">흐름 변경 제안 ${props.length}</span>` : '흐름 변경 제안 없음'}</div></div>
     <div class="card" style="padding:16px 18px;margin:0;${cur ? 'border:2px solid #10B981' : ''}"><div style="font-size:12px;color:${cur ? 'var(--good)' : 'var(--quiet)'}">확정본 (제작 기준)</div><div style="font-weight:700;margin-top:4px">${cur ? `v${cur.version_no} 확정 · ${cur.confirmed_at ? new Date(cur.confirmed_at).toLocaleDateString('ko-KR', { month: 'numeric', day: 'numeric' }) : ''}` : '확정 전'}</div><div style="font-size:12px;color:${cur ? 'var(--good)' : 'var(--quiet)'};margin-top:6px">${nGen ? `생성 ${nGen}개가 이 대본으로 설계됨` : cur ? '아직 생성 리스트 없음' : '확정해야 제작에 쓰입니다'}</div></div>
   </div>
