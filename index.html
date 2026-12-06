@@ -13318,13 +13318,15 @@ async function agSummary() {
   const krw = e => Number(e.krw ?? Number(e.usd || 0) * rate);
   const epId = ev.find(e => e.episode_id && e.stage === 'video')?.episode_id || ev.find(e => e.episode_id)?.episode_id;
   const ep = epId ? (await q(S.sb.from('episodes').select('number,title').eq('id', epId).maybeSingle()).catch(() => null)) : null;
-  const mine = ev.filter(e => e.episode_id === epId);
+  // 새 방식(생성 리스트)으로 다시 시작한 뒤의 비용만: 그 화의 첫 생성이 설계된 때부터
+  const msStart = epId ? (await q(S.sb.from('production_cuts').select('created_at').eq('episode_id', epId).eq('staging->>method', 'multishot').order('created_at').limit(1)).catch(() => []))[0]?.created_at : null;
+  const mine = ev.filter(e => e.episode_id === epId && (!msStart || e.occurred_at >= new Date(new Date(msStart) - 3 * 3600e3).toISOString()));
   const grp = [['영상 생성 (Seedance)', e => e.stage === 'video'], ['감독 · 작가실 · 코디네이터 (Claude)', e => /anthropic|claude/i.test(e.provider || '')],
     ['인물 시트 (GPT Image)', e => /openai/i.test(e.provider || '')], ['목소리 · 음악 (ElevenLabs)', e => /eleven/i.test(e.provider || '')]];
   const used = new Set();
   const rows = grp.map(([l, f]) => { const xs = mine.filter(e => !used.has(e) && f(e)); xs.forEach(e => used.add(e)); return [l, xs.reduce((a, e) => a + krw(e), 0)]; });
   const other = mine.filter(e => !used.has(e)).reduce((a, e) => a + krw(e), 0); if (other) rows.push(['기타', other]);
-  const box = $('#agCost'); if (box) box.innerHTML = `<div class="row" style="margin-bottom:6px"><b style="font-size:16px">${ep ? `${ep.number}화 비용` : '최근 비용'}</b><a href="#costs" class="quiet" style="margin-left:auto;font-size:12px" data-hgo4="costs">비용 탭에서 화별 · 생성별 →</a></div>
+  const box = $('#agCost'); if (box) box.innerHTML = `<div class="row" style="margin-bottom:6px"><b style="font-size:16px">${ep ? `${ep.number}화 비용` : '최근 비용'}</b>${msStart ? `<span class="quiet" style="font-size:12px;margin-left:8px">새 방식으로 만든 뒤(${new Date(msStart).toLocaleDateString('ko-KR', { month: 'numeric', day: 'numeric' })}~)</span>` : ''}<a href="#costs" class="quiet" style="margin-left:auto;font-size:12px" data-hgo4="costs">비용 탭에서 화별 · 생성별 →</a></div>
     ${rows.map(([l, v]) => `<div class="row" style="padding:10px 0;border-top:1px solid var(--line);font-size:13px"><span>${l}</span><b style="margin-left:auto">${v ? won(v) : '—'}</b></div>`).join('')}
     <div class="row" style="padding:10px 0 0;border-top:1px solid var(--line);font-size:13px"><b>합계</b><b style="margin-left:auto">${won(rows.reduce((a, r) => a + r[1], 0))}</b></div>
     <p class="quiet" style="font-size:12px;margin:6px 0 0">감독(Claude)·인물 시트(GPT) 비용은 12월 4일부터 기록됩니다(그 전 것은 기록되지 않았음)</p>`;
@@ -13338,7 +13340,7 @@ async function agSummary() {
   const bal = $('#agBal'); if (bal) bal.innerHTML = `<b style="font-size:16px">잔액 · 연결</b>
     ${svc.map(([n, re, link]) => { const l = last(re);
       const extra = /eleven/i.test(n) && el.ok ? `<span class="quiet" style="font-size:12px">남은 글자 ${Number(el.left).toLocaleString()}</span>` : l ? `<span class="quiet" style="font-size:12px">${fmt(l.occurred_at)}</span>` : '';
-      return `<div class="row" style="font-size:13px;gap:8px;padding:6px 0"><span>${n}</span>${extra}<span style="margin-left:auto">${l || (/eleven/i.test(n) && el.ok) ? pill('연결됨', 'good') : pill('최근 사용 없음', '')}</span><a href="${link}" target="_blank" rel="noopener" class="quiet" style="font-size:12px">충전 ↗</a></div>`; }).join('')}
+      return `<div class="row" style="font-size:13px;gap:8px;padding:6px 0"><span>${n}</span>${extra}<span style="margin-left:auto">${l || (/eleven/i.test(n) && el.ok) ? pill('연결됨', 'good') : pill('30일 기록 없음', '')}</span><a href="${link}" target="_blank" rel="noopener" class="quiet" style="font-size:12px">충전 ↗</a></div>`; }).join('')}
     <p class="quiet" style="font-size:12px;margin:6px 0 0">잔액이 모자라면 생성이 실패하고 홈 "오늘 할 일"에 원인과 함께 올라옵니다 · 열쇠는 설정에서</p>`;
   document.querySelectorAll('[data-hgo4]').forEach(a => a.onclick = ev2 => { ev2.preventDefault(); go(a.dataset.hgo4); });
 }
@@ -13366,7 +13368,8 @@ async function renderAgentList(newest) {
       <div class="row" style="gap:8px;flex-wrap:nowrap"><b style="font-size:15px">${esc(a.devices?.name || '이름 없음')}</b>${conn}${online ? state : ''}<span class="quiet" style="margin-left:auto;font-size:12px;white-space:nowrap">${a.version ? 'v' + esc(a.version) : '—'}</span></div>
       <div style="font-size:13px;color:#52524E">${esc(ROLE[a.role || 'office'][0])} · ${esc(ROLE[a.role || 'office'][2])}</div>
       <div class="quiet" style="font-size:12px">${note}${old ? ` · 새 버전 v${esc(newest)} ${a.info?.auto_update_minutes ? '곧 자동 업데이트' : '— 업데이트를 눌러 주세요'}` : ''}</div>
-      <div class="row" style="gap:6px">
+      ${a.last_seen_at == null ? `<div class="row" style="gap:6px"><button class="btn small primary" data-reissue="${esc(a.device_id)}" data-plat="${esc(a.platform || 'mac')}" data-name="${esc(a.devices?.name || '')}">설치 명령 받기</button></div>` : ''}
+      <div class="row" style="gap:6px;${a.last_seen_at == null ? 'display:none' : ''}">
         <button class="btn small ${old ? 'primary' : ''}" data-cmd="update" data-dev="${esc(a.device_id)}">업데이트</button>
         <button class="btn small" data-cmd="restart" data-dev="${esc(a.device_id)}">재시작</button>
         <button class="btn small" data-pause="${esc(a.device_id)}" data-v="${a.paused ? '0' : '1'}">${a.paused ? '다시 시작' : '일시정지'}</button></div>
