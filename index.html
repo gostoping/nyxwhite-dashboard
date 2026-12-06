@@ -684,7 +684,17 @@
   .limg { height: 96px; border-radius: 8px; background: #E7E5E4 center/cover no-repeat; border: 1px solid var(--line); }
   .limg.core { border: 2px solid var(--accent); }
   .larr { align-self: center; color: #9CA3AF; font-size: 18px; margin-top: -24px; flex: none; }
+  table.reltab { font-size: 13px; } table.reltab th { font-size: 12px; color: var(--quiet); font-weight: 500; text-align: left; } table.reltab td { padding: 10px; border-top: 1px solid var(--line); }
+  table.reltab tr.sel td { background: var(--accent-soft); }
+  .reldet { display: flex; flex-direction: column; gap: 6px; } .reldet label { font-size: 12px; color: var(--quiet); margin-top: 6px; } .reldet .ed-result { display: flex; flex-direction: column; gap: 8px; }
+  .adsum { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 10px; margin-top: 12px; } .adsum > div { background: var(--soft); border-radius: 10px; padding: 12px; }
+  .adsum span { display: block; font-size: 12px; color: var(--quiet); } .adsum b { font-size: 18px; }
+  .aggrid { display: grid; grid-template-columns: repeat(auto-fill, minmax(300px, 1fr)); gap: 14px; }
+  .aggrid .agcard { margin: 0; padding: 16px 18px; display: flex; flex-direction: column; gap: 8px; }
+  .ed-clip .shotln { position: absolute; top: 0; bottom: 0; width: 1px; background: rgba(255,255,255,.75); box-shadow: 0 0 0 .5px rgba(0,0,0,.35); pointer-events: none; z-index: 1; }
+  .edms { display: flex; flex-direction: column; gap: 8px; padding-bottom: 12px; margin-bottom: 10px; border-bottom: 1px solid var(--line); }
   @media (max-width: 760px) {
+    .adsum { grid-template-columns: repeat(2, minmax(0, 1fr)); }
     .steps3 { grid-template-columns: 1fr !important; }
     header { padding: 8px 12px; } header nav.tabs { order: 3; flex: 1 1 100%; }
     main { padding: 16px 12px 90px; } .subwrap { padding: 12px 12px 0; } .card { padding: 14px 14px; }
@@ -13236,9 +13246,13 @@ async function viewAgents(main) {
   const storedVer = stored ? stored.trim() : null;
   const newest = latest || storedVer || AGENT_VERSION;
   main.innerHTML = `
-  <h2>에이전트</h2>
-  <p class="quiet">각 컴퓨터에서 일하는 프로그램입니다. 설치는 컴퓨터마다 처음 한 번만 하고, 그 뒤로는 여기 버튼으로 통제합니다.</p>
-  <div class="card">
+  <div id="agList" class="aggrid"><p class="quiet">불러오는 중…</p></div>
+  <div class="cols" style="margin-top:16px">
+    <section class="card" aria-label="비용 요약" style="flex:1 1 420px" id="agCost"><b style="font-size:16px">비용</b><p class="quiet">불러오는 중…</p></section>
+    <section class="card" aria-label="잔액 · 연결" style="flex:1 1 320px" id="agBal"><b style="font-size:16px">잔액 · 연결</b><p class="quiet">불러오는 중…</p></section>
+  </div>
+  <details class="card more" style="padding:12px 16px"><summary style="cursor:pointer"><b>에이전트 프로그램 · 새 컴퓨터 추가</b> <span class="quiet">자동 업데이트 설명 · 설치 명령 받기</span></summary>
+  <div style="margin-top:10px">
     <div class="row"><b>에이전트 프로그램</b>${latest ? pill('최신 v' + latest, 'good') : pill('최신 버전 확인 실패', 'warn')}
       ${pill('자동 업데이트', 'accent')}
       <button class="btn small" id="deploy" style="margin-left:auto">예전 에이전트용 배포</button></div>
@@ -13246,8 +13260,7 @@ async function viewAgents(main) {
     새 버전이 시작에 실패하면 자동으로 이전 버전으로 되돌립니다. 지금 바로 받게 하려면 기기의 "업데이트"를 누르세요.</p>
     ${storedVer && storedVer !== AGENT_VERSION ? `<p class="quiet" style="margin:6px 0 0">v1.0.0 에이전트는 자동 업데이트 기능이 없어 한 번만 손으로 올려야 합니다: "예전 에이전트용 배포" → 해당 기기 "업데이트".</p>` : ''}
   </div>
-  <div id="agList"><p class="quiet">불러오는 중…</p></div>
-  <div class="card">
+  <div style="margin-top:14px">
     <b>에이전트 추가</b>
     <div class="row" style="margin:8px 0 2px">${AGENT_PRESETS.map((p, i) => `<button class="btn small" data-preset="${i}">${esc(p.name)}</button>`).join('')}</div>
     <p class="quiet" style="margin:2px 0 0">자주 쓰는 구성을 누르면 이름·종류·역할이 채워집니다.</p>
@@ -13257,8 +13270,9 @@ async function viewAgents(main) {
         <option value="mac" ${guessKind() === 'mac_browser' ? 'selected' : ''}>맥</option></select></div>
       <div style="flex:1;min-width:150px"><label>역할</label><select id="arole">${Object.entries(ROLE).map(([k, [l]]) => `<option value="${k}">${l}</option>`).join('')}</select></div>
       <button class="btn primary" id="aadd">추가하고 설치 명령 받기</button></div>
-  </div>
+  </div></div></details>
   <div id="ainstall"></div>`;
+  agSummary().catch(e => console.warn('관리 요약 실패', e));
 
   main.querySelectorAll('[data-preset]').forEach(b => b.onclick = () => { const p = AGENT_PRESETS[+b.dataset.preset];
     $('#aname').value = p.name; $('#aplat').value = p.platform; $('#arole').value = p.role; $('#aname').focus(); });
@@ -13295,6 +13309,40 @@ async function viewAgents(main) {
   }, 10000);
 }
 
+
+// 관리 첫 화면 아래: 가장 최근 화의 비용(서비스별) + 잔액·연결
+async function agSummary() {
+  const rate = Number((await S.sb.from('cost_settings').select('krw_per_usd').eq('id', 1).maybeSingle()).data?.krw_per_usd || 1340);
+  const since = new Date(Date.now() - 30 * 864e5).toISOString();
+  const ev = await q(S.sb.from('cost_events').select('episode_id,stage,provider,usd,krw,occurred_at').gte('occurred_at', since).order('occurred_at', { ascending: false }).limit(20000)).catch(() => []);
+  const krw = e => Number(e.krw ?? Number(e.usd || 0) * rate);
+  const epId = ev.find(e => e.episode_id && e.stage === 'video')?.episode_id || ev.find(e => e.episode_id)?.episode_id;
+  const ep = epId ? (await q(S.sb.from('episodes').select('number,title').eq('id', epId).maybeSingle()).catch(() => null)) : null;
+  const mine = ev.filter(e => e.episode_id === epId);
+  const grp = [['영상 생성 (Seedance)', e => e.stage === 'video'], ['감독 · 작가실 · 코디네이터 (Claude)', e => /anthropic|claude/i.test(e.provider || '')],
+    ['인물 시트 (GPT Image)', e => /openai/i.test(e.provider || '')], ['목소리 · 음악 (ElevenLabs)', e => /eleven/i.test(e.provider || '')]];
+  const used = new Set();
+  const rows = grp.map(([l, f]) => { const xs = mine.filter(e => !used.has(e) && f(e)); xs.forEach(e => used.add(e)); return [l, xs.reduce((a, e) => a + krw(e), 0)]; });
+  const other = mine.filter(e => !used.has(e)).reduce((a, e) => a + krw(e), 0); if (other) rows.push(['기타', other]);
+  const box = $('#agCost'); if (box) box.innerHTML = `<div class="row" style="margin-bottom:6px"><b style="font-size:16px">${ep ? `${ep.number}화 비용` : '최근 비용'}</b><a href="#costs" class="quiet" style="margin-left:auto;font-size:12px" data-hgo4="costs">비용 탭에서 화별 · 생성별 →</a></div>
+    ${rows.map(([l, v]) => `<div class="row" style="padding:10px 0;border-top:1px solid var(--line);font-size:13px"><span>${l}</span><b style="margin-left:auto">${v ? won(v) : '—'}</b></div>`).join('')}
+    <div class="row" style="padding:10px 0 0;border-top:1px solid var(--line);font-size:13px"><b>합계</b><b style="margin-left:auto">${won(rows.reduce((a, r) => a + r[1], 0))}</b></div>
+    <p class="quiet" style="font-size:12px;margin:6px 0 0">감독(Claude)·인물 시트(GPT) 비용은 12월 4일부터 기록됩니다(그 전 것은 기록되지 않았음)</p>`;
+  // 잔액·연결: 최근 30일 안에 그 서비스로 실제 비용이 났으면 '연결됨'. ElevenLabs는 남은 글자 수
+  const done = (await q(S.sb.from('pipeline_tasks').select('result,finished_at').eq('kind', 'balance_check').eq('status', 'done').order('finished_at', { ascending: false }).limit(1)).catch(() => []))[0];
+  let r = {}; try { r = JSON.parse(done?.result || '{}'); } catch (e) {}
+  const last = re => ev.find(e => re.test(e.provider || ''));
+  const svc = [['영상 (Seedance)', /higgs|fal|seedance|byteplus/i, 'https://higgsfield.ai'], ['Claude API', /anthropic|claude/i, 'https://console.anthropic.com/settings/billing'],
+    ['OpenAI (GPT Image)', /openai/i, 'https://platform.openai.com/settings/organization/billing'], ['ElevenLabs', /eleven/i, 'https://elevenlabs.io/app/subscription']];
+  const el = r.elevenlabs || {};
+  const bal = $('#agBal'); if (bal) bal.innerHTML = `<b style="font-size:16px">잔액 · 연결</b>
+    ${svc.map(([n, re, link]) => { const l = last(re);
+      const extra = /eleven/i.test(n) && el.ok ? `<span class="quiet" style="font-size:12px">남은 글자 ${Number(el.left).toLocaleString()}</span>` : l ? `<span class="quiet" style="font-size:12px">${fmt(l.occurred_at)}</span>` : '';
+      return `<div class="row" style="font-size:13px;gap:8px;padding:6px 0"><span>${n}</span>${extra}<span style="margin-left:auto">${l || (/eleven/i.test(n) && el.ok) ? pill('연결됨', 'good') : pill('최근 사용 없음', '')}</span><a href="${link}" target="_blank" rel="noopener" class="quiet" style="font-size:12px">충전 ↗</a></div>`; }).join('')}
+    <p class="quiet" style="font-size:12px;margin:6px 0 0">잔액이 모자라면 생성이 실패하고 홈 "오늘 할 일"에 원인과 함께 올라옵니다 · 열쇠는 설정에서</p>`;
+  document.querySelectorAll('[data-hgo4]').forEach(a => a.onclick = ev2 => { ev2.preventDefault(); go(a.dataset.hgo4); });
+}
+
 async function renderAgentList(newest) {
   const box = $('#agList'); if (!box) return;
   const [st, cmds] = await Promise.all([
@@ -13313,10 +13361,16 @@ async function renderAgentList(newest) {
       : a.state === 'error' ? pill('오류', 'bad') : pill('대기 중', '');
     const old = newest && a.version && verNum(a.version) < verNum(newest);
     const recent = cmds.filter(c => c.device_id === a.device_id).slice(0, 3);
-    return `<div class="card">
-      <div class="row"><b style="font-size:16px">${esc(a.devices?.name || '이름 없음')}</b>
-        ${pill(a.platform === 'mac' ? '맥' : a.platform === 'windows' ? 'Windows' : (a.platform || '-'))}${pill(ROLE[a.role || 'office'][0], ROLE[a.role || 'office'][1])}${conn}${state}
-        ${a.version ? pill('v' + a.version, old ? 'warn' : '') : ''}${old ? `<span class="quiet">새 버전 v${esc(newest)} ${a.info?.auto_update_minutes ? '· 곧 자동 업데이트' : '· "업데이트"를 한 번 눌러 주세요'}</span>` : ''}</div>
+    const note = a.last_seen_at == null ? '설치 명령을 이 컴퓨터 터미널에서 실행하면 1분 안에 온라인' : !online ? `꺼짐 · 마지막 통신 ${fmt(a.last_seen_at)}` : a.current_job ? `지금: ${esc(JOB_NAME[a.current_job] || a.current_job)}` : a.paused ? '일시정지 — 일을 받지 않음' : '대기 중';
+    return `<div class="card agcard">
+      <div class="row" style="gap:8px;flex-wrap:nowrap"><b style="font-size:15px">${esc(a.devices?.name || '이름 없음')}</b>${conn}${online ? state : ''}<span class="quiet" style="margin-left:auto;font-size:12px;white-space:nowrap">${a.version ? 'v' + esc(a.version) : '—'}</span></div>
+      <div style="font-size:13px;color:#52524E">${esc(ROLE[a.role || 'office'][0])} · ${esc(ROLE[a.role || 'office'][2])}</div>
+      <div class="quiet" style="font-size:12px">${note}${old ? ` · 새 버전 v${esc(newest)} ${a.info?.auto_update_minutes ? '곧 자동 업데이트' : '— 업데이트를 눌러 주세요'}` : ''}</div>
+      <div class="row" style="gap:6px">
+        <button class="btn small ${old ? 'primary' : ''}" data-cmd="update" data-dev="${esc(a.device_id)}">업데이트</button>
+        <button class="btn small" data-cmd="restart" data-dev="${esc(a.device_id)}">재시작</button>
+        <button class="btn small" data-pause="${esc(a.device_id)}" data-v="${a.paused ? '0' : '1'}">${a.paused ? '다시 시작' : '일시정지'}</button></div>
+      <details class="agmore"><summary class="quiet" style="font-size:12px;cursor:pointer">더 보기 · ${pill(a.platform === 'mac' ? '맥' : a.platform === 'windows' ? 'Windows' : (a.platform || '-'))}</summary>
       ${a.info?.rolled_back_from ? `<div class="msg err" style="margin:8px 0 0">v${esc(a.info.rolled_back_from)} 업데이트가 이 기기에서 시작에 실패해 이전 버전으로 되돌렸습니다. 다음 버전이 나오면 다시 시도합니다.</div>` : ''}
       <div class="quiet" style="margin-top:6px">마지막 통신 ${fmt(a.last_seen_at)}${a.info?.hostname ? ` · ${esc(a.info.hostname)} · ${esc(a.info.os || '')}` : ''}
         ${a.current_job ? `<br>지금 하는 일: <b>${esc(JOB_NAME[a.current_job] || a.current_job)}</b>` : ''}</div>
@@ -13325,9 +13379,6 @@ async function renderAgentList(newest) {
         <span class="quiet">${esc(ROLE[a.role || 'office'][2])}</span></div>
       <div class="row" style="margin-top:10px">
         <button class="btn small" data-cmd="ping" data-dev="${esc(a.device_id)}">연결 시험</button>
-        <button class="btn small" data-pause="${esc(a.device_id)}" data-v="${a.paused ? '0' : '1'}">${a.paused ? '다시 시작' : '일시정지'}</button>
-        <button class="btn small" data-cmd="restart" data-dev="${esc(a.device_id)}">재시작</button>
-        <button class="btn small ${old ? 'primary' : ''}" data-cmd="update" data-dev="${esc(a.device_id)}">업데이트</button>
         <button class="btn small" data-reissue="${esc(a.device_id)}" data-plat="${esc(a.platform || 'windows')}" data-name="${esc(a.devices?.name || '')}">설치 명령 다시 받기</button>
         <button class="btn small danger" data-remove="${esc(a.device_id)}">연결 해제</button></div>
       ${recent.length ? `<table style="margin-top:8px">${recent.map(c => `<tr><td class="quiet hide-m" style="white-space:nowrap">${fmt(c.created_at)}</td>
@@ -13335,8 +13386,10 @@ async function renderAgentList(newest) {
         <td class="quiet">${esc(c.result || '')}</td></tr>`).join('')}</table>` : ''}
       ${!online && a.last_seen_at == null ? '<p class="quiet" style="margin:8px 0 0">설치 명령을 실행하면 1분 안에 온라인으로 바뀝니다.</p>' : ''}
       ${!online && a.last_seen_at != null ? '<p class="quiet" style="margin:8px 0 0">컴퓨터가 꺼졌거나 잠들었거나 인터넷이 끊겼습니다. 명령은 다시 연결되면 처리됩니다.</p>' : ''}
-    </div>`;
+    </details></div>`;
   }).join('');
+  S.agOpen = S.agOpen || {};
+  box.querySelectorAll('details.agmore').forEach((d, i) => { const id = list[i]?.device_id; if (S.agOpen[id]) d.open = true; d.ontoggle = () => { S.agOpen[id] = d.open; }; });
   box.querySelectorAll('[data-cmd]').forEach(b => b.onclick = guard(async () => {
     await q(S.sb.from('agent_commands').insert({ device_id: b.dataset.dev, command: b.dataset.cmd }));
     toast(`${CMD[b.dataset.cmd]} 명령을 보냈습니다. 15초 안에 처리됩니다`); renderAgentList(newest);
@@ -15874,23 +15927,42 @@ async function viewRelease(main) {
   const bundleNo = e => { const i = waiting.indexOf(e); return i < 0 ? null : Math.floor(i / size) + 1; };
   const editState = e => { const fin = renders.find(r => r.episode_id === e.id && r.kind === 'final'); const pv = renders.find(r => r.episode_id === e.id);
     return fin ? '완성본 있음(OK 전)' : pv ? '가편집·미리보기' : '편집 전'; };
+  // 광고 요약(광고 탭과 같은 셈)
+  const adC = await q(S.sb.from('ad_contents').select('id,title,kind,episode_id,created_at').eq('series_id', S.seriesId)).catch(() => []);
+  const adR = adC.length ? await q(S.sb.from('ad_runs').select('*').in('content_id', adC.map(c => c.id))).catch(() => []) : [];
+  const adBy = {}; adR.forEach(r => (adBy[r.content_id] = adBy[r.content_id] || []).push(r));
+  const adAll = adAgg(adR), adWin = adC.length ? adWinRates(adC, adBy) : {};
+  const adBest = adC.filter(c => adWin[c.id]?.rate != null).sort((x, y) => adWin[y.id].rate - adWin[x.id].rate)[0];
+  const lenOf = e => { const r = relOf(e.id), rd = r && rOf(r.render_id) || renders.find(x => x.episode_id === e.id); return rd?.files?.seconds ? fmtMS(rd.files.seconds) : '—'; };
+  const stOf = e => { const r = relOf(e.id); if (r) return pill(REL_ST[r.status][0], REL_ST[r.status][1]) + (r.upscale_status && r.upscale_status !== 'none' ? ' ' + upPill(r) : '');
+    const es = editState(e); return pill(es === '편집 전' ? '제작 중' : es.replace('(OK 전)', '') + ' · OK 전', es === '편집 전' ? '' : 'warn'); };
+  if (!S.relEp || !relOf(S.relEp)) S.relEp = (okEps.find(e => ['ready', 'scheduled'].includes(relOf(e.id).status)) || okEps[0])?.id || null;
+  const titleS = esc(series.find(x => x.id === S.seriesId)?.title || '');
   main.innerHTML = `
-  <div class="row" style="margin-bottom:10px">
-    <select id="rSer" style="width:auto">${series.map(s => `<option value="${esc(s.id)}" ${s.id === S.seriesId ? 'selected' : ''}>${esc(s.title)}</option>`).join('')}</select></div>
-  <p class="quiet">편집 탭에서 완성본에 <b>OK · 배포로 넘기기</b>를 누른 화가 여기 모입니다. 배포 담당 기준은 ${size}화 묶음 · 알림 ${R.notify_per_bundle || 1}번입니다(설정 → 배포).
-    유튜브 자동 업로드는 아직 연결 전이라, 지금은 제목·설명·예약일을 정리하고 올린 뒤 공개 주소를 남기는 곳입니다.</p>
-  <div class="card"><table>
-    <tr><th>화</th><th>편집</th><th>배포</th><th>묶음</th><th>예약·공개</th><th></th></tr>
-    ${eps.map(e => { const r = relOf(e.id); return `<tr ${r ? `class="click" data-rel="${esc(e.id)}"` : ''}>
-      <td><b>${e.number}화</b> ${esc(e.title || '')}</td>
-      <td class="quiet">${r ? 'OK' : esc(editState(e))}</td>
-      <td>${r ? pill(REL_ST[r.status][0], REL_ST[r.status][1]) + ' ' + upPill(r) : '<span class="quiet">-</span>'}</td>
-      <td>${bundleNo(e) ? pill(`${bundleNo(e)}묶음`) : ''}</td>
-      <td class="quiet">${r?.published_at ? '공개 ' + esc(fmt(r.published_at)) : r?.planned_at ? '예약 ' + esc(fmt(r.planned_at)) : ''}</td>
-      <td>${r && (ytId(r.published_url) || urls[rOf(r.render_id)?.files?.preview]) ? `<button class="btn small" data-play="${esc(e.id)}">▶ 보기</button>` : ''}</td></tr>`; }).join('')}
-  </table></div>
-  ${okEps.length ? '' : '<div class="card quiet">아직 OK된 화가 없습니다. 편집 탭에서 완성본을 내보낸 뒤 "OK · 배포로 넘기기"를 눌러 주세요.</div>'}
-  <div id="relDetail"></div>`;
+  <div class="row" style="margin:-4px 0 14px;gap:10px"><select id="rSer" aria-label="시리즈" style="width:auto;background:var(--panel)">${series.map(s => `<option value="${esc(s.id)}" ${s.id === S.seriesId ? 'selected' : ''}>${esc(s.title)}</option>`).join('')}</select>
+    <span class="quiet" style="font-size:12px">편집 탭에서 완성본에 <b>OK · 배포로 넘기기</b>를 누른 화가 배포 준비로 옵니다 · 유튜브 자동 업로드는 아직 연결 전</span></div>
+  <div class="cols">
+    <section class="card" aria-label="완성본" style="flex:3 1 560px">
+      <div class="row" style="margin-bottom:8px"><b style="font-size:16px">완성본</b><span class="quiet" style="margin-left:12px;font-size:12px">${size}화씩 묶어 올리고 알림 ${R.notify_per_bundle || 1}번(설정에서 바꿈)</span></div>
+      <div style="overflow-x:auto"><table class="reltab" style="min-width:560px"><thead><tr><th>화</th><th>제목</th><th>길이</th><th>상태</th><th>묶음</th><th></th></tr></thead><tbody>
+      ${eps.map(e => { const r = relOf(e.id); return `<tr ${r ? `class="click ${e.id === S.relEp ? 'sel' : ''}" data-rel="${esc(e.id)}"` : ''}>
+        <td><b>${e.number}화</b></td><td>${esc(r?.title || e.title || '—')}</td><td>${lenOf(e)}</td><td>${stOf(e)}</td>
+        <td class="quiet">${bundleNo(e) ? `${bundleNo(e)}묶음` : r?.published_at ? '공개됨' : ''}</td>
+        <td>${r && (ytId(r.published_url) || urls[rOf(r.render_id)?.files?.preview]) ? `<button class="btn small" data-play="${esc(e.id)}">▶ 보기</button>` : renders.some(x => x.episode_id === e.id) ? `<button class="btn small" data-redit="${esc(e.id)}">편집에서 OK</button>` : ''}</td></tr>`; }).join('')}
+      </tbody></table></div>
+    </section>
+    <section class="card" aria-label="배포 준비" style="flex:2 1 360px" id="relSide">
+      ${okEps.length ? '<div id="relDetail"></div>' : `<b style="font-size:16px">배포 준비</b><p class="quiet" style="margin:10px 0">아직 OK된 화가 없습니다. 편집 탭에서 결과물을 보고 <b>OK · 배포로 넘기기</b>를 누르면 여기서 제목·예약 시각·1080p·공개 주소를 정합니다.</p><button class="btn" data-hgo3="edit">편집으로</button><div id="relDetail"></div>`}
+      <div class="quiet" style="font-size:12px;margin-top:10px">완전 자동이면 OK된 화는 묶음 기준대로 대기열에 들어갑니다</div>
+    </section>
+  </div>
+  <section class="card" aria-label="광고 · 홍보">
+    <div class="row" style="gap:12px"><b style="font-size:16px">광고 · 홍보</b><span class="quiet" style="font-size:12px">화별 쇼츠·예고편과 집행 결과를 쌓아 비교</span><button class="btn" data-hgo3="ads" style="margin-left:auto">+ 직접 기록 · 자세히</button></div>
+    <div class="adsum"><div><span>누적 광고비</span><b>${adAll.spend ? won(adAll.spend) : '0원'}</b></div><div><span>구독</span><b>${(adAll.subs || 0).toLocaleString()}</b></div>
+      <div><span>구독당 비용</span><b>${adAll.psubs ? won(Math.round(adAll.spend / adAll.psubs)) : '—'}</b></div><div><span>승률 1위</span><b>${adBest ? esc(adBest.title || adBest.kind || '') : '—'}</b></div></div>
+  </section>`;
+  main.querySelectorAll('[data-hgo3]').forEach(b => b.onclick = () => go(b.dataset.hgo3));
+  main.querySelectorAll('[data-redit]').forEach(b => b.onclick = ev => { ev.stopPropagation(); S.episodeId = b.dataset.redit; go('edit'); });
   $('#rSer').onchange = e => { S.seriesId = e.target.value; S.relEp = null; go('release'); };
   const open = id => {
     S.relEp = id; const e = eps.find(x => x.id === id), r = relOf(id), rd = rOf(r.render_id);
@@ -15898,8 +15970,9 @@ async function viewRelease(main) {
     const yt = ytId(r.published_url);
     S.relView = S.relView && (S.relView === 'yt' ? yt : v) ? S.relView : yt ? 'yt' : 'file';
     const local = d => d ? new Date(new Date(d) - new Date().getTimezoneOffset() * 60000).toISOString().slice(0, 16) : '';
-    $('#relDetail').innerHTML = `<div class="card" style="border-color:var(--accent)">
-      <div class="row"><b style="font-size:16px">${e.number}화 ${esc(e.title || '')}</b>${pill(REL_ST[r.status][0], REL_ST[r.status][1])}${bundleNo(e) ? pill(`${bundleNo(e)}묶음`) : ''}
+    main.querySelectorAll('[data-rel]').forEach(tr => tr.classList.toggle('sel', tr.dataset.rel === id));
+    $('#relDetail').innerHTML = `<div class="reldet">
+      <div class="row"><b style="font-size:16px">${e.number}화 배포 준비</b>${pill(REL_ST[r.status][0], REL_ST[r.status][1])}${bundleNo(e) ? pill(`${bundleNo(e)}묶음`) : ''}
         <span class="quiet">OK ${esc(fmt(r.approved_at))}</span></div>
       ${yt && v ? `<div class="seg" style="margin-top:8px"><button data-rv="yt" class="${S.relView === 'yt' ? 'on' : ''}">공개된 유튜브</button><button data-rv="file" class="${S.relView === 'file' ? 'on' : ''}">완성본 파일</button></div>` : ''}
       <div class="ed-result" style="margin-top:8px"><div>${S.relView === 'yt' && yt
@@ -15916,8 +15989,9 @@ async function viewRelease(main) {
         <div style="flex:1;min-width:200px"><label>예약 시각</label><input type="datetime-local" id="rAt" value="${local(r.planned_at)}"></div></div>
       <label>공개 주소 (올린 뒤)</label><input id="rUrl" value="${esc(r.published_url || '')}" placeholder="https://youtu.be/…">
       <label>메모</label><input id="rNote" value="${esc(r.note || '')}">
-      <div class="row" style="margin-top:10px"><button class="btn primary" id="rSave">저장</button><button class="btn" id="rClose">닫기</button></div></div>`;
-    $('#rClose').onclick = () => { $('#relDetail').innerHTML = ''; S.relEp = null; };
+      <div class="row" style="margin-top:10px;gap:8px"><button class="btn dark" id="rSave">저장</button>${r.upscale_status === 'none' && rd ? `<button class="btn" id="rUp2">결과물 OK · 1080p 업그레이드</button>` : ''}<button class="btn" id="rUrlGo">공개 주소 넣기</button></div></div>`;
+    { const u2 = $('#rUp2'); if (u2) u2.onclick = () => $('#rUpRe')?.click(); }
+    $('#rUrlGo').onclick = () => { const i = $('#rUrl'); i.scrollIntoView({ behavior: 'smooth', block: 'center' }); i.focus(); };
     $('#relDetail').querySelectorAll('[data-rv]').forEach(b => b.onclick = () => { S.relView = b.dataset.rv; open(id); });
     const ur = $('#rUpRe'); if (ur) ur.onclick = guard(async () => {
       await q(S.sb.from('releases').update({ upscale_status: 'queued', resolution: '1080p' }).eq('id', r.id));
@@ -15931,7 +16005,7 @@ async function viewRelease(main) {
         published_at: url ? (r.published_at || new Date().toISOString()) : null }).eq('id', r.id));
       toast('저장했습니다'); go('release');
     });
-    $('#relDetail').scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+    if (innerWidth < 900) $('#relDetail').scrollIntoView({ behavior: 'smooth', block: 'nearest' });
   };
   main.querySelectorAll('[data-rel]').forEach(tr => tr.onclick = () => open(tr.dataset.rel));
   main.querySelectorAll('[data-play]').forEach(b => b.onclick = ev => { ev.stopPropagation(); open(b.dataset.play);
@@ -16426,6 +16500,31 @@ function edRuler(total) {
   let h = ''; for (let s = 0; s <= total + step; s += step) h += `<span style="left:${s * ED.pps}px">${fmtT(s).replace(/\.0$/, '')}</span>`;
   return h;
 }
+// 새 방식 생성: 샷 경계(원본 기준 초). 샷 길이를 실제 영상 길이에 맞춰 늘이거나 줄인다
+function edShotTimes(cut, srcLen) {
+  const sh = cut?.staging?.shots || []; if (sh.length < 2) return [];
+  const tot = sh.reduce((a, x) => a + (+x.sec || 0), 0) || srcLen, k = srcLen / tot;
+  let t = 0; return sh.map(x => { const a = t; t += (+x.sec || 0) * k; return [a, t]; });
+}
+function edShotLines(c, cut) {
+  const ts = edShotTimes(cut, +c.src_len || +cut?.seconds || 0); if (!ts.length) return '';
+  return ts.slice(1).map(([a]) => a > +c.in + 0.05 && a < +c.out - 0.05 ? `<b class="shotln" style="left:${((a - +c.in) / spd(c)) * ED.pps}px" aria-hidden="true"></b>` : '').join('');
+}
+// 멈춘 끝 자동 찾기(브라우저에서): 끝에서부터 0.2초씩 앞으로 가며 작은 화면을 비교해, 화면이 마지막으로 움직인 곳 + 0.5초에서 자른다
+async function edFindFreeze(c) {
+  const tk = takeOf(c), url = ED.urls[tk.files?.preview]; if (!url) throw new Error('이 영상의 미리보기 파일이 없습니다');
+  const v = document.createElement('video'); v.crossOrigin = 'anonymous'; v.muted = true; v.preload = 'auto'; v.src = url;
+  await new Promise((ok, no) => { v.onloadeddata = ok; v.onerror = () => no(new Error('영상을 불러오지 못했습니다')); setTimeout(() => no(new Error('시간 초과')), 20000); });
+  const cv = document.createElement('canvas'); cv.width = 48; cv.height = 84; const g = cv.getContext('2d', { willReadFrequently: true });
+  const grab = t => new Promise((ok, no) => { v.onseeked = () => { try { g.drawImage(v, 0, 0, 48, 84); ok(g.getImageData(0, 0, 48, 84).data); } catch (e) { no(e); } }; v.currentTime = Math.max(0, t); });
+  const dur = v.duration, last = await grab(dur - 0.05);
+  const diff = (a, b) => { let d = 0; for (let i = 0; i < a.length; i += 4) d += Math.abs(a[i] - b[i]) + Math.abs(a[i + 1] - b[i + 1]) + Math.abs(a[i + 2] - b[i + 2]); return d / (a.length / 4) / 3; };
+  let moved = null;
+  for (let t = dur - 0.25; t > Math.max(2, dur - 8); t -= 0.2) { const f = await grab(t); if (diff(f, last) > 2.2) { moved = t; break; } }
+  v.removeAttribute('src'); v.load();
+  if (moved == null) return { stop: null, dur };
+  return { stop: dur - moved >= 1.3 ? Math.round((moved + 0.5) * 100) / 100 : null, dur, moved };
+}
 function edClipBlock(x) {
   const c = x.c, tk = takeOf(c), cut = cutOf(c), poster = ED.urls[tk.files?.poster];
   const sel = ED.sel?.type === 'clip' && ED.sel.id === c.id;
@@ -16433,7 +16532,7 @@ function edClipBlock(x) {
   const warn = pend ? ' ed-pending' : cut.best_take_id && cut.best_take_id !== c.take_id ? ' ed-newtake' : tk.verdict !== 'pass' && !(cut.staging?.method === 'multishot' && cut.best_take_id === c.take_id) ? ' ed-unpassed' : '';
   return `${+c.gap > 0 ? `<div class="ed-gap" data-gap="${c.id}" style="left:${(x.start - c.gap) * ED.pps}px;width:${c.gap * ED.pps}px" title="정적 ${c.gap}초"></div>` : ''}
     <div class="ed-clip${sel ? ' sel' : ''}${warn}${ED.loop === c.id ? ' loop' : ''}" data-clip="${c.id}" style="left:${x.start * ED.pps}px;width:${Math.max(4, x.dur * ED.pps - 2)}px;${poster ? `background-image:url('${poster}')` : ''}">
-      <i class="h l" data-trim="in"></i><span>${esc(clipCode(c))}<small>${pend ? '🔄 다시 만드는 중' : x.dur.toFixed(1) + 's' + (spd(c) !== 1 ? ` ⏩${spd(c)}배` : '')}</small></span><i class="h r" data-trim="out"></i></div>`;
+      ${edShotLines(c, cut)}<i class="h l" data-trim="in"></i><span>${esc(clipCode(c))}<small>${pend ? '🔄 다시 만드는 중' : x.dur.toFixed(1) + 's' + (spd(c) !== 1 ? ` ⏩${spd(c)}배` : '')}</small></span><i class="h r" data-trim="out"></i></div>`;
 }
 // 프롬프트 줄: 영상 칸과 같은 자리·같은 길이. 누르면 제작 탭의 프롬프트 창(한글·영어·지시서·대표 지시·영상 만들기)을 그대로 연다
 function edPromptBlock(x) {
@@ -16549,7 +16648,17 @@ function edInspector() {
     const x = L.clips.find(y => y.c.id === sel.id); if (!x) { ED.sel = null; return edInspector(); }
     const c = x.c, cut = cutOf(c), tk = takeOf(c);
     const ts = Object.values(ED.takes).filter(t => t.cut_id === c.cut_id && ['completed', 'stored'].includes(t.status));
-    box.innerHTML = `<div class="row"><b>${esc(cut.code || '컷')}</b>${pill(tk.verdict === 'pass' ? '통과' : tk.verdict === 'fail' ? '불합격' : '감수 전', tk.verdict === 'pass' ? 'good' : tk.verdict === 'fail' ? 'bad' : 'warn')}
+    const isMs = cut.staging?.method === 'multishot';
+    const shT = isMs ? edShotTimes(cut, +c.src_len || +cut.seconds || 0) : [];
+    const mySubs = (ED.tl.subs || []).filter(u => u.clip_id === c.id);
+    const subWhere = mySubs.map(u => { const i = shT.findIndex(([a, b]) => +u.rs >= a - 0.01 && +u.rs < b); return i >= 0 ? `샷 ${i + 1}(${(+u.rs).toFixed(1)}~${(+u.re).toFixed(1)}초)` : `${(+u.rs).toFixed(1)}초`; });
+    const msHead = isMs ? `<div class="edms">
+      <div class="row" style="gap:8px"><b style="font-size:16px">${esc(cut.code)}</b><span class="quiet">${(+c.src_len).toFixed(0)}초 중 ${(+c.in).toFixed(1)}~${(+c.out).toFixed(1)}초 사용 · 샷 ${(cut.staging.shots || []).length}</span>
+        <span class="quiet" style="margin-left:auto;font-size:12px">${fmtT(x.start)}</span></div>
+      <div class="row" style="gap:6px"><button class="btn small" data-etool="eSplit">✂ 나누기</button><button class="btn small" data-etool="eCutL">⇤ 앞 자르기</button><button class="btn small" data-etool="eCutR">뒤 자르기 ⇥</button>
+        <button class="btn small" id="iFreeze" title="끝이 멈춘 화면이면 마지막으로 움직인 곳 0.5초 뒤에서 자릅니다">멈춘 끝 자동 찾기</button><button class="btn small danger" data-etool="eDelSel">🗑 빼기</button></div>
+      <div class="quiet" style="font-size:12px">${mySubs.length ? `대사 자막 ${mySubs.length}줄 · ${subWhere.join(', ')}` : '대사 자막 없음'} · 가는 세로선 = 샷 경계</div></div>` : '';
+    box.innerHTML = `${msHead}<div class="row" ${isMs ? 'style="display:none"' : ''}><b>${esc(cut.code || '컷')}</b>${pill(tk.verdict === 'pass' ? '통과' : tk.verdict === 'fail' ? '불합격' : '감수 전', tk.verdict === 'pass' ? 'good' : tk.verdict === 'fail' ? 'bad' : 'warn')}
         <span class="quiet">타임라인 ${fmtT(x.start)} · ${x.dur.toFixed(1)}초</span></div>
       ${cut.dialogue ? `<div class="dlg" style="margin-top:6px">${esc(cut.dialogue)}</div>` : `<div class="quiet" style="margin-top:6px">${esc(cut.summary || '')}</div>`}
       ${ts.length > 1 ? `<label>테이크</label><select id="iTake">${ts.map(t => `<option value="${t.id}" ${t.id === c.take_id ? 'selected' : ''}>테이크 ${t.take_no}${t.score != null ? ` · ${t.score}점` : ''}${t.id === cut.best_take_id ? ' · 채택' : ''}</option>`).join('')}</select>` : ''}
@@ -16574,6 +16683,14 @@ function edInspector() {
         <select id="iCovPick" style="width:auto;flex:1">${ED.tl.cover_pool.map((p, i) => `<option value="${i}">${SHOT_ICON[p.kind] || '🔁'} ${esc((p.code || '').replace(/^E\d+-/, ''))} ${esc(p.kind || '')}</option>`).join('')}</select>
         <button class="btn small" id="iCovAdd" title="재생 위치(이 컷 안)부터 2초 동안 화면만 그 쇼트로 바꿉니다">재생 위치에 얹기</button></div>` : ''}`;
     box.querySelectorAll('[data-ispd]').forEach(b => b.onclick = () => { edChange(() => edSetSpeed(c, +b.dataset.ispd)); toast(`${b.dataset.ispd}배 속도로 바꿨습니다`); });
+    box.querySelectorAll('[data-etool]').forEach(b => b.onclick = () => $('#' + b.dataset.etool)?.click());
+    { const fz = $('#iFreeze'); if (fz) fz.onclick = guard(async () => {
+      fz.disabled = true; fz.textContent = '찾는 중…';
+      try { const r = await edFindFreeze(c);
+        if (r.stop && r.stop < +c.out) { edChange(() => { c.out = r3(Math.max(+c.in + 0.3, r.stop)); }); toast(`끝 ${(r.dur - r.moved).toFixed(1)}초가 멈춰 있어 ${r.stop}초에서 잘랐습니다(⌘Z로 되돌리기)`); }
+        else toast(r.moved != null ? `멈춘 끝이 없습니다(마지막 움직임 ${r.moved.toFixed(1)}초)` : '끝 8초 동안 화면이 거의 움직이지 않습니다 — 직접 확인해 주세요');
+      } finally { const b2 = $('#iFreeze'); if (b2) { b2.disabled = false; b2.textContent = '멈춘 끝 자동 찾기'; } }
+    }); }
     const ca = $('#iCovAdd'); if (ca) ca.onclick = () => {
       const rel = ED.t - x.start; if (rel < 0 || rel > x.dur - 0.6) return toast('재생 위치를 이 컷 안에 두세요');
       const p = ED.tl.cover_pool[+$('#iCovPick').value]; if (!p) return;
@@ -17615,7 +17732,7 @@ async function edRenderOut() {
       <div class="quiet" id="eRNoAud" style="display:none;color:var(--bad)"></div>
       <audio id="eRAud" preload="auto" data-voice="${esc(urls[latest.files.voice] || '')}" data-music="${esc(urls[latest.files.music] || '')}" hidden></audio>
       ${latest.files.voice ? `<div class="seg" id="eRMode" style="margin-top:6px">${[['full', '전체'], ['voice', '대사만'], ['music', '음악만']].map(([k, l]) => `<button data-mode="${k}" class="${(ED.mode || 'full') === k ? 'on' : ''}">${l}</button>`).join('')}</div>` : ''}</div>
-      <div><b>${latest.kind === 'final' ? '완성본' : '미리보기'} · 버전 ${latest.rev || '-'}</b>
+      <div><b>${latest.kind === 'final' ? '완성본' : '미리보기'} · 버전 ${latest.rev || '-'}</b>${ED.proj?.rev && +latest.rev === +ED.proj.rev ? ' ' + pill('타임라인과 같음 ✓', 'good') : ''}
       ${ED.proj?.rev && latest.rev && +latest.rev !== +ED.proj.rev ? `<div class="msg warn" style="margin:4px 0">이 결과물은 버전 ${latest.rev} 타임라인입니다. 지금 타임라인은 버전 ${ED.proj.rev} — <button class="btn small primary" data-rprev="1">📥 지금 타임라인으로 다시 가져오기</button></div>` : `<div class="quiet" style="color:var(--good)">✓ 지금 타임라인과 같은 결과물입니다</div>`}<div class="quiet">${fmt(latest.finished_at)} · ${latest.files.clips}컷 · ${fmtT(latest.files.seconds)}</div>
       ${latest.files.folder ? `<div class="path-box">${esc(latest.files.folder)}</div>` : ''}</div></div>` : ''}
     ${renders.length ? `<table style="margin-top:8px">${renders.map(r => `<tr><td>${pill(r.kind === 'final' ? '완성본' : '미리보기', r.kind === 'final' ? 'accent' : '')}</td>
