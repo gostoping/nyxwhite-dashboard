@@ -10,7 +10,7 @@ Supabase(중앙 기록 창고)만 바라보고 일합니다.
   새 버전이 시작에 계속 실패하면 이전 버전으로 되돌립니다.
 표준 라이브러리만 씁니다. 설정은 같은 폴더의 config.json(설치할 때 자동 생성)에 있습니다.
 """
-VERSION = "1.61.2"
+VERSION = "1.61.3"
 
 import base64
 import glob
@@ -4759,6 +4759,23 @@ def _generate(t):
                     notify(f"{who} 목소리를 바이블에 저장", f"{cut['code']} 영상의 목소리를 인물 카드에 넣었습니다{note}(다른 컷 목소리로 바꾸려면 제작 탭 컷의 '이 목소리를 바이블에')")
             except Exception as ex:
                 log(f"바이블 목소리 저장 실패: {ex}")
+    try:   # 말끝 잘림 검사(비용 없음): 마지막 0.2초에도 말소리가 이어지면 Seedance가 대사 도중에 영상을 끝낸 것
+        sp = speech_profile(tmp_raw)
+        if sp and sp.get("cut"):
+            last = ""
+            try:
+                stg = cut.get("staging") if isinstance(cut.get("staging"), dict) else {}
+                sh = stg.get("shots") or (shot_of(cut) or {}).get("shots") or []
+                ld = [d for s2 in sh for d in (s2.get("dialogue") or [])]
+                last = (ld[-1].get("line") or "") if ld else ""
+            except Exception:
+                pass
+            progress(f"{cut['code']} 끝에서 말이 잘린 것 같음(마지막 0.2초까지 말소리)")
+            request_remake(ep, cut, "말끝 잘림 검사", f"영상 끝({sp['dur']:.1f}초)까지 말소리가 이어져 마지막 대사{f' “{last}”' if last else ''}의 끝이 잘린 것 같습니다",
+                           "마지막 대사가 영상 끝에서 잘렸다. 마지막 샷의 대사를 더 짧게 하거나 조금 빠르게 말하게 하고, 마지막 말이 끝난 뒤 최소 1초는 "
+                           "말 없이 표정·주변 소리로 머문다. 마지막 샷 길이는 대사 시간 + 1초 이상으로. 연출·다른 샷은 그대로.", kind="quality")
+    except Exception as ex:
+        log(f"말끝 잘림 검사 실패: {ex}")
     if gen.get("auto_video_review") is True:   # 대표 결정(12/3): 생성 뒤 영상 검수는 끈다(기본). 설정에서 켤 때만
         rpc("agent_update_cut", p_token=TOKEN, p_id=cut["id"], p={"status": "reviewing"})
         try:
@@ -6511,7 +6528,8 @@ MS_RULES = ("No mirrors or reflections of people unless written. Nobody leaves a
 MS_REALTIME = "Every movement plays at natural real-time speed; no slow motion unless a shot says slow motion."
 MS_OPEN = "(A quick opening shot of about 2 seconds: no slow, empty lead-in; cut on to the next shot.)"
 MS_BEAT = "(Start on a brief half-second beat.)"
-MS_HOLD = "After the final action or line, hold the frame for about {h} more second{s} with only natural ambience before the clip ends."
+MS_HOLD = ("The last spoken word must be completely finished at least {h} second{s} before the clip ends; never cut a line off at the end of the clip. "
+           "After the final action or line, hold the frame for about {h} more second{s} with only natural ambience before the clip ends.")
 MS_NOMUSIC = ("STRICT: absolutely NO background music of any kind - no score, no piano, no strings, no pads, no drones, no humming, no musical stingers. "
               "Only sound effects, natural ambience and the characters' voices.")
 
@@ -6626,9 +6644,11 @@ def ms_lint(ctx, g):
     except Exception:
         hold = 1.0
     g["hold_end"] = max(0.0, min(hold, 3.0))
+    if shots and shots[-1].get("dialogue"):   # 말끝 잘림 예방(12/7): 마지막 샷에 대사가 있으면 말이 끝난 뒤 최소 1초는 머문다
+        g["hold_end"] = max(g["hold_end"], 1.0)
     if shots:   # 그 제작자 방식: 끝 여유(hold)는 마지막 샷 초 안에 들어간다(대사 시간 + 여유)
         ls = shots[-1]
-        need_last = (sum(len(re.sub(r"\s", "", d["line"])) for d in ls["dialogue"]) / 5.0 + 1.0) if ls["dialogue"] else 1.5
+        need_last = (sum(len(re.sub(r"\s", "", d["line"])) for d in ls["dialogue"]) / 4.5 + 1.0) if ls["dialogue"] else 1.5
         if ls["sec"] < need_last + g["hold_end"]:
             ls["sec"] = _half(need_last + g["hold_end"] + 0.25)
     for s in shots:
@@ -7445,6 +7465,44 @@ def auto_s3_video(run, ep, st, es, ctx, money):
     return False, None
 
 
+def speech_profile(src):
+    """영상 소리의 0.05초 단위 크기로 '마지막 말소리가 끝나는 곳'과 '끝에서 말이 잘렸는가'를 잰다(받아쓰기 없이, 비용 없음).
+    기준(12/7 1화 실측): 가장 큰 소리 - 18dB(최소 -36dB)를 넘으면 말소리. 가장 큰 소리가 -28dB보다 작으면 대사 없는 영상으로 본다.
+    돌려주는 값: {"dur", "end"(마지막 말소리 끝, 초), "cut"(마지막 0.2초에도 말소리 → 말끝 잘림), "peak"} / 소리가 없으면 None"""
+    try:
+        r = subprocess.run([ffmpeg(), "-hide_banner", "-loglevel", "error", "-i", src, "-vn", "-ac", "1", "-ar", "16000", "-f", "s16le", "-"],
+                           capture_output=True, timeout=180)
+        raw = r.stdout
+    except Exception as ex:
+        log(f"말소리 측정 실패: {ex}")
+        return None
+    n = len(raw) // 2
+    if n < 16000:
+        return None
+    import array
+    a = array.array("h", raw[:n * 2])
+    w = 800   # 0.05초
+    db = []
+    for i in range(0, n - w + 1, w):
+        seg = a[i:i + w]
+        ms = sum(x * x for x in seg) / w
+        db.append(10 * math.log10(ms / (32768.0 ** 2) + 1e-12))
+    if not db:
+        return None
+    peak = max(db)
+    dur = n / 16000.0
+    if peak < -28:
+        return {"dur": dur, "end": None, "cut": False, "peak": peak}
+    thr = max(peak - 18, -36)
+    end = None
+    for k in range(len(db) - 1, -1, -1):
+        if db[k] > thr:
+            end = round(min(dur, (k + 1) * 0.05), 2)
+            break
+    cut = max(db[-4:]) > thr
+    return {"dur": dur, "end": end, "cut": cut, "peak": peak}
+
+
 def auto_freeze_out(take, code=""):
     """영상 끝이 멈춘 화면이면 마지막으로 움직인 곳 + 0.5초에서 자른다(자를 필요 없으면 None).
     편집 탭의 '멈춘 끝 자동 찾기' 버튼과 똑같은 방식·기준(대표 결정 12/6: 자동과 수동을 하나로):
@@ -7487,6 +7545,15 @@ def auto_freeze_out(take, code=""):
                 break
         if moved is not None and dur - moved >= 1.3:
             out = round(moved + 0.5, 2)
+            # 화면은 멈춰도 말은 이어질 수 있다(12/7 1화: 말끝이 잘린 3곳) → 마지막 말소리가 끝난 뒤 0.35초까지는 남긴다
+            sp = speech_profile(work)
+            if sp and sp.get("end") and out < sp["end"] + 0.35:
+                out = round(sp["end"] + 0.35, 2)
+                if out >= dur - 0.3:
+                    progress(f"{code} 끝 화면은 멈췄지만 {sp['end']:.1f}초까지 말소리가 있어 자르지 않음")
+                    return None
+                progress(f"{code} 끝 {dur - moved:.1f}초 멈춤 · 말소리가 {sp['end']:.1f}초까지 있어 {out}초에서 자름")
+                return out
             progress(f"{code} 끝 {dur - moved:.1f}초 멈춤 → {out}초에서 자름")
             return out
         progress(f"{code} 끝 멈춤 없음({dur:.1f}초{f' · 마지막 움직임 {moved:.1f}초' if moved is not None else ''})")
