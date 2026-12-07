@@ -10,7 +10,7 @@ Supabase(중앙 기록 창고)만 바라보고 일합니다.
   새 버전이 시작에 계속 실패하면 이전 버전으로 되돌립니다.
 표준 라이브러리만 씁니다. 설정은 같은 폴더의 config.json(설치할 때 자동 생성)에 있습니다.
 """
-VERSION = "1.60.5"
+VERSION = "1.61.0"
 
 import base64
 import glob
@@ -1322,13 +1322,25 @@ def t_writers_room(t):
         raise RuntimeError(f"작가실 정리본에서 대사가 {len(lost)}줄 빠지거나 바뀌었습니다(보존 {int(kept * 100)}%) — 예: " + " / ".join(lost[:3]))
     vid = rpc("agent_save_script_draft", p_token=TOKEN, p_episode=ep, p_content=script,
               p_note=f"작가실 정리본 · 감정 곡선: {meta.get('emotion_curve', '')}"[:480])
+    n_pace = 0
+    if not p.get("fix_issues"):
+        try:
+            new, n_pace, est = pacing_pass(ctx, ep, script, vid, bool(p.get("auto_run")))
+            if p.get("auto_run") and n_pace and new.strip() != script.strip():
+                vid = rpc("agent_save_script_draft", p_token=TOKEN, p_episode=ep, p_content=new,
+                          p_note=f"늘어짐 주의 {n_pace}곳 자동 반영 · 목표 {target_secs(ctx)}초"[:480])
+                script = new
+        except Exception as ex:
+            log(f"늘어짐 주의 실패(정리본은 그대로): {ex}")
+            n_pace = 0
     props = [x for x in (meta.get("proposals") or []) if x.get("proposed_text")]
     for x in props:
         rpc("agent_add_story_proposal", p_token=TOKEN, p={**x, "episode_id": ep, "script_version_id": vid})
     if approved:
         rpc("agent_mark_proposal_applied", p_token=TOKEN, p_ids=[a["id"] for a in approved])
     changes = meta.get("changes") or []
-    summary = (meta.get("summary") or "") + f"\n변경 {len(changes)}곳" + (f" · 흐름 변경 제안 {len(props)}건(대표 승인 필요)" if props else "")
+    summary = (meta.get("summary") or "") + f"\n변경 {len(changes)}곳" + (f" · 흐름 변경 제안 {len(props)}건(대표 승인 필요)" if props else "") \
+        + (f" · 늘어짐 주의 {n_pace}곳({'자동 반영' if p.get('auto_run') else '대본 탭에서 반영/그대로'})" if n_pace else "")
     confirmed = None
     if p.get("fix_issues"):   # 대본 감수 결과를 대표가 '그대로 적용'으로 맡긴 것 → 바로 확정(→ 감독이 컷 설계를 다시). 흐름 변경 제안은 정리본에 안 들어가고 따로 대표 결정을 기다린다
         confirmed = rpc("agent_confirm_script", p_token=TOKEN, p_id=vid, p_summary="대본 감수 반영: " + summary[:300])
@@ -1336,7 +1348,7 @@ def t_writers_room(t):
         confirmed = rpc("agent_confirm_script", p_token=TOKEN, p_id=vid, p_summary=summary)   # 확정되면 DB가 감독 컷 설계를 바로 맡긴다
     else:
         notify(f"{e.get('number')}화 작가실 {'PPL 반영 수정본' if ppl else '정리본'} 도착", summary[:300] + "\n대본 탭(또는 지시 탭)에서 확정하면 감독이 바로 컷 설계를 시작합니다", "warning" if props or ppl else "info")
-    return f"정리본 저장" + (f", v{confirmed}로 확정 → 감독 컷 설계 시작" if confirmed else ", 확정 대기") + f" · 변경 {len(changes)}곳 · 제안 {len(props)}건"
+    return f"정리본 저장" + (f", v{confirmed}로 확정 → 감독 컷 설계 시작" if confirmed else ", 확정 대기") + f" · 변경 {len(changes)}곳 · 제안 {len(props)}건" + (f" · 늘어짐 주의 {n_pace}곳" if n_pace else "")
 
 
 # ---------------- 감독 + 감정감수자
@@ -6521,6 +6533,11 @@ MS_DIRECTOR_SYS = """너는 한국 실사 숏폼 드라마의 제작감독이다
   예(그 제작자 방식): "Shot 2 (3 seconds) - Medium close-up of DOHYUN, eye level, static, 50mm. A polished smile."
                     "Shot 4 (3 seconds) - Medium close-up of DOHYUN, three-quarter, static, 50mm. He studies her face for a beat; his brows draw slightly together." expression(영어): 눈·눈썹·입의 작은 변화. 느린 동작 금지(대본·대표가 지시한 경우만 "slow motion").
 - 대사 샷 길이 ≥ 대사 글자 수 ÷ 5 + 1초(말이 잘리지 않게). 대사 없는 반응·손·소품 샷을 섞어 드라마처럼.
+- 늘어짐 금지(대표 결정 12/7): 3~5초마다 대사·반응·제스처·구도·무빙 중 하나가 바뀐다. 대사 없는 샷은 2~3초. 같은 행동(걷기·바라보기)을 4초 넘게 끌지 않는다.
+  [이 씬 목표 길이]가 주어지면 생성들의 샷 초 합이 그 길이 ±15% 안에 들게 짠다(넘치면 대사 없는 샷부터 줄인다).
+- 억양: dialogue.emotion에 감정과 높낮이를 함께(영어, 예 "teasing, pitch rising", "flat then sharp", "drawn-out ending"). 밋밋한 낭독이 되지 않게.
+- 내레이션: 대본의 '내레이션(인물): …'·V.O.·속마음 줄은 dialogue가 아니라 그 샷의 narration: [{"speaker": "바이블 이름", "text": "원문 그대로", "emotion": "한국어 감정·말투"}]에 넣는다.
+  내레이션 샷은 대사가 없고 입을 움직이지 않는 장면(얼굴 클로즈업의 눈빛·뒷모습·손·풍경), 길이 ≥ 글자 수 ÷ 6 + 1초.
 - 마지막 샷 뒤 hold_end(보통 1초, 씬의 끝·감정 여운이면 2.5초).
 
 [인물·참고 자료]
@@ -6542,7 +6559,7 @@ MS_DIRECTOR_SYS = """너는 한국 실사 숏폼 드라마의 제작감독이다
  "cast": {"린 A1": {"label": "RIN", "face": "", "wardrobe": "", "voice": ""}}, "ref_notes": {"오디션장": ""},
  "location": "", "screen_direction": "", "lighting": "", "connect_prev": false, "ambience": "", "rules_extra": [],
  "shots": [{"sec": 2, "size": "Wide", "angle": "eye level", "move": "static", "lens": "35mm", "action": "", "expression": "", "props": "",
-            "dialogue": [{"speaker": "바이블 이름", "emotion": "영어 한두 단어", "line": "대사 원문", "off_screen": false}], "sound": ""}],
+            "dialogue": [{"speaker": "바이블 이름", "emotion": "영어 감정 + 높낮이", "line": "대사 원문", "off_screen": false}], "narration": [], "sound": ""}],
  "hold_end": 1, "narration_slot": "", "checkpoint": ""}]}</json>"""
 
 
@@ -6848,7 +6865,7 @@ def t_director_dispatch(t):
 
 
 def ms_system(ctx):
-    return MS_DIRECTOR_SYS + role_lessons_block(series_lessons((ctx.get("series") or {}).get("id")), "감독") + f"""
+    return MS_DIRECTOR_SYS + speech_block(ctx) + role_lessons_block(series_lessons((ctx.get("series") or {}).get("id")), "감독") + f"""
 
 [시리즈 바이블 — 참고 자료 이름은 여기 이름 그대로. 인물 얼굴·체형은 영어 묘사를 따른다]
 {bible_text(ctx, 150)}"""
@@ -6858,6 +6875,11 @@ def ms_cut_from(ctx, epno, no, gi, head, g):
     fixes = ms_lint(ctx, g)
     if not g["shots"]:
         return None, fixes
+    for sh in g["shots"]:   # 내레이션이 흐르는 샷: 입을 움직이지 않는다(목소리는 후반에 따로)
+        nar = [x for x in (sh.get("narration") or []) if isinstance(x, dict) and (x.get("text") or "").strip()]
+        sh["narration"] = nar
+        if nar and not sh.get("dialogue") and "No one speaks" not in (sh.get("action") or ""):
+            sh["action"] = ((sh.get("action") or "").rstrip(". ") + ". No one speaks; lips stay closed.").lstrip(". ")
     spk = ms_speakers(g)[:3]
     prev = bool(g.get("connect_prev"))
     prompt = ms_prompt(ctx, g, spk, prev_frame=prev)
@@ -6898,6 +6920,9 @@ def ms_director(t, ctx):
         raise RuntimeError(f"{epno}화 확정 대본에서 설계할 씬을 찾지 못했습니다(요청 {sorted(want) or '전체'})")
     heads = "\n".join(h for _, h, _ in all_sc if h)
     system = ms_system(ctx)
+    tgt = target_secs(ctx)
+    wsum = sum(len(re.sub(r"\s", "", b)) for n0, _, b in all_sc if n0) or 1
+    scene_target = {n0: max(6, round(tgt * len(re.sub(r"\s", "", b)) / wsum)) for n0, _, b in all_sc if n0}
     saved, notes_all, prev_tail, total_usd = 0, [], "", 0.0
     for no, head, body in todo:
         i0 = next((i for i, s in enumerate(all_sc) if s[0] == no), 0)
@@ -6919,6 +6944,8 @@ def ms_director(t, ctx):
 [이 화 씬 목록]
 {heads or '-'}
 {('[바로 앞 씬 끝부분(흐름 참고, 설계하지 말 것)]' + chr(10) + prev + chr(10)) if prev else ''}{('[바로 앞 생성의 마지막 샷(같은 장소로 이어지면 그 자세·축에서)]' + chr(10) + prev_tail + chr(10)) if prev_tail else ''}
+[이 씬 목표 길이] 약 {scene_target.get(no, 15)}초(한 화 목표 {tgt}초를 씬 분량대로 나눈 값 — 샷 초 합이 ±15% 안)
+
 [설계할 대본 S#{no}]
 {body}"""
         progress(f"{epno}화 S#{no} 생성 리스트·샷 리스트 설계 중")
@@ -7100,6 +7127,172 @@ def ms_body(t, ctx, cut, gen, res):
 
 
 
+# ================= 늘어짐 주의 · 말투 · 20화 흐름(대표 결정 12/7) =================
+# 한 화 목표 길이(시리즈 설정, 기본 2분)를 지키며 늘어지지 않게: 3~5초마다 대사·반응·제스처·구도·무빙 중 하나가 바뀐다.
+# 말투는 시리즈 설정(speech_rules) — 《한국왔더니 아이돌?!》만. 감동적인 말은 내레이션.
+SERIES_X = {}
+
+
+def series_extra(ctx):
+    sid = ((ctx or {}).get("series") or {}).get("id")
+    if not sid:
+        return {}
+    got = SERIES_X.get(sid)
+    if got and time.time() - got[0] < 300:
+        return got[1]
+    try:
+        x = rpc("agent_series_extra", p_token=TOKEN, p_series=sid) or {}
+    except Exception as ex:
+        log(f"시리즈 설정 읽기 실패: {ex}")
+        x = {}
+    SERIES_X[sid] = (time.time(), x)
+    return x
+
+
+def speech_block(ctx):
+    r = (series_extra(ctx).get("speech_rules") or "").strip()
+    return ("\n\n" + r) if r else ""
+
+
+def target_secs(ctx):
+    try:
+        return max(30, int(series_extra(ctx).get("target_seconds") or 120))
+    except Exception:
+        return 120
+
+
+def ensure_arc(ctx, ep=None):
+    """20화(시리즈 전체) 흐름 요약 — 한 번 만들어 두고 작가실·감독이 매 화 참고한다."""
+    x = series_extra(ctx)
+    if x.get("arc_summary"):
+        return x["arc_summary"]
+    sid = (ctx.get("series") or {}).get("id")
+    eps = rpc("agent_series_scripts", p_token=TOKEN, p_series=sid) or []
+    body = "\n\n".join(f"===== {e.get('number')}화 「{e.get('title') or ''}」 =====\n{(e.get('content') or '')[:7000]}" for e in eps if e.get("content"))
+    if not body:
+        return ""
+    progress(f"작가실이 {len(eps)}화 전체 대본을 읽고 시리즈 흐름을 정리하는 중(처음 한 번)")
+    text, _ = claude(setting(ctx, "generation", "claude_writer", "claude-opus-5-5"),
+                     "너는 드라마 작가실 메인 작가다. 시리즈 전체 대본을 읽고, 매 화를 다듬을 때 옆에 두고 볼 '시리즈 흐름 노트'를 쓴다. 한국어, 3,000자 이내.",
+                     f"""아래 전체 대본을 읽고 다음을 정리해 주세요.
+1) 화별 한 줄 요약(1화~끝)
+2) 주인공들 관계·감정선이 화마다 어떻게 변하는지(전환점이 되는 화 표시)
+3) 복선과 회수(어느 화에서 깔고 어느 화에서 터지는지)
+4) 인물별 말버릇·말투의 결(장난의 방식, 진지해지는 순간)
+5) 늘어지기 쉬운 곳과 더 풍성하게 만들 수 있는 곳(대사·반응·제스처로)
+
+{body}""", max_tokens=6000, stage="script_revision", episode_id=ep, note="시리즈 흐름 노트(20화 읽기)")
+    arc = (text or "").strip()[:6000]
+    if arc:
+        rpc("agent_series_set_arc", p_token=TOKEN, p_series=sid, p_text=arc)
+        SERIES_X.pop(sid, None)
+    return arc
+
+
+def replace_scene(content, no, new_text):
+    content = normalize_scene_heads(content)
+    marks = list(SCENE_HEAD.finditer(content))
+    for i, m in enumerate(marks):
+        if int(m.group(1)) == no:
+            end = marks[i + 1].start() if i + 1 < len(marks) else len(content)
+            tail = "\n\n" if i + 1 < len(marks) else "\n"
+            return content[:m.start()] + new_text.strip() + tail + content[end:].lstrip("\n")
+    return content
+
+
+def pacing_pass(ctx, ep, draft, vid, auto):
+    """늘어짐 주의: 늘어지거나 비어 보이는 씬을 고친 안. auto면 바로 반영한 새 정리본을 돌려준다."""
+    e = ctx.get("episode") or {}
+    target = target_secs(ctx)
+    arc = ""
+    try:
+        arc = ensure_arc(ctx, ep)
+    except Exception as ex:
+        log(f"시리즈 흐름 노트 실패(없이 진행): {ex}")
+    system = f"""너는 숏폼 드라마 작가실의 '늘어짐 담당'이다. 정리본을 영상으로 만들었을 때 늘어지는 곳을 찾아 고친 씬을 낸다.
+[목표] 한 화 영상 길이 약 {target}초(±10%). 넘치면 군더더기를 덜고, 비면 채운다. 길이를 늘리려고 장면을 추가하지 않는다.
+[늘어짐 기준] 3~5초 안에 아무것도 바뀌지 않는 구간 — 대사 없이 걷기·바라보기만 이어짐, 같은 감정 반복, 씬 끝에서 오래 머묾, 한 줄 대사 뒤 긴 공백.
+[고치는 법] 3~5초마다 하나: 짧은 대사·받아치기 / 상대 반응(표정·한마디) / 손·소품 제스처 / 구도·카메라 변화(지문으로 '구도:' '무빙:').
+- 원고의 대사는 한 글자도 바꾸거나 지우지 않는다(그대로 둔다). 새 대사는 짧게(한 줄 20자 이내), 이야기 흐름·사건·순서는 그대로.
+- 감동적인 말(속마음·고백·다짐·회상)을 새로 넣을 때는 '내레이션(인물): …' 줄로 쓴다(화면의 입은 움직이지 않는 장면 위로 흐른다).
+- 씬 머리 줄(S#번호 | 시간 | 장소 …)과 '등장:' 줄은 그대로 둔다. 고친 씬만 낸다(문제없는 씬은 내지 않는다).
+- reason: 대표가 읽을 한 줄(어디가 왜 늘어지는지, 무엇을 넣거나 덜었는지).{speech_block(ctx)}
+
+[시리즈 흐름 노트 — 앞뒤 화와 어긋나지 않게]
+{arc[:5000] or '(없음)'}
+
+답은 <json>{{"est_seconds_before": 0, "est_seconds_after": 0, "scenes": [{{"scene_no": 1, "reason": "", "new_text": "S#1 | … 씬 전체 고친 글"}}]}}</json>"""
+    progress(f"작가실이 {e.get('number')}화 늘어지는 곳을 찾는 중(목표 {target}초)")
+    text, _ = claude(setting(ctx, "generation", "claude_writer", "claude-opus-5-5"), system,
+                     f"{e.get('number')}화 「{e.get('title') or ''}」 정리본:\n\n{draft}", max_tokens=24000, stage="script_revision", episode_id=ep, note="늘어짐 주의")
+    d = safe_json(text)
+    cur = {n: b for n, _, b in split_scenes(draft)}
+    out, applied = draft, 0
+    for s in d.get("scenes") or []:
+        try:
+            no = int(s.get("scene_no"))
+        except Exception:
+            continue
+        new = (s.get("new_text") or "").strip()
+        old = cur.get(no)
+        if not new or not old or new == old.strip():
+            continue
+        kept, lost = dlg_kept(old, new)
+        if kept < 0.95:   # 원고 대사를 지웠거나 바꾼 안은 쓰지 않는다
+            log(f"늘어짐 주의 S#{no}: 원래 대사 {len(lost)}줄이 빠져 버림")
+            continue
+        rpc("agent_add_pacing", p_token=TOKEN, p={"episode_id": ep, "script_version_id": vid, "scene_no": no, "current_text": old, "proposed_text": new,
+                                                   "reason": (s.get("reason") or "늘어짐 주의")[:500], "auto": bool(auto)})
+        if auto:
+            out = replace_scene(out, no, new)
+        applied += 1
+    return out, applied, d.get("est_seconds_after") or d.get("est_seconds_before")
+
+
+def narration_make(ep, nid, speaker, text, emotion=""):
+    """내레이션 한 줄 → ElevenLabs(바이블 목소리) → takes 저장소. (path, 초)"""
+    ctx = rpc("agent_context", p_token=TOKEN, p_episode=ep)
+    gen = (ctx.get("settings") or {}).get("generation") or {}
+    temp = False
+    try:
+        vid, vname = clone_voice(ep, speaker)
+    except Exception as ex:
+        log(f"영상 목소리 복제 실패: {ex}")
+        vid, vname = None, None
+    if not vid:
+        vid, vname = voice_for(ctx, speaker)
+    if not vid:
+        vid, vname = recommend_voice(ctx, speaker)
+        temp = True
+    if not vid:
+        raise RuntimeError("이 인물의 목소리를 찾지 못했습니다(바이블 목소리 또는 ElevenLabs 연결 확인)")
+    tags = ""
+    if emotion:
+        try:
+            out, _ = claude(setting(ctx, "generation", "claude_reviewer", "claude-sonnet-5-5"), NARR_TAG_SYS,
+                            f"인물: {speaker}\n대사: {text}\n감정·말투: {emotion}", max_tokens=300, stage="audio", episode_id=ep, note="내레이션 감정 태그")
+            got = (pick_tag(out, "tags") or out or "").strip()
+            if re.fullmatch(r"(\[[a-z][a-z \-]{1,24}\]\s*){1,4}", got):
+                tags = re.sub(r"\s+", " ", got)
+        except Exception as ex:
+            log(f"내레이션 감정 태그 실패(태그 없이 만듦): {ex}")
+    model = gen.get("tts_model") or "eleven_v3"
+    audio = tts_line(vid, text, tags, model)
+    sid = ((ctx.get("series") or {}).get("id")) or "series"
+    enum = int((ctx.get("episode") or {}).get("number") or 0)
+    local = os.path.join(HOME, "work", f"nb_{nid}.mp3")
+    os.makedirs(os.path.dirname(local), exist_ok=True)
+    with open(local, "wb") as f:
+        f.write(audio)
+    secs = round(media_secs(local), 2)
+    path = storage_upload(f"{sid}/E{enum:02d}/narration/{nid[:8]}_{uuid.uuid4().hex[:6]}.mp3", local, "audio/mpeg")
+    os.remove(local)
+    log_cost("audio", "elevenlabs", model, {"characters": len(text)}, episode_id=ep, outcome="success", note="내레이션")
+    rpc("agent_narration_set", p_token=TOKEN, p_id=nid, p={"status": "done", "path": path, "seconds": secs, "voice": vname, "voice_temp": temp, "tags": tags, "error": None})
+    return path, secs
+
+
+
 # ================= 자동 실행(대표 결정 12/4): "어디서부터 어디까지" 구간을 예산 안에서 알아서 이어 간다 =================
 # 0 대본 → 1 바이블 소재 → 2 프롬프트(생성·샷 리스트) → 3 영상 → 4 타임라인 → 5 결과물.
 # 대표 확인이 꼭 필요한 것(대본 흐름 제안, 두 번 실패, 예산 한도, 인물 시트 실패)만 멈추고 홈 '오늘 할 일'에 올린다. 나머지는 계속 간다.
@@ -7128,21 +7321,25 @@ def auto_needed_chars(ctx):
 
 
 def auto_s0_script(run, ep, st, es, ctx):
-    if st.get("proposals"):
-        return False, auto_wait("proposal", f"{ep['number']}화 대본 흐름 변경 제안 {st['proposals']}건 — 정해 주시면 확정하고 이어 갑니다")
-    if st.get("draft_id"):
-        rpc("agent_auto_confirm", p_token=TOKEN, p_run=run["id"], p_id=st["draft_id"])
-        return True, f"{ep['number']}화 정리본 확정"
+    """대본 단계: 이번 실행에서 작가실이 한 번 정리(말투·늘어짐 주의 자동 반영 포함)한 뒤 그 정리본을 확정한다.
+    흐름 변경 제안이 있으면 멈추고, 대표가 정하면 작가실이 그 결정을 넣어 다시 정리한다."""
     busy = any(t["kind"] == "writers_room" for t in st.get("tasks") or [])
+    if st.get("proposals"):
+        if not busy:
+            es["wr"] = False   # 대표가 정하면 다시 정리(승인한 흐름 변경 반영)
+        return False, auto_wait("proposal", f"{ep['number']}화 대본 흐름 변경 제안 {st['proposals']}건 — 정해 주시면 작가실이 반영해 확정하고 이어 갑니다")
     if not es.get("wr"):
-        es["wr"], es["wr_conf"] = True, st.get("confirmed_no") or 0
+        es["wr"], es["wr_conf"], es["wr_at"] = True, st.get("confirmed_no") or 0, time.time()
         if not busy:
             rpc("agent_add_task", p_token=TOKEN, p={"kind": "writers_room", "episode_id": ep["id"], "payload": {"auto_run": run["id"]}})
         return False, None
-    if (st.get("confirmed_no") or 0) > es.get("wr_conf", 0):
-        return True, f"{ep['number']}화 대본 v{st['confirmed_no']} 확정"
     if busy:
         return False, None
+    if st.get("draft_id"):
+        no = rpc("agent_auto_confirm", p_token=TOKEN, p_run=run["id"], p_id=st["draft_id"])
+        return True, f"{ep['number']}화 정리본 v{no} 확정(말투·늘어짐 주의 반영)"
+    if (st.get("confirmed_no") or 0) > es.get("wr_conf", 0):
+        return True, f"{ep['number']}화 대본 v{st['confirmed_no']} 확정"
     return False, auto_wait("fail", f"{ep['number']}화 작가실 정리가 끝났는데 정리본이 없습니다 — 대본 탭에서 확인해 주세요")
 
 
@@ -7169,6 +7366,31 @@ def auto_s2_prompt(run, ep, st, es, ctx):
     if not script:
         return False, auto_wait("script", f"{ep['number']}화 확정된 대본이 없습니다")
     scenes = [n for n, _, _ in split_scenes(script["content"]) if n]
+    if not es.get("redesign_checked"):
+        es["redesign_checked"] = True
+        cur_body = {n: re.sub(r"\s", "", b) for n, _, b in split_scenes(script["content"]) if n}
+        old_vers = {}
+        for c in st.get("cuts") or []:
+            if c.get("ms") and c.get("script_version_id") and c["script_version_id"] != st.get("confirmed_id"):
+                old_vers.setdefault(c["script_version_id"], set()).add(c["scene_no"])
+        changed = set()
+        for v, nos in old_vers.items():
+            try:
+                old = (rpc("agent_context", p_token=TOKEN, p_episode=ep["id"], p_version=v) or {}).get("script") or {}
+                ob = {n: re.sub(r"\s", "", b) for n, _, b in split_scenes(old.get("content") or "") if n}
+            except Exception:
+                ob = {}
+            changed |= {n for n in nos if ob.get(n) != cur_body.get(n)}
+        changed |= {c["scene_no"] for c in st.get("cuts") or [] if c.get("ms") and c["scene_no"] not in cur_body}
+        # 한 화 목표 길이를 크게 넘는 예전 설계(예: 3분 설계 → 목표 2분)면 예전 대본으로 짠 씬은 모두 다시 짠다
+        ms_old = [c for c in st.get("cuts") or [] if c.get("ms")]
+        if ms_old and sum(float(c.get("seconds") or 0) for c in ms_old) > target_secs(ctx) * 1.2:
+            changed |= {c["scene_no"] for c in ms_old if c.get("script_version_id") != st.get("confirmed_id")}
+        if changed:
+            n = rpc("agent_auto_redesign", p_token=TOKEN, p_run=run["id"], p_episode=ep["id"], p_scenes=sorted(changed)) or 0
+            st = rpc("agent_auto_state", p_token=TOKEN, p_episode=ep["id"]) or st
+            es["redesigned"] = sorted(changed)
+            rpc("agent_auto_update", p_token=TOKEN, p_id=run["id"], p={"log": f"{ep['number']}화 대본이 바뀐 씬 S#{', S#'.join(map(str, sorted(changed)))} 다시 설계(예전 생성 {n}개 보관)"})
     have = {c["scene_no"] for c in st.get("cuts") or [] if c.get("ms")}
     missing = [n for n in scenes if n not in have]
     if not missing:
@@ -7301,7 +7523,7 @@ def auto_s4_timeline(run, ep, st, es, ctx):
     key = hashlib.sha1(json.dumps([run["id"]] + [(c["id"], c["best_take_id"]) for c in cuts]).encode()).hexdigest()[:16]   # 실행마다 한 번은 새로 조립
     if (st.get("edit") or {}).get("auto_key") == key:
         return True, f"{ep['number']}화 타임라인 {len(cuts)}개"
-    clips, subs, trims, kept = [], [], 0, 0
+    clips, subs, trims, kept, narr_todo = [], [], 0, 0, []
     for c in cuts:
         tk = c["take"]
         src = float(tk.get("seconds") or c.get("seconds") or 5)
@@ -7319,9 +7541,36 @@ def auto_s4_timeline(run, ep, st, es, ctx):
         cid = "c" + uuid.uuid4().hex[:7]
         clips.append({"id": cid, "cut_id": c["id"], "take_id": tk["id"], "in": cin, "out": out, "src_len": src, "gap": 0, "voice_offset": 0, "voice_gain": 1})
         subs += [s for s in auto_subs(cid, c.get("staging"), src) if cin <= s["rs"] < out]
-    tl = {"clips": clips, "music": [], "subs": subs, "settings": {"auto_key": key, "auto_run": run["id"]}}
+        # 내레이션(감동적인 말): 그 샷 자리에 바이블 목소리로 만들어 내레이션 줄에, 자막도 함께
+        shots = (c.get("staging") or {}).get("shots") or []
+        tot = sum(float(x.get("sec") or 0) for x in shots) or src
+        k, t0 = src / tot, 0.0
+        for sh in shots:
+            ln = float(sh.get("sec") or 0) * k
+            for j, n in enumerate(sh.get("narration") or []):
+                at_src = t0 + 0.3 + j * 0.2
+                if not (cin <= at_src < out - 0.5) or not (n.get("text") or "").strip():
+                    continue
+                narr_todo.append({"clip_id": cid, "at": round(at_src - cin, 3), "speaker": n.get("speaker") or "", "text": n["text"].strip(), "emotion": n.get("emotion") or ""})
+            t0 += ln
+    vo = []
+    if narr_todo:
+        ids = rpc("agent_auto_narration", p_token=TOKEN, p_episode=ep["id"], p_items=[{k2: x[k2] for k2 in ("speaker", "text", "emotion")} for x in narr_todo]) or []
+        for x, nid in zip(narr_todo, ids):
+            try:
+                progress(f"{ep['number']}화 내레이션 만드는 중 ({x['speaker']}) {len(vo) + 1}/{len(narr_todo)}")
+                path, secs = narration_make(ep["id"], nid, x["speaker"], x["text"], x["emotion"])
+                vo.append({"id": "v" + uuid.uuid4().hex[:7], "clip_id": x["clip_id"], "at": x["at"], "len": secs, "path": path, "text": x["text"],
+                           "speaker": x["speaker"], "gain": 1, "nb": nid})
+                cl = next(c2 for c2 in clips if c2["id"] == x["clip_id"])
+                subs.append({"id": "s" + uuid.uuid4().hex[:7], "clip_id": x["clip_id"], "rs": round(cl["in"] + x["at"], 3),
+                             "re": round(min(cl["out"], cl["in"] + x["at"] + secs), 3), "text": x["text"]})
+            except Exception as ex:
+                rpc("agent_narration_set", p_token=TOKEN, p_id=nid, p={"status": "failed", "error": str(ex)[:300]})
+                log(f"자동 내레이션 실패: {ex}")
+    tl = {"clips": clips, "music": [], "subs": subs, "vo": vo, "settings": {"auto_key": key, "auto_run": run["id"]}}
     rpc("agent_auto_timeline", p_token=TOKEN, p_run=run["id"], p_episode=ep["id"], p_timeline=tl, p_render=False)
-    return True, f"{ep['number']}화 타임라인 조립 · 생성 {len(clips)}개 · {sum(c['out'] for c in clips):.0f}초" + (f" · 멈춘 끝 {trims}곳 잘라냄" if trims else "") + (f" · 대표가 자른 {kept}곳 유지" if kept else "")
+    return True, f"{ep['number']}화 타임라인 조립 · 생성 {len(clips)}개 · {sum(c['out'] - c['in'] for c in clips):.0f}초" + (f" · 멈춘 끝 {trims}곳 잘라냄" if trims else "") + (f" · 대표가 자른 {kept}곳 유지" if kept else "") + (f" · 내레이션 {len(vo)}줄" if vo else "")
 
 
 def auto_s5_render(run, ep, st, es, ctx):
@@ -8692,46 +8941,9 @@ def t_narration(t):
             raise RuntimeError("대사가 비어 있습니다")
         ctx = rpc("agent_context", p_token=TOKEN, p_episode=ep)
         gen = (ctx.get("settings") or {}).get("generation") or {}
-        temp = False
-        try:   # 바이블에 저장된 영상 속 목소리(복제) — 대표가 다른 컷 목소리로 바꿨으면 여기서 다시 복제된다
-            vid, vname = clone_voice(ep, speaker)
-        except Exception as ex:
-            log(f"영상 목소리 복제 실패: {ex}")
-            vid, vname = None, None
-        if not vid:
-            vid, vname = voice_for(ctx, speaker)
-        if not vid:
-            vid, vname = recommend_voice(ctx, speaker)
-            temp = True
-        if not vid:
-            raise RuntimeError("이 인물의 목소리를 찾지 못했습니다(바이블 목소리 또는 ElevenLabs 연결 확인)")
-        tags = ""
-        if emotion:
-            try:
-                out, _ = claude(setting(ctx, "generation", "claude_reviewer", "claude-sonnet-5-5"), NARR_TAG_SYS,
-                                f"인물: {speaker}\n대사: {text}\n감정·말투: {emotion}", max_tokens=300, stage="audio",
-                                episode_id=ep, note="내레이션 감정 태그")
-                got = (pick_tag(out, "tags") or out or "").strip()
-                if re.fullmatch(r"(\[[a-z][a-z \-]{1,24}\]\s*){1,4}", got):
-                    tags = re.sub(r"\s+", " ", got)
-            except Exception as ex:
-                log(f"내레이션 감정 태그 실패(태그 없이 만듦): {ex}")
-        progress(f"내레이션 만드는 중 ({speaker} · {vname})")
-        model = gen.get("tts_model") or "eleven_v3"
-        audio = tts_line(vid, text, tags, model)
-        sid = ((ctx.get("series") or {}).get("id")) or "series"
-        enum = int((ctx.get("episode") or {}).get("number") or 0)
-        local = os.path.join(HOME, "work", f"nb_{nid}.mp3")
-        os.makedirs(os.path.dirname(local), exist_ok=True)
-        with open(local, "wb") as f:
-            f.write(audio)
-        secs = round(media_secs(local), 2)
-        path = storage_upload(f"{sid}/E{enum:02d}/narration/{nid[:8]}_{uuid.uuid4().hex[:6]}.mp3", local, "audio/mpeg")
-        os.remove(local)
-        log_cost("audio", "elevenlabs", model, {"characters": len(text)}, episode_id=ep, outcome="success", note="내레이션 보관함")
-        rpc("agent_narration_set", p_token=TOKEN, p_id=nid, p={"status": "done", "path": path, "seconds": secs, "voice": vname,
-                                                             "voice_temp": temp, "tags": tags, "error": None})
-        return f"{speaker} 내레이션 {secs}초 ({vname}{' · 임시 목소리' if temp else ''})"
+        path, secs = narration_make(ep, nid, speaker, text, emotion)
+        return f"{speaker} 내레이션 {secs}초"
+
     except Exception as ex:
         rpc("agent_narration_set", p_token=TOKEN, p_id=nid, p={"status": "failed", "error": str(ex)[:300]})
         raise
