@@ -16957,13 +16957,10 @@ async function edFindFreeze(c) {
   let moved = null;
   for (let t = dur - 0.25; t > Math.max(2, dur - 8); t -= 0.2) { const f = await grab(t); if (diff(f, last) > 2.2) { moved = t; break; } }
   v.removeAttribute('src'); v.load();
-  if (moved == null) return { stop: null, dur };
-  let stop = dur - moved >= 1.3 ? Math.round((moved + 0.5) * 100) / 100 : null, speech = null;
   // 화면은 멈춰도 말은 이어질 수 있다(12/7 1화 말끝 잘림) → 마지막 말소리 끝 + 0.35초까지는 남긴다(에이전트와 같은 기준)
-  if (stop != null) {
-    speech = await speechEnd(url).catch(() => null);
-    if (speech != null && stop < speech + 0.35) { stop = Math.round((speech + 0.35) * 100) / 100; if (stop >= dur - 0.3) stop = null; }
-  }
+  const speech = await speechEnd(url).catch(() => null);
+  let stop = moved != null && dur - moved >= 1.3 ? Math.round((moved + 0.5) * 100) / 100 : null;
+  if (stop != null && speech != null && stop < speech + 0.35) { stop = Math.round((speech + 0.35) * 100) / 100; if (stop >= dur - 0.3) stop = null; }
   return { stop, dur, moved, speech };
 }
 // 영상 소리에서 마지막 말소리가 끝나는 초(0.05초 단위 크기: 가장 큰 소리 -18dB, 최소 -36dB 넘으면 말소리 · 가장 큰 소리가 -28dB 미만이면 대사 없음 → null)
@@ -17139,10 +17136,10 @@ function edInspector() {
     { const fz = $('#iFreeze'); if (fz) fz.onclick = guard(async () => {
       fz.disabled = true; fz.textContent = '찾는 중…';
       try { const r = await edFindFreeze(c);
-        if (r.stop && r.stop < +c.out) { edChange(() => { c.out = r3(Math.max(+c.in + 0.3, r.stop)); }); toast(`끝 ${(r.dur - r.moved).toFixed(1)}초가 멈춰 있어 ${r.stop}초에서 잘랐습니다(⌘Z로 되돌리기)`); }
-        else if (r.stop && r.speech != null && +c.out < r.speech + 0.2) { edChange(() => { c.out = r3(Math.min(+c.src_len || r.stop, r.stop)); }); toast(`말끝이 잘려 있어(말소리 ${r.speech.toFixed(1)}초까지) ${(+c.out).toFixed(2)}초까지 늘렸습니다(⌘Z로 되돌리기)`); }
+        if (r.speech != null && +c.out < r.speech + 0.2) { const to = r3(Math.min(+c.src_len || r.dur, r.stop ?? r.dur)); edChange(() => { c.out = to; }); toast(`말끝이 잘려 있어(말소리 ${r.speech.toFixed(1)}초까지) ${to}초까지 늘렸습니다(⌘Z로 되돌리기)`); }
+        else if (r.stop && r.stop < +c.out) { edChange(() => { c.out = r3(Math.max(+c.in + 0.3, r.stop)); }); toast(`끝 ${(r.dur - r.moved).toFixed(1)}초가 멈춰 있어 ${r.stop}초에서 잘랐습니다(⌘Z로 되돌리기)`); }
         else if (r.stop) toast(`끝 ${(r.dur - r.moved).toFixed(1)}초가 멈춰 있지만 이미 그 앞(${(+c.out).toFixed(1)}초)에서 잘려 있습니다`);
-        else if (r.speech != null && r.moved != null && r.dur - r.moved >= 1.3) { if (+c.out < r.speech + 0.2) { edChange(() => { c.out = r3(+c.src_len || r.dur); }); toast(`화면은 멈췄지만 ${r.speech.toFixed(1)}초까지 말소리가 있어 끝까지 살렸습니다(⌘Z로 되돌리기)`); } else toast(`끝 화면은 멈췄지만 ${r.speech.toFixed(1)}초까지 말소리가 있어 자르지 않았습니다`); }
+        else if (r.speech != null && r.moved != null && r.dur - r.moved >= 1.3) toast(`끝 화면은 멈췄지만 ${r.speech.toFixed(1)}초까지 말소리가 있어 자르지 않았습니다`);
         else toast(r.moved != null ? `멈춘 끝이 없습니다(마지막 움직임 ${r.moved.toFixed(1)}초)` : '끝 8초 동안 화면이 거의 움직이지 않습니다 — 직접 확인해 주세요');
       } finally { const b2 = $('#iFreeze'); if (b2) { b2.disabled = false; b2.textContent = '멈춘 끝 자동 찾기'; } }
     }); }
