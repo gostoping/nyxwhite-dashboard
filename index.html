@@ -728,7 +728,7 @@ Supabase(중앙 기록 창고)만 바라보고 일합니다.
   새 버전이 시작에 계속 실패하면 이전 버전으로 되돌립니다.
 표준 라이브러리만 씁니다. 설정은 같은 폴더의 config.json(설치할 때 자동 생성)에 있습니다.
 """
-VERSION = "1.61.1"
+VERSION = "1.61.2"
 
 import base64
 import glob
@@ -8129,6 +8129,8 @@ def auto_s3_video(run, ep, st, es, ctx, money):
         return True, f"{ep['number']}화 영상 {len(cuts)}개 완성"
     gen_busy = {t["cut_id"] for t in st.get("tasks") or [] if t["kind"] in ("generate", "director") and t.get("cut_id")}
     rate = money["rate"]
+    # 만들고 있는 생성의 비용은 끝나야 기록되므로, 예산을 볼 때 미리 더해 둔다(예산을 넘겨 맡기던 문제)
+    money["inflight"] += sum(float(c.get("est_usd") or 0) * rate for c in pending if c["id"] in gen_busy or c["status"] in ("approved", "generating"))
     waits = []
     for c in pending:
         est = float(c.get("est_usd") or 0) * rate
