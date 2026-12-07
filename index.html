@@ -728,7 +728,7 @@ Supabase(중앙 기록 창고)만 바라보고 일합니다.
   새 버전이 시작에 계속 실패하면 이전 버전으로 되돌립니다.
 표준 라이브러리만 씁니다. 설정은 같은 폴더의 config.json(설치할 때 자동 생성)에 있습니다.
 """
-VERSION = "1.61.3"
+VERSION = "1.61.4"
 
 import base64
 import glob
@@ -3079,13 +3079,16 @@ def review_cuts(ctx, ep, cuts, model, script_text=None):
     return pick_json(text)
 
 
-def est_cut_usd(ctx, seconds, refs):
+def est_cut_usd(ctx, seconds, refs, first=False):
+    """생성 한 개의 예상 비용(달러). 실제 결제와 같은 경로의 단가로 계산한다:
+    첫 장면 사진이 있으면 사진→영상(i2v), 아니면 참고 사진·목소리로 만드는 ref(쇼트 방식 기본), 둘 다 없으면 t2v.
+    (12/7 2화: 쇼트 방식인데 i2v 단가로 계산해 예상이 실제의 57%뿐 → 예산을 넘겨 맡기던 문제)"""
     res = setting(ctx, "generation", "resolution", "480p")
     vm = VIDEO_MODELS.get(setting(ctx, "generation", "video_model", "seedance-2.5") or "seedance-2.5", VIDEO_MODELS["seedance-2.5"])
     if res not in vm["res"]:
         res = vm["res"][0]
-    model = f"{vm['key']}-i2v-{res}"   # 컷 설계에서 첫 장면 사진을 만들어 사진→영상으로 만든다
-    u = price("higgsfield", model, "per_second") or price("higgsfield", f"{vm['key']}-{'ref' if refs else 't2v'}-{res}", "per_second")
+    kind = "i2v" if first else "ref" if refs else "t2v"
+    u = price("higgsfield", f"{vm['key']}-{kind}-{res}", "per_second") or price("higgsfield", f"{vm['key']}-ref-{res}", "per_second")
     return round(u * seconds, 4) if u else None
 
 
@@ -3537,7 +3540,7 @@ JSON 최상위에 "end_state"도 함께 준다: 이 씬들이 끝났을 때 주�
         c["prompt"] = tidy_prompt(c.get("prompt"))
         c["seconds"] = max(4, min(15, inum(c.get("seconds"), 10) or 10))
         c["resolution"] = setting(ctx, "generation", "resolution", "480p")
-        c["est_usd"] = est_cut_usd(ctx, c["seconds"], c["reference_names"])
+        c["est_usd"] = est_cut_usd(ctx, c["seconds"], c["reference_names"], first=True)
         by_scene.setdefault(k[0], []).append(c)
     n = 0
     guard_mine()   # 저장 직전: 다른 컴퓨터가 다시 맡은 일이면 저장하지 않는다(그쪽 설계를 덮어쓰지 않게)
@@ -3772,7 +3775,7 @@ def director_revise(t, cut_id):
     rpc("agent_update_cut", p_token=TOKEN, p_id=cut_id, p={
         "status": "approved" if (then_gen or keep_ok) else "designed", "prompt": new["prompt"], "expression_beats": new.get("expression_beats") or cut.get("expression_beats"), "staging": new.get("staging") if isinstance(new.get("staging"), dict) else None, "camera": new.get("camera") or None, "prompt_ko": new.get("prompt_ko") or None,
         "shot_sheet": new.get("sheet") if isinstance(new.get("sheet"), dict) else (cut.get("shot_sheet") or None),
-        "reference_names": refs, "director_note": new.get("director_note"), "est_usd": est_cut_usd(ctx, secs, refs), "clear_fix": True,
+        "reference_names": refs, "director_note": new.get("director_note"), "est_usd": est_cut_usd(ctx, secs, refs, first=True), "clear_fix": True,
         "voice_lines": new.get("voice_lines") or cut.get("voice_lines") or [], "frame_first": new.get("frame_first") or {"prompt": (cut.get("frame_first") or {}).get("prompt")},
         "frame_last": new.get("frame_last") or {}, "use_end_frame": bool(new.get("use_end_frame")), "continue_prev": bool(new.get("continue_prev")), "prep_status": "none",
         "review": {"verdict": "revised", "issues": [], "fix": "대표 요청·영상 감수 반영"},
@@ -8149,11 +8152,18 @@ def auto_s3_video(run, ep, st, es, ctx, money):
         return True, f"{ep['number']}화 영상 {len(cuts)}개 완성"
     gen_busy = {t["cut_id"] for t in st.get("tasks") or [] if t["kind"] in ("generate", "director") and t.get("cut_id")}
     rate = money["rate"]
+
+    def usd_of(c):   # 저장된 예상(예전 단가일 수 있음) 대신 지금 단가로 다시 계산한다. 쇼트 방식은 ref 단가
+        try:
+            u = est_cut_usd(ctx, float(c.get("seconds") or 0), c.get("reference_names") or ["ref"], first=False)
+        except Exception:
+            u = None
+        return max(float(u or 0), float(c.get("est_usd") or 0))
     # 만들고 있는 생성의 비용은 끝나야 기록되므로, 예산을 볼 때 미리 더해 둔다(예산을 넘겨 맡기던 문제)
-    money["inflight"] += sum(float(c.get("est_usd") or 0) * rate for c in pending if c["id"] in gen_busy or c["status"] in ("approved", "generating"))
+    money["inflight"] += sum(usd_of(c) * rate for c in pending if c["id"] in gen_busy or c["status"] in ("approved", "generating"))
     waits = []
     for c in pending:
-        est = float(c.get("est_usd") or 0) * rate
+        est = usd_of(c) * rate
         if c["id"] in gen_busy or c["status"] in ("approved", "generating"):
             continue
         fixed = es.setdefault("fixed", {})
