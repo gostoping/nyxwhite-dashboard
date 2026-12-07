@@ -16641,13 +16641,13 @@ async function edPendRender() {
     for (const id of need) await q(S.sb.from('production_cuts').update({ status: 'approved' }).eq('id', id));
     if (rows.length) await q(S.sb.from('pipeline_tasks').insert(rows));
     const now = new Date().toISOString(); need.forEach(id => { pend[id].approved = now; });
-    await q(S.sb.from('edit_projects').update({ timeline: ED.tl, updated_at: now }).eq('id', ED.proj.id));
+    await q(S.sb.from('edit_projects').update({ timeline: ED.tl, updated_at: now }).eq('id', ED.proj.id)); ED.proj.updated_at = now;
     toast('다시 만들기를 시작했습니다. 감독이 고친 뒤 이어서 만들고, 새 영상이 나오면 자동으로 바뀝니다'); edPendRender();
   });
   const x = $('#ePendX'); if (x) x.onclick = guard(async () => {
     if (!confirm('승인 대기 중인 다시 만들기 요청을 취소할까요? (감독이 고친 프롬프트는 남습니다)')) return;
     need.forEach(id => { delete pend[id]; }); if (!Object.keys(pend).length) delete ED.tl.pending;
-    await q(S.sb.from('edit_projects').update({ timeline: ED.tl, updated_at: new Date().toISOString() }).eq('id', ED.proj.id));
+    { const t2 = new Date().toISOString(); await q(S.sb.from('edit_projects').update({ timeline: ED.tl, updated_at: t2 }).eq('id', ED.proj.id)); ED.proj.updated_at = t2; }
     edRender();
   });
 }
@@ -16670,7 +16670,7 @@ async function edSwapPending() {
   }
   if (n) {
     if (!Object.keys(pend).length) delete ED.tl.pending;
-    await q(S.sb.from('edit_projects').update({ timeline: ED.tl, updated_at: new Date().toISOString() }).eq('id', ED.proj.id)).catch(e => console.warn(e));
+    { const t2 = new Date().toISOString(); await q(S.sb.from('edit_projects').update({ timeline: ED.tl, updated_at: t2 }).eq('id', ED.proj.id)).then(() => { ED.proj.updated_at = t2; }).catch(e => console.warn(e)); }
     toast(`새로 만든 영상으로 바꿨습니다: ${names.join(', ')}`);
   }
   return n;
@@ -16721,7 +16721,24 @@ async function edSave() {
   ED.saving = true; ED.dirty = false; edSaveLabel();
   try {
     if (!ED.proj) ED.proj = await q(S.sb.from('edit_projects').insert({ episode_id: ED.ep.id, timeline: ED.tl }).select('*').single());
-    else ED.proj = await q(S.sb.from('edit_projects').update({ timeline: ED.tl, rev: (ED.proj.rev || 1) + 1, updated_at: new Date().toISOString() }).eq('id', ED.proj.id).select('*').single());
+    else {
+      // 덮어쓰기 방지(12/7): 이 창이 불러온 뒤에 다른 창·다른 컴퓨터·자동 편집이 타임라인을 바꿨으면 그대로 덮지 않는다
+      let qy = S.sb.from('edit_projects').update({ timeline: ED.tl, rev: (ED.proj.rev || 1) + 1, updated_at: new Date().toISOString() }).eq('id', ED.proj.id);
+      qy = ED.proj.updated_at ? qy.eq('updated_at', ED.proj.updated_at) : qy;
+      const got = await q(qy.select('*').maybeSingle());
+      if (got) ED.proj = got;
+      else {
+        ED.saving = false; ED.dirty = true; edSaveLabel();
+        const now = await q(S.sb.from('edit_projects').select('rev,updated_at').eq('id', ED.proj.id).maybeSingle()).catch(() => null);
+        const pick = await askChoice('다른 곳에서 바뀐 타임라인이 있습니다',
+          `이 창을 연 뒤에 다른 창·다른 컴퓨터·자동 편집이 이 화의 타임라인을 바꿨습니다(지금 버전 ${now?.rev ?? '?'}). 그대로 저장하면 그 변경이 사라집니다.`, [
+            { value: 'load', label: '바뀐 타임라인 불러오기', desc: '이 창에서 방금 한 변경은 버립니다', primary: true },
+            { value: 'over', label: '이 창 것으로 덮어쓰기', desc: '다른 곳의 변경이 사라집니다' }]);
+        if (pick === 'over' && now) { ED.proj.updated_at = now.updated_at; ED.proj.rev = now.rev; edQueueSave(); }
+        else if (pick === 'load') { ED.dirty = false; await edLoad(); toast('바뀐 타임라인을 불러왔습니다'); }
+        return;
+      }
+    }
   } catch (e) { ED.dirty = true; toast('저장 실패: ' + errText(e)); }
   ED.saving = false; edSaveLabel();
   if (ED.dirty) edQueueSave();
