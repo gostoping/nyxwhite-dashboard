@@ -10599,12 +10599,14 @@ function bindRangePick(id, done, onChange) {
 }
 const rangeOf = id => { const el = document.getElementById(id); return el ? [+el.dataset.from, +el.dataset.to] : [0, 5]; };
 
+// 확정본보다 먼저 만든 초안은 이미 지나간 것(자동 실행이 반영 전·후 초안을 남겨도 '확정 대기'로 세지 않는다)
+const freshDraft = (d, conf) => !conf || new Date(d.created_at) > new Date(conf.confirmed_at || conf.created_at);
 // 화별 단계 상태(이미 끝났는가)
 async function episodeStages(epIds, seriesId) {
   if (!epIds.length) return {};
   const [confs, drafts, cuts, projs, renders, chars, runs, busy] = await Promise.all([
-    q(S.sb.from('script_versions').select('episode_id,version_no').eq('status', 'confirmed').in('episode_id', epIds)),
-    q(S.sb.from('script_versions').select('episode_id').eq('status', 'draft').in('episode_id', epIds)).catch(() => []),
+    q(S.sb.from('script_versions').select('episode_id,version_no,created_at,confirmed_at').eq('status', 'confirmed').in('episode_id', epIds)),
+    q(S.sb.from('script_versions').select('episode_id,created_at').eq('status', 'draft').in('episode_id', epIds)).catch(() => []),
     q(S.sb.from('production_cuts').select('episode_id,status,best_take_id,est_usd,seconds,method:staging->>method,skip:staging->>auto_skip').in('episode_id', epIds).neq('status', 'cancelled')),
     q(S.sb.from('edit_projects').select('episode_id,rev,first:timeline->clips->0->>id').in('episode_id', epIds)),
     q(S.sb.from('edit_renders').select('episode_id,status,rev,created_at,files').eq('kind', 'preview').in('episode_id', epIds).order('created_at', { ascending: false })),
@@ -10627,7 +10629,7 @@ async function episodeStages(epIds, seriesId) {
     if (ms.length && ms.every(c => c.best_take_id)) done.add(3);
     if (pr?.first) done.add(4);
     if (pr?.first && rd?.status === 'done' && rd.rev === pr.rev) done.add(5);
-    out[id] = { done, ms, run, conf, draft: drafts.some(d => d.episode_id === id), runStage: run ? (run.state?.[id]?.stage ?? run.from_stage) : null, waiting: run?.state?.[id]?.waiting || null,
+    out[id] = { done, ms, run, conf, draft: drafts.some(d => d.episode_id === id && freshDraft(d, conf)), runStage: run ? (run.state?.[id]?.stage ?? run.from_stage) : null, waiting: run?.state?.[id]?.waiting || null,
       left: ms.filter(c => !c.best_take_id), noPhoto, render: rd, secs: ms.reduce((a, c) => a + (c.seconds || 0), 0), busyDir: bz('director'), busyWr: bz('writers_room') };
   }
   return out;
@@ -11047,9 +11049,9 @@ async function viewScripts(main) {
   const series = await q(S.sb.from('series').select('id,title').order('created_at'));
   if (!S.seriesId || !series.some(s => s.id === S.seriesId)) S.seriesId = series[0]?.id || null;
   const episodes = S.seriesId ? await q(S.sb.from('episodes').select('id,number,title,status').eq('series_id', S.seriesId).order('number')) : [];
-  const latest = episodes.length ? await q(S.sb.from('v_script_versions').select('episode_id,version_no,status')
+  const latest = episodes.length ? await q(S.sb.from('v_script_versions').select('episode_id,version_no,status,created_at,confirmed_at')
     .in('episode_id', episodes.map(e => e.id)).eq('status', 'confirmed')) : [];
-  const drafts = episodes.length ? await q(S.sb.from('script_versions').select('episode_id').eq('status', 'draft')
+  const drafts = episodes.length ? await q(S.sb.from('script_versions').select('episode_id,created_at').eq('status', 'draft')
     .in('episode_id', episodes.map(e => e.id))) : [];
 
   if (S.tab !== 'scripts') return;   // 불러오는 사이 다른 탭으로 갔으면 그리지 않는다
@@ -11060,7 +11062,7 @@ async function viewScripts(main) {
     <aside class="pside" aria-label="화 목록">
       <div class="lab">시리즈</div>
       <div class="row" style="gap:4px;flex-wrap:nowrap"><select id="ser" aria-label="시리즈" style="flex:1">${series.map(s => `<option value="${esc(s.id)}" ${s.id === S.seriesId ? 'selected' : ''}>${esc(s.title)} ▾</option>`).join('')}</select><button class="btn small" id="addSer" title="새 시리즈">+</button></div>
-      ${episodes.map(e => { const v = latest.find(l => l.episode_id === e.id); const d = drafts.some(x => x.episode_id === e.id); const pr = props.some(x => x.episode_id === e.id && x.kind !== 'pacing'), pc = props.some(x => x.episode_id === e.id && x.kind === 'pacing');
+      ${episodes.map(e => { const v = latest.find(l => l.episode_id === e.id); const d = drafts.some(x => x.episode_id === e.id && freshDraft(x, v)); const pr = props.some(x => x.episode_id === e.id && x.kind !== 'pacing'), pc = props.some(x => x.episode_id === e.id && x.kind === 'pacing');
         return `<button class="epi ${e.id === S.episodeId ? 'on' : ''}" data-ep="${esc(e.id)}" style="padding-left:12px">${e.number}화<small>${pr ? pill('제안', 'warn') : pc ? pill('늘어짐', 'accent') : d ? pill('정리본', 'accent') : v ? pill('확정', 'good') : pill('원고', '')}</small></button>`; }).join('') || '<p class="quiet" style="padding:0 12px">아직 화가 없습니다</p>'}
       <button class="btn" id="bulk" style="margin:12px 4px 0">+ 원고 올리기</button>
       <button class="btn small" id="addEp" style="margin:6px 4px 0">+ 화 추가</button>
@@ -11248,8 +11250,8 @@ async function viewBulkImport(pane, series, episodes) {
 async function viewEpisode(pane, ep) {
   const versions = await q(S.sb.from('v_script_versions').select('*').eq('episode_id', ep.id).order('created_at', { ascending: false }));
   const confirmed = versions.filter(v => v.version_no != null).sort((a, b) => b.version_no - a.version_no);
-  const drafts = versions.filter(v => v.status === 'draft');
   const cur = confirmed.find(v => v.status === 'confirmed') || confirmed[0];
+  const drafts = versions.filter(v => v.status === 'draft' && freshDraft(v, confirmed.find(x => x.status === 'confirmed')));
   const first = versions.at(-1);
   const [props, gcuts] = await Promise.all([
     q(S.sb.from('story_proposals').select('id,scene_no,kind,proposed_text,reason,current_text,status,auto_applied,created_at').eq('episode_id', ep.id)
