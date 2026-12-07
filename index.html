@@ -728,7 +728,7 @@ Supabase(중앙 기록 창고)만 바라보고 일합니다.
   새 버전이 시작에 계속 실패하면 이전 버전으로 되돌립니다.
 표준 라이브러리만 씁니다. 설정은 같은 폴더의 config.json(설치할 때 자동 생성)에 있습니다.
 """
-VERSION = "1.61.0"
+VERSION = "1.61.1"
 
 import base64
 import glob
@@ -1997,7 +1997,7 @@ def t_writers_room(t):
 {json.dumps(ctx.get('neighbors') or [], ensure_ascii=False)[:3000]}
 
 {('[대본감수자 지적 — 대표가 그대로 적용하라고 함. 아래를 모두 고친다(빠진 씬·대사는 원고에서 그대로 되살리고, 순서·번호·장소 구분을 바로잡는다)]' + chr(10) + json.dumps(p.get('fix_issues'), ensure_ascii=False)[:8000] + chr(10) + '[대표 원고(빠진 것 되살리기용)]' + chr(10) + (p.get('original') or '')[:40000] + chr(10) + chr(10)) if p.get('fix_issues') else ''}[대표가 승인한 흐름 변경 — 이번 정리본에 반영]
-{json.dumps([{k: a.get(k) for k in ('scene_no', 'kind', 'proposed_text', 'reason')} for a in approved], ensure_ascii=False) if approved else '(없음)'}
+{json.dumps([{**{k: a.get(k) for k in ('scene_no', 'kind', 'proposed_text', 'reason')}, **({'대표_결정': a['owner_note']} if a.get('owner_note') else {})} for a in approved], ensure_ascii=False) if approved else '(없음)'}
 
 [원고]
 {src['content']}"""
