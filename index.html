@@ -193,6 +193,17 @@
   .seg button { border: 0; background: var(--panel); color: var(--quiet); padding: 5px 10px; font: inherit; font-size: 13px; cursor: pointer; }
   .seg button + button { border-left: 1px solid var(--line); }
   .seg button.on { background: var(--accent); color: #fff; font-weight: 600; }
+  /* 원고 대비 바뀐 내용(대본 탭) */
+  .cv-doc { font-size: 13px; line-height: 1.7; max-height: 70vh; overflow: auto; border: 1px solid var(--line); border-radius: 8px; padding: 12px 14px; background: var(--panel); white-space: normal; }
+  pre.cv-final { white-space: pre-wrap; font-family: inherit; margin: 0; color: var(--ink); }
+  .cv-l { white-space: pre-wrap; word-break: break-word; padding: 0 4px; border-radius: 3px; }
+  .cv-r, ins.cv-r, del.cv-r { color: #C62828; } .cv-l.cv-r, .cv-l.cv-rm { background: rgba(220,38,38,.07); }
+  .cv-b, ins.cv-b, del.cv-b { color: #1D4ED8; } .cv-l.cv-b, .cv-l.cv-bm { background: rgba(37,99,235,.08); }
+  .cv-rdel { color: #C62828; text-decoration: line-through; opacity: .6; } .cv-bdel { color: #1D4ED8; text-decoration: line-through; opacity: .7; }
+  ins.cv-r, ins.cv-b { text-decoration: none; font-weight: 700; } del.cv-r, del.cv-b { opacity: .6; }
+  .cv-legend { font-size: 12px; display: inline-flex; gap: 10px; flex-wrap: wrap; }
+  .cv-sc { padding: 8px 0; border-top: 1px solid var(--line); } .cv-sc:first-child { border-top: 0; } .cv-sc > b { display: block; margin-bottom: 4px; }
+  @media (prefers-color-scheme: dark) { .cv-r, ins.cv-r, del.cv-r, .cv-rdel { color: #ff8a80; } .cv-b, ins.cv-b, del.cv-b, .cv-bdel { color: #8ab4ff; } }
   /* 광고 */
   .ad-sum { grid-template-columns: repeat(auto-fill, minmax(190px, 1fr)); margin-bottom: 12px; } .ad-sum .card { margin-bottom: 0; } .ad-sum .n { font-size: 22px; }
   .ad-split { grid-template-columns: 320px 1fr; }
@@ -11367,6 +11378,7 @@ async function viewEpisode(pane, ep) {
         ${ps.length || pa.length ? `<div class="row" style="gap:6px">${ps.map(p => `<button class="btn small" data-spno="${p.id}">그대로</button><button class="btn small" data-spok="${p.id}">바꾸기 → 작가실 반영</button>`).join('')}${pa.map(p => `<button class="btn small" data-pcno="${p.id}">그대로</button><button class="btn small dark" data-pcok="${p.id}">반영</button>`).join('')}</div>` : scState(n)}</div>`; }).join('')}
     ${props.filter(p => !p.scene_no || !scNos.includes(+p.scene_no)).length ? `<div class="quiet" style="padding:12px 24px;border-top:1px solid var(--line);font-size:12px">씬이 정해지지 않은 제안은 아래 '흐름 변경 제안'에 있습니다</div>` : ''}
   </section>` : ''}
+  <section class="card" id="cvBox" aria-label="원고 대비 바뀐 내용"></section>
   <div id="propBox"></div>
   <details class="card more" style="padding:12px 16px" ${!versions.length ? 'open' : ''}><summary style="cursor:pointer"><b>원고 넣기 · 확정 대기 초안 · 버전 기록 · 연출 메모</b> <button class="btn small" id="epDel" style="border-color:var(--bad);color:var(--bad);float:right">이 화 지우기</button></summary>
   <div id="notesBox"></div>
@@ -11398,6 +11410,7 @@ async function viewEpisode(pane, ep) {
   <div id="detail"></div>`;
 
   if (!document.contains(pane)) return;   // 그사이 대본 탭이 다시 그려졌으면 옛 그리기는 멈춘다
+  renderChanges($('#cvBox'), ep, first, drafts[0] || cur || null).catch(e => { if ($('#cvBox')) $('#cvBox').innerHTML = `<p class="quiet">바뀐 내용을 불러오지 못했습니다: ${esc(errText(e))}</p>`; });
   $('#epDel').onclick = guard(async () => {
     if (!confirm(`${ep.number}화${ep.title ? ' ' + ep.title : ''}를 지웁니다.\n대본(모든 버전)·컷·영상 기록·편집·연출 메모·작업이 모두 지워지고 되살릴 수 없습니다.\n(비용 기록은 남습니다. 저장소·컴퓨터에 받은 영상 파일은 그대로입니다)`)) return;
     if (prompt(`정말 지우려면 "${ep.number}화"라고 입력하세요`) !== `${ep.number}화`) return;
@@ -11605,6 +11618,198 @@ function lineDiff(a, b) {
   while (j < m) out.push(['+', B[j++]]);
   return out;
 }
+// ===== 원고 대비 바뀐 내용(12/8 대표 요청) — 대본 탭 =====
+// 기존 원고(처음 넣은 대표 원고) → 작가실 정리본(빨강) → 편집실·타임라인에서 더 바뀐 것(파랑) → 최종본(색 없음)
+const CV_LABELS = new Set(['캐릭터', '구도/무빙', '위치·시선', '행동', '손·소품', '감정·톤', '대사/음향', '연속성', '얼굴 처리', '감정 메모', '감정 곡선', '무빙', '구도', '위치', '등장', '화면 글자', '[화면 글자', '[위치']);
+const cvNorm = s => String(s || '').replace(/\([^)]*\)/g, '').replace(/[\s.,!?…~'"“”‘’·\-—–:;()\[\]]/g, '').toLowerCase();
+function cvSim(a, b) {   // 두 문장이 얼마나 비슷한가(글자 두 개씩 묶어 겹치는 비율, 0~1)
+  a = cvNorm(a); b = cvNorm(b); if (!a || !b) return 0; if (a === b) return 1;
+  const g = s => { const m = new Map(); for (let i = 0; i < s.length - 1; i++) { const k = s.slice(i, i + 2); m.set(k, (m.get(k) || 0) + 1); } return m; };
+  const A = g(a), B = g(b); let n = 0; for (const [k, v] of A) n += Math.min(v, B.get(k) || 0);
+  return (2 * n) / (Math.max(1, a.length - 1) + Math.max(1, b.length - 1));
+}
+// 대본 한 줄에서 대사를 꺼낸다: "대사/음향: 탄: 가방이 무슨 죄야. / 린(화면 밖): …" · "탄(화면 밖): 말투는 여전하네."
+function cvDialogue(line) {
+  const l = String(line || '').trim().replace(/^[-*>\s]+/, '');
+  const m0 = l.match(/^대사\s*\/\s*음향\s*[:：]\s*(.*)$/);
+  let body = m0 ? m0[1] : null;
+  if (!m0) { const m = l.match(/^([^:：]{1,14})[:：]\s*(.+)$/); if (!m || CV_LABELS.has(m[1].trim()) || /^(S#|CUT|EPISODE|SCENE)/i.test(m[1]) || /\d{1,2}:\d{2}/.test(m[1])) return []; body = l; }
+  return body.split(/\s+\/\s+/).map(p => { const m = p.match(/^([^:：]{1,14})[:：]\s*(.+)$/); return m && !/대사\s*없음/.test(p) && !CV_LABELS.has(m[1].trim()) ? { who: m[1].trim(), text: m[2].trim() } : null; }).filter(Boolean);
+}
+const cvScene = line => { const m = String(line).trim().match(/^[*#>\[\s]*S#\s*(\d+)/); return m ? +m[1] : null; };
+// 같은 길이 배열 두 개의 LCS 비교 → [{op:' '|'-'|'+', i, j}]
+function cvLcs(A, B, eq = (x, y) => x === y) {
+  const n = A.length, m = B.length; if (n * m > 6_000_000) return null;
+  const L = Array.from({ length: n + 1 }, () => new Uint32Array(m + 1));
+  for (let i = n - 1; i >= 0; i--) for (let j = m - 1; j >= 0; j--) L[i][j] = eq(A[i], B[j]) ? L[i + 1][j + 1] + 1 : Math.max(L[i + 1][j], L[i][j + 1]);
+  const out = []; let i = 0, j = 0;
+  while (i < n && j < m) { if (eq(A[i], B[j])) { out.push({ op: ' ', i: i++, j: j++ }); } else if (L[i + 1][j] >= L[i][j + 1]) out.push({ op: '-', i: i++ }); else out.push({ op: '+', j: j++ }); }
+  while (i < n) out.push({ op: '-', i: i++ }); while (j < m) out.push({ op: '+', j: j++ });
+  return out;
+}
+// 고친 줄 안에서 바뀐 낱말만 표시(지운 말은 줄 긋기, 새 말은 굵게)
+function cvInline(a, b, cls) {
+  const A = String(a).split(/(\s+)/), B = String(b).split(/(\s+)/), d = cvLcs(A, B);
+  if (!d) return `<span class="${cls}">${esc(b)}</span>`;
+  return d.map(x => x.op === ' ' ? esc(B[x.j]) : x.op === '-' ? (A[x.i].trim() ? `<del class="${cls}">${esc(A[x.i])}</del>` : '') : `<ins class="${cls}">${esc(B[x.j])}</ins>`).join('');
+}
+// 원고 → 작가실 정리본: 줄 단위로 비교하고, 같은 자리의 지운 줄·새 줄은 비슷하면 '고친 줄'로 묶는다
+function cvWriters(orig, wr) {
+  const A = orig.split(/\r?\n/).map(s => s.trim()), B = wr.split(/\r?\n/).map(s => s.trim());
+  const d = cvLcs(A, B);
+  if (!d) return { rows: B.map((t, j) => ({ t: 'add', j, text: t })), B };
+  const rows = []; let k = 0;
+  while (k < d.length) {
+    if (d[k].op === ' ') { rows.push({ t: 'same', j: d[k].j, text: B[d[k].j] }); k++; continue; }
+    const dels = [], adds = [];
+    while (k < d.length && d[k].op !== ' ') { (d[k].op === '-' ? dels : adds).push(d[k]); k++; }
+    const used = new Set();
+    const pair = new Map(adds.map(a => { let best = -1, bs = 0.5; dels.forEach((x, q) => { if (used.has(q) || !A[x.i] || !B[a.j]) return; const s = cvSim(A[x.i], B[a.j]); if (s > bs) { bs = s; best = q; } }); if (best >= 0) used.add(best); return [a.j, best >= 0 ? A[dels[best].i] : null]; }));
+    dels.forEach((x, q) => { if (!used.has(q) && A[x.i]) rows.push({ t: 'del', text: A[x.i] }); });
+    adds.forEach(a => { const old = pair.get(a.j); rows.push(old != null ? { t: 'mod', j: a.j, text: B[a.j], old } : { t: B[a.j] ? 'add' : 'same', j: a.j, text: B[a.j] }); });
+  }
+  return { rows, B };
+}
+// 작가실 정리본 → 타임라인(편집실): 씬별로 대본 대사와 타임라인 자막·내레이션을 맞춰 본다
+function cvEditing(B, tl, cuts) {
+  const sceneOfClip = Object.fromEntries((tl.clips || []).map(c => [c.id, cuts.find(x => x.id === c.cut_id)?.scene_no]));
+  const dlg = []; let sc = 0;   // 대본 대사 {scene, j(줄), k(줄 안 순서), who, text}
+  B.forEach((line, j) => { const n = cvScene(line); if (n != null) { sc = n; return; } cvDialogue(line).forEach((x, k) => dlg.push({ scene: sc, j, k, ...x })); });
+  const seen = new Set(), tls = [];   // 타임라인 말 {scene, text, who, kind}
+  for (const v of tl.vo || []) { const s = sceneOfClip[v.clip_id]; const key = s + '|' + cvNorm(v.text); if (!v.text || seen.has(key)) continue; seen.add(key); tls.push({ scene: s, text: v.text, who: v.speaker ? `내레이션(${String(v.speaker).split(' ')[0]})` : '내레이션', kind: 'vo' }); }
+  for (const u of tl.subs || []) { const s = sceneOfClip[u.clip_id]; const key = s + '|' + cvNorm(u.text); if (!u.text || seen.has(key)) continue; seen.add(key); tls.push({ scene: s, text: u.text, who: '', kind: 'sub' }); }
+  const used = new Set(), lineSt = new Map(), byScene = {}, add = (n, k, v) => ((byScene[n] = byScene[n] || { changed: [], added: [], dropped: [], notes: [] })[k].push(v));
+  const take = (cands, t, exact) => { let best = null, bs = exact ? 0.999 : 0.6; cands.forEach(d => { if (used.has(d)) return; const s = cvSim(d.text, t.text); if (s > bs || (exact && s >= 1)) { bs = s; best = d; } }); return best; };
+  const unmatched = [];
+  for (const t of tls) {   // 1) 같은 씬에서 똑같은 말 2) 다른 씬에서 똑같은 말
+    const d = take(dlg.filter(x => x.scene === t.scene), t, true) || take(dlg, t, true);
+    if (d) used.add(d); else unmatched.push(t);
+  }
+  for (const t of unmatched) {   // 3) 같은 씬에서 비슷한 말 → 고친 말, 없으면 새로 넣은 말
+    const d = take(dlg.filter(x => x.scene === t.scene), t, false);
+    if (d) { used.add(d); add(d.scene, 'changed', { from: d, to: t }); lineSt.set(d.j + ':' + d.k, { st: 'changed', to: t.text }); }
+    else add(t.scene ?? 0, 'added', t);
+  }
+  const inTl = new Set(Object.values(sceneOfClip).filter(n => n != null));
+  for (const d of dlg) if (!used.has(d) && inTl.has(d.scene)) { add(d.scene, 'dropped', d); lineSt.set(d.j + ':' + d.k, { st: 'dropped' }); }
+  for (const c of tl.clips || []) {
+    const cut = cuts.find(x => x.id === c.cut_id), n = cut?.scene_no; if (n == null) continue;
+    const head = +c.in || 0, tail = (+c.src_len || 0) - (+c.out || 0);
+    if (head > 0.3) add(n, 'notes', `${cut.code} 앞 ${head.toFixed(1)}초 잘라냄`);
+    if (tail > 0.3) add(n, 'notes', `${cut.code} 끝 ${tail.toFixed(1)}초 잘라냄`);
+    if (cut.best_take_id && c.take_id && c.take_id !== cut.best_take_id) add(n, 'notes', `${cut.code} 다른 테이크로 바꿈`);
+  }
+  const scriptScenes = [...new Set(B.map(cvScene).filter(n => n != null))];
+  const missing = scriptScenes.filter(n => !inTl.has(n));
+  const music = (tl.music || []).map(m => m.name || '음악').filter(Boolean);
+  const count = Object.values(byScene).reduce((a, v) => a + v.changed.length + v.added.length + v.dropped.length + v.notes.length, 0) + missing.length + music.length;
+  return { byScene, lineSt, missing, music, count };
+}
+// 한 줄을 그린다(전체·작가실 보기)
+function cvLineHtml(r, ed, B, withBlue) {
+  const base = r.t === 'del' ? `<div class="cv-l cv-rdel">${esc(r.text) || '&nbsp;'}</div>`
+    : r.t === 'add' ? `<div class="cv-l cv-r">${esc(r.text)}</div>`
+    : r.t === 'mod' ? `<div class="cv-l cv-rm">${cvInline(r.old, r.text, 'cv-r')}</div>`
+    : `<div class="cv-l">${esc(r.text) || '&nbsp;'}</div>`;
+  if (!withBlue || !ed || r.j == null) return base;
+  const items = cvDialogue(B[r.j]); const marks = items.map((x, k) => ({ x, s: ed.lineSt.get(r.j + ':' + k) })).filter(o => o.s);
+  if (!marks.length) return base;
+  return base + marks.map(({ x, s }) => s.st === 'dropped'
+    ? `<div class="cv-l cv-bdel" title="편집실·타임라인에서 빠짐">${esc(x.who)}: ${esc(x.text)}</div>`
+    : `<div class="cv-l cv-bm" title="편집실·타임라인에서 고침">${esc(x.who)}: ${cvInline(x.text, s.to, 'cv-b')}</div>`).join('');
+}
+function cvSceneTail(n, ed) {   // 씬 끝에 편집실에서 더한 말·손본 것
+  const v = ed?.byScene[n]; const out = [];
+  if (ed?.missing.includes(n)) out.push(`<div class="cv-l cv-b">[편집] 이 씬은 타임라인에 없습니다</div>`);
+  if (v) { v.added.forEach(t => out.push(`<div class="cv-l cv-b">[편집 추가 · ${t.kind === 'vo' ? '내레이션' : '자막'}] ${t.who ? esc(t.who) + ': ' : ''}${esc(t.text)}</div>`));
+    v.notes.forEach(t => out.push(`<div class="cv-l cv-b">[편집] ${esc(t)}</div>`)); }
+  return out.join('');
+}
+// 최종본: 작가실 정리본에 편집실에서 바뀐 말을 넣은 깔끔한 글
+function cvFinalText(B, ed) {
+  const out = []; let sc = null;
+  const flush = n => { const v = ed?.byScene[n]; if (v) v.added.forEach(t => out.push(`대사/음향: ${t.who || '자막'}: ${t.text}`)); };
+  B.forEach((line, j) => {
+    const n = cvScene(line);
+    if (n != null) { if (sc != null) flush(sc); sc = n; if (ed?.missing.includes(n)) { out.push(line + '  (타임라인에서 뺌)'); return; } }
+    const items = cvDialogue(line);
+    if (ed && items.length && items.some((_, k) => ed.lineSt.has(j + ':' + k))) {
+      const keep = items.map((x, k) => { const s = ed.lineSt.get(j + ':' + k); return !s ? x : s.st === 'dropped' ? null : { ...x, text: s.to }; }).filter(Boolean);
+      if (keep.length) out.push((/^대사\s*\/\s*음향/.test(line.trim()) ? '대사/음향: ' : '') + keep.map(x => `${x.who}: ${x.text}`).join(' / '));
+      return;
+    }
+    out.push(line);
+  });
+  if (sc != null) flush(sc); if (ed?.byScene[0]) flush(0);
+  return out.join('\n').replace(/\n{3,}/g, '\n\n');
+}
+async function renderChanges(box, ep, origV, wrV) {
+  if (!box) return;
+  if (!origV || !wrV) { box.innerHTML = `<div class="row"><b style="font-size:16px">원고 대비 바뀐 내용</b></div><p class="quiet">원고와 작가실 정리본이 있어야 비교할 수 있습니다.</p>`; return; }
+  box.innerHTML = `<div class="row"><b style="font-size:16px">원고 대비 바뀐 내용</b><span class="quiet" style="font-size:12px">불러오는 중…</span></div>`;
+  const [orig, wr, proj, cuts] = await Promise.all([scriptTextOf(origV.id), scriptTextOf(wrV.id),
+    q(S.sb.from('edit_projects').select('timeline,rev,updated_at').eq('episode_id', ep.id).maybeSingle()).catch(() => null),
+    q(S.sb.from('production_cuts').select('id,code,scene_no,best_take_id').eq('episode_id', ep.id)).catch(() => [])]);
+  if (!document.contains(box)) return;
+  const same = origV.id === wrV.id;
+  const W = same ? { rows: wr.split(/\r?\n/).map((t, j) => ({ t: 'same', j, text: t.trim() })), B: wr.split(/\r?\n/).map(s => s.trim()) } : cvWriters(orig, wr);
+  const tl = proj?.timeline; const ed = tl?.clips?.length ? cvEditing(W.B, tl, cuts) : null;
+  const nR = W.rows.filter(r => r.t !== 'same').length;
+  const tabs = [['all', '전체 보기'], ['wr', `작가실 수정본${nR ? ' · ' + nR : ''}`], ['ed', `편집실 수정본${ed?.count ? ' · ' + ed.count : ''}`], ['final', '최종본']];
+  S.cvTab = S.cvTab || 'all';
+  const wrLabel = wrV.version_no ? `정리본 v${wrV.version_no}` : '확정 대기 정리본';
+  const draw = () => {
+    const t = S.cvTab, only = $('#cvOnly')?.checked;
+    let body = '';
+    if (t === 'all' || t === 'wr') {
+      const blue = t === 'all' && ed; let sc = null; const html = [];
+      W.rows.forEach((r, k) => {
+        const n = r.j != null ? cvScene(W.B[r.j]) : null;
+        if (n != null && blue && sc != null) html.push(cvSceneTail(sc, ed));
+        if (n != null) sc = n;
+        const hasBlue = blue && r.j != null && cvDialogue(W.B[r.j]).some((_, q2) => ed.lineSt.has(r.j + ':' + q2));
+        const near = () => W.rows.slice(Math.max(0, k - 1), k + 2).some(x => x.t !== 'same');
+        if (only && r.t === 'same' && !hasBlue && n == null && !near()) return;
+        html.push(cvLineHtml(r, ed, W.B, blue));
+      });
+      if (blue && sc != null) html.push(cvSceneTail(sc, ed));
+      if (blue && ed.music.length) html.push(`<div class="cv-l cv-b">[편집] 음악: ${ed.music.map(esc).join(', ')}</div>`);
+      body = same && t === 'wr' ? '<p class="quiet">아직 작가실 정리본이 원고와 같습니다(작가실 정리 전).</p>' : `<div class="cv-doc">${html.join('')}</div>`;
+    } else if (t === 'ed') {
+      if (!ed) body = '<p class="quiet">아직 타임라인이 없습니다. 편집 탭에서 영상을 가져오면 여기에 편집실에서 바뀐 내용이 나옵니다.</p>';
+      else {
+        const scenes = [...new Set([...Object.keys(ed.byScene).map(Number), ...ed.missing])].sort((a, b) => a - b);
+        const html = scenes.map(n => { const v = ed.byScene[n] || { changed: [], added: [], dropped: [], notes: [] };
+          const items = [
+            ...(ed.missing.includes(n) ? ['<div class="cv-l cv-b">이 씬은 타임라인에 없습니다</div>'] : []),
+            ...v.changed.map(c => `<div class="cv-l cv-bm">${esc(c.from.who)}: ${cvInline(c.from.text, c.to.text, 'cv-b')}</div>`),
+            ...v.added.map(a => `<div class="cv-l cv-b">+ ${a.kind === 'vo' ? '내레이션' : '자막'} 추가 · ${a.who ? esc(a.who) + ': ' : ''}${esc(a.text)}</div>`),
+            ...v.dropped.map(d => `<div class="cv-l cv-bdel">${esc(d.who)}: ${esc(d.text)}</div>`),
+            ...v.notes.map(x => `<div class="cv-l cv-b">${esc(x)}</div>`)];
+          return items.length ? `<div class="cv-sc"><b>${n ? 'S#' + n : '씬 미상'}</b>${items.join('')}</div>` : ''; }).join('');
+        body = html || ed.music.length ? `<div class="cv-doc">${html}${ed.music.length ? `<div class="cv-sc"><b>이 화 전체</b><div class="cv-l cv-b">음악: ${ed.music.map(esc).join(', ')}</div></div>` : ''}</div>`
+          : '<p class="quiet">타임라인이 작가실 정리본과 같습니다(편집실에서 바뀐 대사·자막·내레이션 없음).</p>';
+      }
+    } else {
+      body = `<div class="row" style="margin-bottom:8px"><span class="quiet" style="font-size:12px">${wrLabel}${ed ? ' + 편집실 반영' : ''}</span><button class="btn small" id="cvCopy" style="margin-left:auto">복사</button></div><pre class="cv-doc cv-final">${esc(cvFinalText(W.B, ed))}</pre>`;
+    }
+    $('#cvBody').innerHTML = body;
+    $('#cvOnlyWrap').style.display = t === 'all' || t === 'wr' ? '' : 'none';
+    box.querySelectorAll('[data-cvtab]').forEach(b => b.classList.toggle('on', b.dataset.cvtab === t));
+    if ($('#cvCopy')) $('#cvCopy').onclick = () => navigator.clipboard.writeText(cvFinalText(W.B, ed)).then(() => toast('최종본을 복사했습니다'));
+  };
+  box.innerHTML = `<div class="row" style="gap:10px;flex-wrap:wrap"><b style="font-size:16px">원고 대비 바뀐 내용</b>
+    <span class="quiet" style="font-size:12px">대표 원고 → ${wrLabel}${ed ? ' → 타임라인' : ''}</span></div>
+    <div class="row" style="gap:10px;flex-wrap:wrap;margin:10px 0">
+      <span class="seg cv-tabs">${tabs.map(([k, l]) => `<button data-cvtab="${k}">${l}</button>`).join('')}</span>
+      <span class="cv-legend"><span class="cv-r">빨강 = 작가실</span> <span class="cv-b">파랑 = 편집실·타임라인</span> <span class="cv-rdel">줄 긋기 = 빠짐</span></span>
+      <label id="cvOnlyWrap" class="quiet" style="margin:0 0 0 auto;font-size:13px"><input type="checkbox" id="cvOnly" style="width:auto"> 바뀐 곳만</label></div>
+    <div id="cvBody"></div>`;
+  box.querySelectorAll('[data-cvtab]').forEach(b => b.onclick = () => { S.cvTab = b.dataset.cvtab; draw(); });
+  $('#cvOnly').onchange = draw;
+  draw();
+}
+
 async function compareVersions(aId, bId) {
   const [a, b] = await Promise.all([aId, bId].map(id => q(S.sb.from('script_versions').select('version_no,content').eq('id', id).single())));
   const d = lineDiff(a.content, b.content);
