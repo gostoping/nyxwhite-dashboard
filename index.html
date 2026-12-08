@@ -11631,6 +11631,7 @@ function cvSim(a, b) {   // 두 문장이 얼마나 비슷한가(글자 두 개�
 // 대본 한 줄에서 대사를 꺼낸다: "대사/음향: 탄: 가방이 무슨 죄야. / 린(화면 밖): …" · "탄(화면 밖): 말투는 여전하네."
 function cvDialogue(line) {
   const l = String(line || '').trim().replace(/^[-*>\s]+/, '');
+  if (/^[\[(（]/.test(l)) return [];   // [위치: …] · [매치 기준 …] 같은 지시 줄은 대사가 아니다
   const m0 = l.match(/^대사\s*\/\s*음향\s*[:：]\s*(.*)$/);
   let body = m0 ? m0[1] : null;
   if (!m0) { const m = l.match(/^([^:：]{1,14})[:：]\s*(.+)$/); if (!m || CV_LABELS.has(m[1].trim()) || /^(S#|CUT|EPISODE|SCENE)/i.test(m[1]) || /\d{1,2}:\d{2}/.test(m[1])) return []; body = l; }
@@ -11784,7 +11785,7 @@ async function renderChanges(box, ep, origV, wrV) {
             ...(ed.missing.includes(n) ? ['<div class="cv-l cv-b">이 씬은 타임라인에 없습니다</div>'] : []),
             ...v.changed.map(c => `<div class="cv-l cv-bm">${esc(c.from.who)}: ${cvInline(c.from.text, c.to.text, 'cv-b')}</div>`),
             ...v.added.map(a => `<div class="cv-l cv-b">+ ${a.kind === 'vo' ? '내레이션' : '자막'} 추가 · ${a.who ? esc(a.who) + ': ' : ''}${esc(a.text)}</div>`),
-            ...v.dropped.map(d => `<div class="cv-l cv-bdel">${esc(d.who)}: ${esc(d.text)}</div>`),
+            ...v.dropped.map(d => `<div class="cv-l cv-b">− 빠짐 · <span class="cv-bdel">${esc(d.who)}: ${esc(d.text)}</span></div>`),
             ...v.notes.map(x => `<div class="cv-l cv-b">${esc(x)}</div>`)];
           return items.length ? `<div class="cv-sc"><b>${n ? 'S#' + n : '씬 미상'}</b>${items.join('')}</div>` : ''; }).join('');
         body = html || ed.music.length ? `<div class="cv-doc">${html}${ed.music.length ? `<div class="cv-sc"><b>이 화 전체</b><div class="cv-l cv-b">음악: ${ed.music.map(esc).join(', ')}</div></div>` : ''}</div>`
@@ -11799,7 +11800,7 @@ async function renderChanges(box, ep, origV, wrV) {
     if ($('#cvCopy')) $('#cvCopy').onclick = () => navigator.clipboard.writeText(cvFinalText(W.B, ed)).then(() => toast('최종본을 복사했습니다'));
   };
   box.innerHTML = `<div class="row" style="gap:10px;flex-wrap:wrap"><b style="font-size:16px">원고 대비 바뀐 내용</b>
-    <span class="quiet" style="font-size:12px">대표 원고 → ${wrLabel}${ed ? ' → 타임라인' : ''}</span></div>
+    <span class="quiet" style="font-size:12px">대표 원고 → ${wrLabel}${ed ? ' → 타임라인(자막·내레이션·컷 기준)' : ''}</span></div>
     <div class="row" style="gap:10px;flex-wrap:wrap;margin:10px 0">
       <span class="seg cv-tabs">${tabs.map(([k, l]) => `<button data-cvtab="${k}">${l}</button>`).join('')}</span>
       <span class="cv-legend"><span class="cv-r">빨강 = 작가실</span> <span class="cv-b">파랑 = 편집실·타임라인</span> <span class="cv-rdel">줄 긋기 = 빠짐</span></span>
