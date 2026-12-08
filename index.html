@@ -18203,16 +18203,9 @@ async function edNbRender() {
   const used = new Set((ED.tl.vo || []).map(v => v.path).filter(Boolean));
   const plan = edNbPlan(), nb = ED.nb || [];
   const busy = nb.some(n => ['queued', 'making'].includes(n.status));
-  box.innerHTML = `<div class="row"><b>🗣 내레이션 보관함</b><span class="quiet">대사·감정·누구 목소리만 적고 만들기 → 길이를 보고 <b>끌어서 위 내레이션 줄에 놓기</b>(놓은 뒤에도 좌우로 끌어 맞춤)</span></div>
-    ${plan.length ? `<div class="row" style="gap:6px;margin-top:6px;flex-wrap:wrap"><span class="quiet">대본·감독 계획에서:</span>${plan.map((n, i) => `<button class="btn small" data-nbplan="${i}" title="${esc(n.code || '')} — 누르면 아래 칸이 채워집니다">${esc(n.speaker || '?')}: ${esc(n.text)}</button>`).join('')}</div>` : ''}
-    <div class="row" style="gap:6px;margin-top:8px;align-items:flex-end;flex-wrap:wrap">
-      <label style="flex:3;min-width:220px">대사<input id="nbText" placeholder="예: 노래만 잘하면 되는 줄 알았다."></label>
-      <label style="flex:2;min-width:160px">감정·말투<input id="nbEmo" placeholder="예: 낮고 부드럽게, 쓴웃음 섞어"></label>
-      <label style="flex:1;min-width:110px">누구 목소리<input id="nbSpk" list="nbSpkList" placeholder="예: 린"><datalist id="nbSpkList">${(ED.nbNames || []).map(n => `<option value="${esc(n)}">`).join('')}</datalist></label>
-      <label style="min-width:0">개수<select id="nbN" style="width:auto"><option>1</option><option selected>2</option><option>3</option></select></label>
-      <button class="btn primary" id="nbGo" title="ElevenLabs로 만듭니다(한 개에 몇십 원)">만들기</button>
-    </div>
-    ${nb.length ? `<div class="nb-list" style="margin-top:10px;display:flex;flex-direction:column;gap:6px">${nb.map(n => {
+  // 12/8 대표 요청: 타임라인에 이미 들어간 것은 접어 두고(펼치기), 새로 만든 것·안 쓴 것을 맨 위에 — 끌어 놓을 때 화면 안에 보이게
+  const fresh = nb.filter(n => !used.has(n.path)), placed = nb.filter(n => used.has(n.path));
+  const row = n => {
       const ok = n.status === 'done' && n.path, url = ok ? ED.urls[n.path] : '';
       return `<div class="row nb-item" ${ok ? `draggable="true" data-nbdrag="${n.id}"` : ''} style="gap:8px;padding:6px 8px;border:1px solid var(--line);border-radius:8px;${ok ? 'cursor:grab;' : ''}${used.has(n.path) ? 'background:var(--accent-soft);' : ''}">
         ${ok ? '<span title="끌어서 내레이션 줄에 놓기">⠿</span>' : n.status === 'failed' ? pill('실패', 'bad') : '<span class="spin"></span>'}
@@ -18221,7 +18214,21 @@ async function edNbRender() {
           ${ok ? `<div class="quiet">${esc(n.voice || '')}${n.voice_temp ? ' · <span style="color:var(--warn)">임시 목소리(바이블에 이 인물 목소리를 정하면 그 목소리로 만들어짐)</span>' : ''}${n.tags ? ' · ' + esc(n.tags) : ''}</div>` : ''}</span>
         ${ok ? `<b>${(+n.seconds || 0).toFixed(1)}초</b><audio src="${esc(url)}" controls preload="none" style="height:30px;width:200px"></audio>
           <button class="btn small" data-nbput="${n.id}" title="빨간 선(재생 위치)에 놓습니다">빨간 선에 놓기</button>` : ''}
-        ${used.has(n.path) ? pill('타임라인에 있음', 'good') : `<button class="btn small" data-nbdel="${n.id}" title="보관함에서 지웁니다">✕</button>`}</div>`; }).join('')}</div>` : '<p class="quiet" style="margin:8px 0 0">아직 만든 내레이션이 없습니다.</p>'}`;
+        ${used.has(n.path) ? pill('타임라인에 있음', 'good') : `<button class="btn small" data-nbdel="${n.id}" title="보관함에서 지웁니다">✕</button>`}</div>`; };
+  box.innerHTML = `<div class="row"><b>🗣 내레이션 보관함</b><span class="quiet">끌어서 위 <b>내레이션 줄</b>에 놓기(끌면서 화면 위쪽 끝으로 가면 저절로 올라갑니다) · 또는 <b>빨간 선에 놓기</b></span></div>
+    ${fresh.length ? `<div class="nb-list" style="margin-top:8px;display:flex;flex-direction:column;gap:6px;max-height:260px;overflow:auto">${fresh.map(row).join('')}</div>`
+      : `<p class="quiet" style="margin:8px 0 0">${placed.length ? '만든 내레이션은 모두 타임라인에 들어가 있습니다. 새로 만들면 여기 맨 위에 나옵니다.' : '아직 만든 내레이션이 없습니다.'}</p>`}
+    <div class="row" style="gap:6px;margin-top:10px;align-items:flex-end;flex-wrap:wrap">
+      <label style="flex:3;min-width:220px">대사<input id="nbText" placeholder="예: 노래만 잘하면 되는 줄 알았다."></label>
+      <label style="flex:2;min-width:160px">감정·말투<input id="nbEmo" placeholder="예: 낮고 부드럽게, 쓴웃음 섞어"></label>
+      <label style="flex:1;min-width:110px">누구 목소리<input id="nbSpk" list="nbSpkList" placeholder="예: 린"><datalist id="nbSpkList">${(ED.nbNames || []).map(n => `<option value="${esc(n)}">`).join('')}</datalist></label>
+      <label style="min-width:0">개수<select id="nbN" style="width:auto"><option>1</option><option selected>2</option><option>3</option></select></label>
+      <button class="btn primary" id="nbGo" title="ElevenLabs로 만듭니다(한 개에 몇십 원)">만들기</button>
+    </div>
+    ${plan.length ? `<div class="row" style="gap:6px;margin-top:6px;flex-wrap:wrap"><span class="quiet">대본·감독 계획에서:</span>${plan.map((n, i) => `<button class="btn small" data-nbplan="${i}" title="${esc(n.code || '')} — 누르면 위 칸이 채워집니다">${esc(n.speaker || '?')}: ${esc(n.text)}</button>`).join('')}</div>` : ''}
+    ${placed.length ? `<details id="nbPlaced" style="margin-top:10px" ${ED.nbPlacedOpen ? 'open' : ''}><summary class="quiet" style="cursor:pointer">타임라인에 들어간 내레이션 ${placed.length}개 · 펼치기</summary>
+      <div class="nb-list" style="margin-top:6px;display:flex;flex-direction:column;gap:6px">${placed.map(row).join('')}</div></details>` : ''}`;
+  if ($('#nbPlaced')) $('#nbPlaced').ontoggle = e => { ED.nbPlacedOpen = e.target.open; };
   const plans = plan;
   box.querySelectorAll('[data-nbplan]').forEach(b => b.onclick = () => { const n = plans[+b.dataset.nbplan]; $('#nbText').value = n.text || ''; $('#nbSpk').value = n.speaker || ''; $('#nbEmo').value = n.direction || ''; $('#nbEmo').focus(); });
   $('#nbGo').onclick = guard(async () => {
@@ -18237,7 +18244,21 @@ async function edNbRender() {
     await q(S.sb.from('narration_clips').delete().eq('id', n.id)); ED.nb = null; await edNbRender();
   }));
   box.querySelectorAll('[data-nbput]').forEach(b => b.onclick = guard(() => edNbPlace(b.dataset.nbput, ED.t)));
-  box.querySelectorAll('[data-nbdrag]').forEach(el => el.ondragstart = e => { e.dataTransfer.setData('text/nb', el.dataset.nbdrag); e.dataTransfer.effectAllowed = 'copy'; });
+  box.querySelectorAll('[data-nbdrag]').forEach(el => {
+    el.ondragstart = e => { e.dataTransfer.setData('text/nb', el.dataset.nbdrag); e.dataTransfer.effectAllowed = 'copy'; ED.nbDragging = true; };
+    el.ondragend = () => { ED.nbDragging = false; };
+  });
+  if (!ED.nbAutoScroll) {   // 끄는 중 화면 위·아래 끝에 가까우면 저절로 스크롤(내레이션 줄이 화면 밖이어도 놓을 수 있게)
+    ED.nbAutoScroll = true;
+    document.addEventListener('dragover', e => {
+      if (!ED.nbDragging) return;
+      let sc = $('#eNb'); while (sc && !(/(auto|scroll)/.test(getComputedStyle(sc).overflowY) && sc.scrollHeight > sc.clientHeight)) sc = sc.parentElement;
+      sc = sc || document.scrollingElement;
+      const y = e.clientY, h = window.innerHeight, edge = 90;
+      if (y < edge) sc.scrollBy(0, -Math.ceil((edge - y) / 3));
+      else if (y > h - edge) sc.scrollBy(0, Math.ceil((y - (h - edge)) / 3));
+    });
+  }
   const vt = document.querySelector('#eCanvas [data-track="vo"]');
   if (vt && !vt.dataset.nbdrop) {   // 타임라인을 다시 그려도 내레이션 줄은 그대로(edLiveTracks는 안쪽만 바꿈)
     vt.dataset.nbdrop = '1';
