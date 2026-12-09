@@ -10817,7 +10817,7 @@ async function viewHome(main) {
     const tiles = [
       tile(1, '대본에서 찾기', ext ? (ext.status === 'running' ? 'run' : '') : cs.length ? 'done' : '', ext ? (ext.status === 'running' ? '작가실이 읽는 중' : '차례 기다림') : cs.length ? `인물 ${cs.length}명 찾음` : '—'),
       tile(2, '인물 적용', !cs.length ? '' : act.length === cs.length ? 'done' : '', !cs.length ? (ext?.payload?.then_cast ? '찾으면 바로 적용' : '—') : `${act.length} / ${cs.length}명 적용${act.length < cs.length ? ' · 대기 ' + (cs.length - act.length) : ''}`),
-      tile(3, '인물 사진', cast ? 'run' : need.length && got.length === need.length ? 'done' : '', need.length ? `${got.length} / ${need.length}명${cast ? ' 만드는 중' : ''}` : ext?.payload?.then_cast ? '적용 뒤 자동으로' : '—')];
+      tile(3, '인물 사진', cast ? 'run' : need.length && got.length === need.length ? 'done' : '', need.length ? `${got.length} / ${need.length}명${cast ? ' 만드는 중' : ''}` : ext?.payload?.then_cast || cast ? '적용되면 바로 만듦' : '—')];
     return `<section class="card" aria-label="인물 준비 진행" style="display:flex;flex-direction:column;gap:14px">
       <div class="row" style="gap:12px"><div class="sec-t">《${esc(serTitle(sid))}》 인물 준비 중</div>${pill('찾기 → 적용 → 사진', 'accent')}
         <span class="quiet" style="margin-left:auto;font-size:13px">${esc(run?.progress || (run ? '처리 중' : '차례 기다리는 중'))}</span>
