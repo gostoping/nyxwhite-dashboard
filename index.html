@@ -739,7 +739,7 @@ Supabase(중앙 기록 창고)만 바라보고 일합니다.
   새 버전이 시작에 계속 실패하면 이전 버전으로 되돌립니다.
 표준 라이브러리만 씁니다. 설정은 같은 폴더의 config.json(설치할 때 자동 생성)에 있습니다.
 """
-VERSION = "1.61.6"
+VERSION = "1.61.7"
 
 import base64
 import glob
@@ -3280,7 +3280,7 @@ def t_director(t):
     longs = long_scenes(all_sc)
     if longs == [0]:
         raise RuntimeError(f"{epno}화 확정 대본에 씬 구분이 없어 화 전체가 씬 하나로 읽혔습니다. "
-                           "이렇게 하세요: 대본 탭에서 씬마다 '00:12–00:48 | 장소' 줄을 넣고 확정하거나, '작가실 정리 실행'으로 씬을 나눈 정리본을 받아 확정하세요.")
+                           "이렇게 하세요: 대본 탭에서 씬마다 '00:12–00:48 | 장소' 줄을 넣고 확정하거나, '작가실이 다듬기'로 씬을 나눈 대본을 받아 확정하세요.")
     if longs and not p.get("prepped") and not want_set:
         rpc("agent_add_task", p_token=TOKEN, p={"kind": "writers_room", "episode_id": ep, "payload": {
             "mode": "split_scenes", "prep": True, "scenes": longs, "source_version_id": script["id"],
@@ -3450,7 +3450,7 @@ JSON 최상위에 "end_state"도 함께 준다: 이 씬들이 끝났을 때 주�
     asked = []
     if 0 in other_nos:   # 씬 구분이 아예 없는 대본(설계 전 점검을 지나친 경우)
         raise RuntimeError(f"{epno}화 확정 대본에 씬 구분이 없어 화 전체가 씬 하나로 읽혔습니다(감독이 한 번에 설계할 수 없는 길이). "
-                           "이렇게 하세요: 대본 탭에서 씬마다 '00:12–00:48 | 장소' 줄을 넣고 확정하거나, '작가실 정리 실행'으로 씬을 나눈 정리본을 받아 확정하세요.")
+                           "이렇게 하세요: 대본 탭에서 씬마다 '00:12–00:48 | 장소' 줄을 넣고 확정하거나, '작가실이 다듬기'로 씬을 나눈 대본을 받아 확정하세요.")
     if other_nos and not p.get("retry_scenes"):
         rpc("agent_add_task", p_token=TOKEN, p={"kind": "director", "episode_id": ep,
             "payload": {"script_version_id": script["id"], "scenes": other_nos, "retry_scenes": True, "prepped": True}})
@@ -8100,7 +8100,7 @@ def auto_s0_script(run, ep, st, es, ctx):
         return True, f"{ep['number']}화 정리본 v{no} 확정(말투·늘어짐 주의 반영)"
     if (st.get("confirmed_no") or 0) > es.get("wr_conf", 0):
         return True, f"{ep['number']}화 대본 v{st['confirmed_no']} 확정"
-    return False, auto_wait("fail", f"{ep['number']}화 작가실 정리가 끝났는데 정리본이 없습니다 — 대본 탭에서 확인해 주세요")
+    return False, auto_wait("fail", f"{ep['number']}화 작가실 다듬기가 끝났는데 다듬은 대본이 없습니다 — 대본 탭에서 확인해 주세요")
 
 
 def auto_s1_bible(run, ep, st, es, ctx):
@@ -8515,7 +8515,7 @@ def script_review(t):
     conf = next((v for v in reversed(vers) if v.get("status") == "confirmed"), None)
     draft = conf or next((v for v in reversed(vers) if v is not orig and v.get("status") in ("draft", "proposed", "review")), None)
     if not orig or not draft or orig is draft:
-        raise RuntimeError("대본 감수할 정리본이 없습니다. 먼저 '작가실 정리 실행'으로 정리본을 만들어 주세요")
+        raise RuntimeError("대본 감수할 정리본이 없습니다. 먼저 대본 탭 '작가실이 다듬기'로 다듬은 대본을 만들어 주세요")
     # ① 기계 점검: 씬 번호가 1부터 빠짐·겹침 없이 이어지는가
     nos = [n for n, _, _ in split_scenes(draft["content"]) if n]
     mech = []
@@ -10764,7 +10764,7 @@ async function episodeStages(epIds, seriesId) {
 // 칸 하나(단계)의 한 줄 내용
 function stageLine(i, st) {
   if (!st) return '';
-  if (i === 0) return st.busyWr ? '작가실 정리 중' : st.draft ? '정리본 확정 전' : st.conf ? `확정 v${st.conf.version_no}` : '원고';
+  if (i === 0) return st.busyWr ? '작가실이 다듬는 중' : st.draft ? '다듬은 대본 확정 전' : st.conf ? `확정 v${st.conf.version_no}` : '원고';
   if (i === 1) return !st.nChars ? '인물 없음 · 대본에서 찾기' : st.pendChars ? `적용 대기 인물 ${st.pendChars}명` : st.noPhoto ? `사진 없는 인물 ${st.noPhoto}명` : '인물 시트 준비됨';
   if (i === 2) return st.busyDir ? '감독 설계 중' : st.ms.length ? `생성 ${st.ms.length}개` : '설계 전';
   if (i === 3) return st.ms.length ? `생성 ${st.ms.length - st.left.length} / ${st.ms.length}` : '—';
@@ -10843,7 +10843,7 @@ async function viewHome(main) {
       : done ? `<div class="row" style="gap:10px">${st?.render?.status === 'done' ? `<button class="btn primary" data-hgo="edit" data-ep="${cur}">▶ 결과물 보기 ${fmtMS(st.render.files?.seconds || 0)}</button>` : ''}<button class="btn" data-hgo="edit" data-ep="${cur}">편집에서 손보기</button>
         ${(() => { const nx = eps.find(e => e.number === (epNo(ids.at(-1)) || 0) + 1); return nx ? `<button class="btn" data-hnext="${nx.id}">${nx.number}화도 자동으로</button>` : ''; })()}</div>`
       : `<div class="row" style="gap:10px">${r.status === 'paused' ? `<button class="btn primary" data-hctl="resume" data-id="${r.id}">다시 시작</button>` : `<button class="btn" data-hctl="pause" data-id="${r.id}">일시정지</button>`}
-        <button class="btn" data-hctl="stop" data-id="${r.id}">여기서부터 수동으로</button><span class="quiet" style="font-size:12px">일시정지해도 지금 만드는 생성은 끝까지 받습니다 · 단계 칸을 누르면 그 화면으로</span></div>`;
+        <button class="btn" data-hctl="stop" data-id="${r.id}">자동 진행 취소</button><span class="quiet" style="font-size:12px">일시정지해도 지금 만드는 생성은 끝까지 받습니다 · 단계 칸을 누르면 그 화면으로</span></div>`;
     return `<section class="card" aria-label="자동 진행" style="display:flex;flex-direction:column;gap:16px">
       <div class="row" style="gap:12px"><div class="sec-t">${esc(title)}</div>${tag}<div style="margin-left:auto;font-size:13px;color:#52524E">${done ? '실제' : ''} ₩${Number(r.spent_krw || 0).toLocaleString()} / 한도 ₩${Number(r.budget_krw).toLocaleString()}${done ? ` · ${fmt(r.finished_at || r.updated_at)}` : ''}</div></div>
       ${stepTiles(st, done ? null : r, cur)}${foot}</section>`;
@@ -10873,7 +10873,7 @@ async function viewHome(main) {
   // 화별 진행: 진척(끝난 단계 수)과 지금 위치
   const epLine = e => { const st = stages[e.id]; const n = st?.done.size || 0;
     const now = st?.run ? st.runStage : [0, 1, 2, 3, 4, 5].find(i => !st?.done.has(i));
-    const lab = n === 6 ? `결과물 ${st.render?.files?.seconds ? fmtMS(st.render.files.seconds) : '✓'}` : st?.waiting ? `${AUTO_STAGES[now]} · 멈춤` : now === 3 && st?.ms.length ? `영상 ${st.ms.length - st.left.length}/${st.ms.length}` : now === 0 ? (st?.draft ? '정리본 확정 전' : '원고') : `${AUTO_STAGES[now]}${st?.run ? ' 진행 중' : ' 차례'}`;
+    const lab = n === 6 ? `결과물 ${st.render?.files?.seconds ? fmtMS(st.render.files.seconds) : '✓'}` : st?.waiting ? `${AUTO_STAGES[now]} · 멈춤` : now === 3 && st?.ms.length ? `영상 ${st.ms.length - st.left.length}/${st.ms.length}` : now === 0 ? (st?.draft ? '다듬은 대본 확정 전' : '원고') : `${AUTO_STAGES[now]}${st?.run ? ' 진행 중' : ' 차례'}`;
     const k = n === 6 ? 'ok' : st?.waiting ? 'bad' : st?.run ? 'run' : '';
     return `<a class="eprow" data-pgo="${AUTO_TAB[Math.min(now ?? 5, 5)]}" data-ep="${e.id}"><div class="r"><b>${e.number}화</b><span class="${k}">${esc(lab)}</span></div><div class="bar ${n === 6 ? 'ok' : st?.run ? '' : 'g'}"><i style="width:${Math.round(n / 6 * 100)}%"></i></div></a>`; };
   const logRun = live[0] || lastDone;
@@ -10887,7 +10887,7 @@ async function viewHome(main) {
   <div class="cols">
     <section class="card" aria-label="대표 확인 필요" style="flex:3 1 440px"><div class="sec-t" style="margin-bottom:12px">대표 확인 필요 ${todo.length}</div>
       <div style="display:flex;flex-direction:column;gap:10px">${todo.join('') || '<div class="quiet">지금 대표님이 정할 것은 없습니다.</div>'}</div>
-      <details style="margin-top:14px"><summary class="quiet" style="cursor:pointer">적용 대기함 · 정리본·제안·바이블 수정안·실패한 일</summary><div id="inbox" style="margin-top:10px"></div></details></section>
+      <details style="margin-top:14px"><summary class="quiet" style="cursor:pointer">적용 대기함 · 다듬은 대본·제안·바이블 수정안·실패한 일</summary><div id="inbox" style="margin-top:10px"></div></details></section>
     <section class="card" aria-label="화별 진행" style="flex:2 1 300px"><div class="sec-t" style="margin-bottom:12px">화별 진행</div>
       <div style="display:flex;flex-direction:column;gap:12px;max-height:420px;overflow-y:auto;padding-right:4px">${eps.map(epLine).join('') || '<span class="quiet">화가 없습니다 — 대본 탭에서 만드세요</span>'}</div>
       <div style="border-top:1px solid var(--line);padding-top:12px;margin-top:12px;display:flex;color:#52524E;font-size:13px">이번 주 비용<b style="margin-left:auto;color:var(--ink)">₩${Math.round(weekKrw).toLocaleString()}</b></div></section>
@@ -10902,7 +10902,7 @@ async function viewHome(main) {
   main.querySelectorAll('[data-hgo]').forEach(b => b.onclick = e => { e.preventDefault(); if (b.dataset.ep) S.episodeId = b.dataset.ep; go(b.dataset.hgo); });
   main.querySelectorAll('[data-pgo]').forEach(td => td.onclick = () => { S.episodeId = td.dataset.ep; go(td.dataset.pgo); });
   main.querySelectorAll('[data-hctl]').forEach(b => b.onclick = guard(async () => {
-    if (b.dataset.hctl === 'stop' && !confirm('자동 실행을 여기서 멈춥니다. 지금 만들고 있는 영상은 끝까지 받고, 그 다음부터는 각 탭에서 손으로 진행합니다.')) return;
+    if (b.dataset.hctl === 'stop' && !confirm('이 자동 진행을 취소합니다.\n지금까지 만든 것은 그대로 두고, 지금 만들고 있는 영상은 끝까지 받습니다.\n이후는 각 탭에서 손으로 하거나 홈에서 다시 자동으로 시작하세요.')) return;
     await q(S.sb.rpc('nyx_auto_control', { p_id: b.dataset.id, p_action: b.dataset.hctl }));
     if (b.dataset.hctl === 'stop') { S.mode = 'manual'; try { localStorage.setItem('nyx.mode', 'manual'); } catch (e) {} }
     go('home');
@@ -11083,7 +11083,7 @@ async function viewGuide(main) {
     ${st(1, '에이전트 켜기', '닉스맥(작업)·서버윈도우(보관)가 "온라인"이어야 일이 진행됩니다. 꺼져 있으면 홈 "대표 확인 필요"에 빨간 줄이 뜹니다.', 'agents')}
     ${st(2, '열쇠 넣기', 'Anthropic(작가실·감독)·OpenAI(인물 사진)·영상 서비스(Seedance)·ElevenLabs(목소리) 키는 대표가 직접 설정에 넣습니다. 잔액이 모자라면 그 일이 실패하고 원인이 뜹니다.', 'settings')}
     ${st(3, '대본 넣기', '대본 탭 왼쪽 아래 "+ 원고 올리기". 파일 하나에 여러 화를 넣으면 "EP.01 — 제목" 줄로 화별로 나뉩니다. 넣은 원고는 아직 초안입니다.', 'scripts')}
-    ${st(4, '대본 확정', '작가실이 장소별 씬으로 나누고 감정선을 다듬은 정리본을 만듭니다. 대본 탭 "확정 → 제작으로"를 눌러야 제작에 쓰입니다. 줄거리를 바꾸는 "흐름 변경 제안"은 그 씬 줄에서 "그대로 / 바꾸기"로 정합니다.', 'scripts')}
+    ${st(4, '대본 확정', '작가실이 장소별 씬으로 나누고 감정선을 다듬은 대본을 만듭니다. 대본 탭 "확정 → 제작으로"를 눌러야 제작에 쓰입니다. 줄거리를 바꾸는 "흐름 변경 제안"은 그 씬 줄에서 "그대로 / 바꾸기"로 정합니다.', 'scripts')}
     ${st(5, '바이블 인물 만들기', '"🧬 GPT 인물 자동생성 (코어 → 단계)". 사진 없는 인물마다 사진 1장(정면 전신·뒷모습·얼굴 3칸 시트)을 만듭니다. 원래 인물(코어)을 먼저, 그 사람의 모습 단계(A1·A2·T1…)는 코어를 참고해 순서대로 만들어 살이 찌거나 변해도 같은 사람으로 보입니다. "동일인 계보"에서 한눈에 확인합니다.', 'bible')}
     ${st(6, '생성 리스트 만들기', '감독이 씬마다 "생성"(영상 한 번, 4~25초)과 그 안의 "샷"(2~8개)을 짭니다. 확정하면 자동으로 시작되고, 제작 탭 "생성 리스트 만들기"로 다시 할 수 있습니다.', 'production')}
     ${st(7, '영상 만들기', '제작 탭 "승인 대기 n개 생성"(전체) 또는 생성마다 "생성 ₩…". 누르기 전에는 돈이 나가지 않습니다. Seedance 2.5가 바이블 시트·소품·장소 사진과 승인된 목소리를 참고해 만듭니다.', 'production')}
@@ -11111,7 +11111,7 @@ async function viewGuide(main) {
     <h4>2. 진행 중 (홈 맨 위 상자)</h4>
     <p>여섯 칸이 단계입니다: <span class="pill good">초록=끝</span> <span class="pill accent">파랑 테두리=지금</span> <span class="pill bad">빨강=대표 확인 대기</span> · 흐린 칸=이번 범위 밖. 칸을 누르면 그 탭으로 갑니다. 오른쪽 위는 쓴 돈 / 한도. 홈은 15초마다 저절로 새로 고칩니다. 아래 "진행 기록"에 단계가 끝날 때마다 한 줄씩 남습니다.</p>
     <p>단계마다 에이전트가 하는 일(45초마다 다음 할 일 확인):</p>
-    <ol><li><b>대본</b> — 흐름 변경 제안이 있으면 멈춤. 정리본이 있으면 확정. 없으면 작가실 정리를 맡기고 끝나면 확정.</li>
+    <ol><li><b>대본</b> — 흐름 변경 제안이 있으면 멈춤. 다듬은 대본이 있으면 확정. 없으면 작가실 다듬기를 맡기고 끝나면 확정.</li>
       <li><b>바이블 소재</b> — 이 화 대본에 나오는 인물 중 사진이 없는 사람만 GPT 시트로 만듦(코어 먼저 → 단계 순서). 두 번 못 만들면 멈춤.</li>
       <li><b>프롬프트</b> — 생성 리스트가 없는 씬만 감독이 설계. 두 번 못 하면 멈춤.</li>
       <li><b>영상</b> — 승인 대기 생성을 예산 안에서 만듦. 하나가 실패하면 감독이 그 생성만 한 번 자동 보완해 다시 만듦. 또 실패하면 그 생성만 멈춤 표시(나머지는 계속).</li>
@@ -11131,8 +11131,8 @@ async function viewGuide(main) {
     <p>오른쪽 위를 "단계별 수동"으로 두고 아래 순서대로 누릅니다. 각 탭 맨 위에 "다음 할 일"이 나오니 그 버튼만 따라가도 됩니다.</p>
     <ol class="gsteps">
       ${st(1, '원고 넣기', '대본 탭 왼쪽 "+ 원고 올리기"(여러 화 한꺼번에) 또는 화를 고르고 아래 "원고 넣기 · 확정 대기 초안 · …" 안에서 붙여 넣기.', 'scripts')}
-      ${st(2, '작가실 정리', '대본 탭 "씬 n" 줄의 "작가실 정리 다시"(또는 제작 탭 "작가실 정리 실행"). 몇 분 뒤 "작가실 정리본" 칸에 정리본이 생깁니다.', 'scripts')}
-      ${st(3, '흐름 제안 정하기', '노란 씬 줄의 "그대로 / 바꾸기 → 작가실 반영". 바꾸기는 다음 작가실 정리에 반영됩니다.', 'scripts')}
+      ${st(2, '작가실 다듬기', '대본 탭 "씬 n" 줄의 "작가실이 다시 다듬기"(또는 제작 탭 "작가실이 다듬기"). 몇 분 뒤 "작가실이 다듬은 대본" 칸에 다듬은 대본이 생깁니다.', 'scripts')}
+      ${st(3, '흐름 제안 정하기', '노란 씬 줄의 "그대로 / 바꾸기 → 작가실 반영". 바꾸기는 다음 작가실 다듬기에 반영됩니다.', 'scripts')}
       ${st(4, '확정', '"확정 → 제작으로". 확정하면 감독이 생성 리스트를 짜기 시작하고 제작 탭으로 넘어갑니다.', 'scripts')}
       ${st(5, '인물 사진', '바이블 "🧬 GPT 인물 자동생성 (코어 → 단계)". 동일인 계보에서 같은 사람으로 보이는지 확인, 아니면 그 카드에서 한 줄 보완 후 다시.', 'bible')}
       ${st(6, '생성 리스트 확인', '제작 탭 왼쪽에서 화 → 가운데 생성을 눌러 오른쪽에서 참고 자료·샷 표·영문 프롬프트·체크포인트 확인. 고칠 것은 "✏ 보완".', 'production')}
@@ -11145,10 +11145,10 @@ async function viewGuide(main) {
 
   ${sec('tabs', '탭별 자세히', `
     <h4>홈</h4><ul><li><b>자동 진행 상자</b> — 진행 중·멈춤·방금 끝난 자동 실행. 없으면 "다음 차례" 화의 여섯 칸.</li>
-      <li><b>대표 확인 필요</b> — 자동 실행이 멈춘 이유, 화별 흐름 변경 제안, 꺼진 에이전트. 아래 "적용 대기함"에 정리본·제안·바이블 수정안·실패한 일.</li>
+      <li><b>대표 확인 필요</b> — 자동 실행이 멈춘 이유, 화별 흐름 변경 제안, 꺼진 에이전트. 아래 "적용 대기함"에 다듬은 대본·제안·바이블 수정안·실패한 일.</li>
       <li><b>화별 진행</b> — 화마다 막대(끝난 단계 수)와 지금 위치. 누르면 그 단계 탭으로. 아래는 이번 주 비용.</li><li><b>진행 기록</b> — 마지막 자동 실행의 단계별 기록.</li></ul>
-    <h4>1 대본</h4><ul><li>왼쪽: 시리즈와 화 목록(원고·정리본·확정·제안 표시), "+ 원고 올리기", "+ 화 추가".</li>
-      <li>위 세 칸: 원고 / 작가실 정리본(제안 수) / 확정본(초록 테두리 = 제작 기준, 이 대본으로 설계된 생성 수).</li>
+    <h4>1 대본</h4><ul><li>왼쪽: 시리즈와 화 목록(원고·다듬은 대본·확정·제안 표시), "+ 원고 올리기", "+ 화 추가".</li>
+      <li>위 세 칸: 원고 / 작가실이 다듬은 대본(제안 수) / 확정본(초록 테두리 = 제작 기준, 이 대본으로 설계된 생성 수).</li>
       <li>씬 목록: 장소·등장·시간, 씬마다 생성 상태(설계 전·생성 x/n·완료). 제안이 있는 씬은 노란 줄과 버튼.</li>
       <li>아래 접힌 칸: 원고 넣기, 확정 대기 초안, 버전 기록·비교, 연출 메모(필수는 감독이 반드시 반영), 이 화 지우기.</li></ul>
     <h4>2 바이블</h4><ul><li><b>동일인 계보</b> — 코어(파란 테두리) → 단계 순서. 누르면 그 카드로.</li>
@@ -11172,7 +11172,7 @@ async function viewGuide(main) {
       <li>비용 · 설정 · AI 직원 · 기록 · 사용법: 위 작은 메뉴.</li></ul>`)}
 
   ${sec('time', '걸리는 시간과 비용', `<table class="gtab"><tr><th>단계</th><th>시간(대략)</th><th>비용(대략)</th></tr>
-    <tr><td>작가실 정리</td><td>몇 분</td><td>수백 원(Claude)</td></tr>
+    <tr><td>작가실 다듬기</td><td>몇 분</td><td>수백 원(Claude)</td></tr>
     <tr><td>인물 시트</td><td>한 사람 1~2분</td><td>한 장 수백 원(GPT Image)</td></tr>
     <tr><td>생성 리스트(감독)</td><td>한 화 약 10분(씬마다 1분 안팎)</td><td>한 화 약 ₩2,500(Claude)</td></tr>
     <tr><td>영상</td><td>생성 하나 몇 분 · 여러 개 동시</td><td>생성마다 예상 비용 표시 · 1화 12개 실제 ₩55,928</td></tr>
@@ -11199,7 +11199,7 @@ async function viewGuide(main) {
     <dt>코어</dt><dd>살이 찌거나 모습이 바뀌어도 같은 사람으로 보이게 하는 기준 인물 사진.</dd>
     <dt>테이크</dt><dd>같은 생성을 다시 만든 결과물 하나하나. 채택된 테이크가 타임라인에 들어갑니다.</dd>
     <dt>결과물(미리보기) / 완성본</dt><dd>지금 타임라인을 작은 화질로 확인용 / 원본 화질로 내보낸 최종본(대사·음악·자막 파일 따로).</dd>
-    <dt>정리본 / 확정본</dt><dd>작가실이 다듬은 초안 / 대표가 확정해 제작 기준이 된 대본.</dd></dl>`)}
+    <dt>다듬은 대본 / 확정본</dt><dd>작가실이 다듬은 초안 / 대표가 확정해 제작 기준이 된 대본.</dd></dl>`)}
   </div>`;
   main.querySelectorAll('[data-ggo]').forEach(a => a.onclick = e => { e.preventDefault(); go(a.dataset.ggo); });
   main.querySelectorAll('[data-gtoc]').forEach(a => a.onclick = e => { e.preventDefault(); const d = document.getElementById('g-' + a.dataset.gtoc); if (d) { d.open = true; d.scrollIntoView({ behavior: 'smooth', block: 'start' }); } });
@@ -11226,7 +11226,7 @@ async function viewScripts(main) {
       <div class="lab">시리즈</div>
       <div class="row" style="gap:4px;flex-wrap:nowrap"><select id="ser" aria-label="시리즈" style="flex:1">${series.map(s => `<option value="${esc(s.id)}" ${s.id === S.seriesId ? 'selected' : ''}>${esc(s.title)} ▾</option>`).join('')}</select><button class="btn small" id="addSer" title="새 시리즈">+</button></div>
       ${episodes.map(e => { const v = latest.find(l => l.episode_id === e.id); const d = drafts.some(x => x.episode_id === e.id && freshDraft(x, v)); const pr = props.some(x => x.episode_id === e.id && x.kind !== 'pacing'), pc = props.some(x => x.episode_id === e.id && x.kind === 'pacing');
-        return `<button class="epi ${e.id === S.episodeId ? 'on' : ''}" data-ep="${esc(e.id)}" style="padding-left:12px">${e.number}화<small>${pr ? pill('제안', 'warn') : pc ? pill('늘어짐', 'accent') : d ? pill('정리본', 'accent') : v ? pill('확정', 'good') : pill('원고', '')}</small></button>`; }).join('') || '<p class="quiet" style="padding:0 12px">아직 화가 없습니다</p>'}
+        return `<button class="epi ${e.id === S.episodeId ? 'on' : ''}" data-ep="${esc(e.id)}" style="padding-left:12px">${e.number}화<small>${pr ? pill('제안', 'warn') : pc ? pill('늘어짐', 'accent') : d ? pill('다듬은 대본', 'accent') : v ? pill('확정', 'good') : pill('원고', '')}</small></button>`; }).join('') || '<p class="quiet" style="padding:0 12px">아직 화가 없습니다</p>'}
       <button class="btn" id="bulk" style="margin:12px 4px 0">+ 원고 올리기</button>
       <button class="btn small" id="addEp" style="margin:6px 4px 0">+ 화 추가</button>
     </aside>
@@ -11416,12 +11416,14 @@ async function viewEpisode(pane, ep) {
   const cur = confirmed.find(v => v.status === 'confirmed') || confirmed[0];
   const drafts = versions.filter(v => v.status === 'draft' && freshDraft(v, confirmed.find(x => x.status === 'confirmed')));
   const first = versions.at(-1);
+  // 올린 원고만 있고 작가실이 다듬은 대본은 아직 없음(원고가 '확정 대기'로 보여 헷갈리던 것)
+  const rawOnly = !!drafts[0] && drafts[0].id === first?.id, hasWr = versions.some(v => v.id !== first?.id);
   const [props, gcuts] = await Promise.all([
     q(S.sb.from('story_proposals').select('id,scene_no,kind,proposed_text,reason,current_text,status,auto_applied,created_at').eq('episode_id', ep.id)
       .or('status.eq.proposed,and(kind.eq.pacing,auto_applied.eq.true)').order('created_at', { ascending: false })).catch(() => []),
     q(S.sb.from('production_cuts').select('scene_no,best_take_id,status,method:staging->>method').eq('episode_id', ep.id).neq('status', 'cancelled')).catch(() => []),
   ]);
-  // 확정 대기 정리본이 있으면 그것을(지금 확정할 대본), 없으면 확정본을 씬으로 보여 준다
+  // 확정 대기 다듬은 대본이 있으면 그것을(지금 확정할 대본), 없으면 확정본을 씬으로 보여 준다
   const paceAll = props.filter(p => p.kind === 'pacing');
   const pace = paceAll.filter(p => p.status === 'proposed');
   const paceAuto = paceAll.filter(p => p.auto_applied && Date.now() - new Date(p.created_at) < 14 * 864e5);
@@ -11439,11 +11441,11 @@ async function viewEpisode(pane, ep) {
     `<select id="epStatus" aria-label="화 상태" style="width:auto;background:var(--panel)">${Object.entries(EP_STATUS).map(([k, l]) => `<option value="${k}" ${k === ep.status ? 'selected' : ''}>${l}</option>`).join('')}</select>`)}
   <div class="steps3" style="display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px;margin-bottom:16px">
     <div class="card" style="padding:16px 18px;margin:0"><div class="quiet" style="font-size:12px">원고</div><div style="font-weight:700;margin-top:4px">${first ? `대표 원고 · ${new Date(first.created_at).toLocaleDateString('ko-KR', { month: 'numeric', day: 'numeric' })}` : '아직 없음'}</div><div class="quiet" style="font-size:12px;margin-top:6px">${firstNos.length ? `S#${firstNos[0]}~${firstNos.at(-1)} · 씬 ${firstNos.length}` : first ? '씬 구분 전' : '원고를 넣으세요'}</div></div>
-    <div class="card" style="padding:16px 18px;margin:0"><div class="quiet" style="font-size:12px">작가실 정리본</div><div style="font-weight:700;margin-top:4px">${drafts.length ? `확정 대기 ${drafts.length}개` : cur ? `v${cur.version_no} · ${esc((cur.change_summary || '감정선·씬 정리').slice(0, 24))}` : '아직 없음'}</div><div class="quiet" style="font-size:12px;margin-top:6px">${props.length ? `<span style="color:var(--warn)">흐름 변경 제안 ${props.length}</span>` : '흐름 변경 제안 없음'}${pace.length ? ` · <span style="color:var(--accent-ink)">늘어짐 주의 ${pace.length}</span>` : paceAuto.length ? ` · 늘어짐 자동 반영 ${paceAuto.length}` : ''}</div></div>
+    <div class="card" style="padding:16px 18px;margin:0"><div class="quiet" style="font-size:12px">작가실이 다듬은 대본</div><div style="font-weight:700;margin-top:4px">${rawOnly ? '아직 없음' : drafts.length ? `확정 대기 ${drafts.length}개` : cur ? `v${cur.version_no} · ${esc((cur.change_summary || '감정선·씬 정리').slice(0, 24))}` : '아직 없음'}</div><div class="quiet" style="font-size:12px;margin-top:6px">${rawOnly ? '원고를 그대로 확정하거나 작가실에 다듬기를 맡기세요' : ''}${rawOnly ? '' : props.length ? `<span style="color:var(--warn)">흐름 변경 제안 ${props.length}</span>` : '흐름 변경 제안 없음'}${pace.length ? ` · <span style="color:var(--accent-ink)">늘어짐 주의 ${pace.length}</span>` : paceAuto.length ? ` · 늘어짐 자동 반영 ${paceAuto.length}` : ''}</div></div>
     <div class="card" style="padding:16px 18px;margin:0;${cur ? 'border:2px solid #10B981' : ''}"><div style="font-size:12px;color:${cur ? 'var(--good)' : 'var(--quiet)'}">확정본 (제작 기준)</div><div style="font-weight:700;margin-top:4px">${cur ? `v${cur.version_no} 확정 · ${cur.confirmed_at ? new Date(cur.confirmed_at).toLocaleDateString('ko-KR', { month: 'numeric', day: 'numeric' }) : ''}` : '확정 전'}</div><div style="font-size:12px;color:${cur ? 'var(--good)' : 'var(--quiet)'};margin-top:6px">${nGen ? `생성 ${nGen}개가 이 대본으로 설계됨` : cur ? '아직 생성 리스트 없음' : '확정해야 제작에 쓰입니다'}</div></div>
   </div>
   ${scNos.length ? `<section class="card" aria-label="씬" style="padding:8px 0">
-    <div class="row" style="padding:12px 24px"><b style="font-size:16px">씬 ${scNos.length}</b><span class="quiet" style="font-size:12px">${drafts[0] ? '확정 대기 정리본 기준' : cur ? `확정본 v${cur.version_no} 기준` : '원고 기준'}</span><div class="row" style="margin-left:auto;gap:8px"><button class="btn" id="scWr">작가실 정리 다시</button>${drafts.length ? `<button class="btn dark" id="scConf">확정 → 제작으로</button>` : cur ? `<button class="btn dark" id="scGo">제작으로</button>` : ''}</div></div>
+    <div class="row" style="padding:12px 24px"><b style="font-size:16px">씬 ${scNos.length}</b><span class="quiet" style="font-size:12px">${rawOnly ? '원고 기준(확정 전)' : drafts[0] ? '작가실이 다듬은 대본 기준(확정 전)' : cur ? `확정본 v${cur.version_no} 기준` : '원고 기준'}</span><div class="row" style="margin-left:auto;gap:8px"><button class="btn" id="scWr" title="AI 작가실이 원고를 장소별 씬으로 나누고 말투·감정선·늘어짐을 한 번 손봅니다(대사는 그대로, Claude 수백 원). 다듬은 대본은 확정 전까지 제작에 쓰이지 않습니다">✎ ${hasWr ? '작가실이 다시 다듬기' : '작가실이 다듬기'}</button>${drafts.length ? `<button class="btn dark" id="scConf" title="${rawOnly ? '올린 원고를 손대지 않고 그대로 제작 기준으로 확정합니다' : '작가실이 다듬은 대본을 제작 기준으로 확정합니다'}">✓ ${rawOnly ? '원고 그대로 확정 → 제작' : '다듬은 대본 확정 → 제작'}</button>` : cur ? `<button class="btn dark" id="scGo">제작으로</button>` : ''}</div></div>
     ${scNos.map(n => { const i = scn[n], ps = props.filter(p => +p.scene_no === n), pa = pace.filter(p => +p.scene_no === n), pd = paceAuto.filter(p => +p.scene_no === n);
       return `<div style="display:flex;gap:14px;align-items:flex-start;padding:12px 24px;border-top:1px solid var(--line);flex-wrap:wrap;${ps.length ? 'background:var(--warn-soft)' : pa.length ? 'background:var(--accent-soft)' : ''}"><b style="width:44px;font-size:13px">S#${n}</b>
         <div style="flex:1;min-width:200px;font-size:13px"><b>${esc(i.place || '')}</b>${i.cast ? ` · ${esc(i.cast)}` : ''}${i.time ? ` · ${esc(i.time)}` : ''}
@@ -11509,13 +11511,13 @@ async function viewEpisode(pane, ep) {
     toast(`v${no}로 확정했습니다`); S.versionId = b.dataset.confirm; go('scripts');
   }));
   pane.querySelectorAll('[data-view]').forEach(el => el.onclick = guard(() => showVersion(el.dataset.view)));
-  // 씬 줄의 제안: 그대로(반려) / 바꾸기(승인 → 작가실이 반영한 정리본 → 확정하면 제작에서 '이 씬만 다시 설계')
+  // 씬 줄의 제안: 그대로(반려) / 바꾸기(승인 → 작가실이 반영한 다듬은 대본 → 확정하면 제작에서 '이 씬만 다시 설계')
   pane.querySelectorAll('[data-spok],[data-spno]').forEach(b => b.onclick = guard(async () => {
     const ok = !!b.dataset.spok, id = b.dataset.spok || b.dataset.spno;
     await q(S.sb.from('story_proposals').update({ status: ok ? 'approved' : 'rejected', decided_at: new Date().toISOString() }).eq('id', id));
-    toast(ok ? '승인했습니다 — 작가실이 반영한 정리본을 만들면 확정 후 제작에서 그 씬만 다시 설계합니다' : '그대로 두기로 했습니다'); go('scripts');
+    toast(ok ? '승인했습니다 — 작가실이 반영한 다듬은 대본을 만들면 확정 후 제작에서 그 씬만 다시 설계합니다' : '그대로 두기로 했습니다'); go('scripts');
   }));
-  // 늘어짐 주의: 반영 = 그 씬을 고친 안으로 바꾼 정리본을 바로 저장(작가실을 다시 돌리지 않음) / 그대로 = 원래대로
+  // 늘어짐 주의: 반영 = 그 씬을 고친 안으로 바꾼 다듬은 대본을 바로 저장(작가실을 다시 돌리지 않음) / 그대로 = 원래대로
   pane.querySelectorAll('[data-pcok],[data-pcno]').forEach(b => b.onclick = guard(async () => {
     const ok = !!b.dataset.pcok, p = pace.find(x => x.id === (b.dataset.pcok || b.dataset.pcno));
     if (ok) {
@@ -11526,13 +11528,13 @@ async function viewEpisode(pane, ep) {
       await q(S.sb.from('script_versions').insert({ episode_id: ep.id, content: next, note: `늘어짐 주의 S#${p.scene_no} 반영` }));
     }
     await q(S.sb.from('story_proposals').update({ status: ok ? 'applied' : 'rejected', decided_at: new Date().toISOString() }).eq('id', p.id));
-    toast(ok ? `S#${p.scene_no} 반영했습니다 — 정리본에 바로 들어갔습니다` : '그대로 두었습니다'); go('scripts');
+    toast(ok ? `S#${p.scene_no} 반영했습니다 — 다듬은 대본에 바로 들어갔습니다` : '그대로 두었습니다'); go('scripts');
   }));
   { const b = $('#scWr'); if (b) b.onclick = guard(async () => {
     if (!confirm('작가실이 이 화를 다시 정리합니다(승인한 흐름 변경 포함). Claude 비용 수백 원.')) return;
     await q(S.sb.from('pipeline_tasks').insert({ kind: 'writers_room', episode_id: ep.id, payload: {} })); toast('작가실에 맡겼습니다'); }); }
   { const b = $('#scConf'); if (b) b.onclick = guard(async () => {
-    if (!confirm((pace.length ? `늘어짐 주의 ${pace.length}건(${pace.map(p => 'S#' + p.scene_no).join(', ')})을 아직 정하지 않았습니다. 그대로 확정할까요?\n\n` : '') + '가장 최근 정리본을 확정하고 제작으로 갑니다. 확정하면 감독이 생성 리스트를 설계합니다.')) return;
+    if (!confirm((pace.length ? `늘어짐 주의 ${pace.length}건(${pace.map(p => 'S#' + p.scene_no).join(', ')})을 아직 정하지 않았습니다. 그대로 확정할까요?\n\n` : '') + (rawOnly ? '올린 원고를 그대로 확정하고 제작으로 갑니다.' : '작가실이 다듬은 대본(가장 최근)을 확정하고 제작으로 갑니다.') + ' 확정하면 감독이 생성 리스트를 설계합니다.')) return;
     const no = await q(S.sb.rpc('confirm_script_version', { p_id: drafts[0].id, p_note: null }));
     toast(`v${no}로 확정했습니다`); S.episodeId = ep.id; go('production'); }); }
   { const b = $('#scGo'); if (b) b.onclick = () => { S.episodeId = ep.id; go('production'); }; }
@@ -11563,15 +11565,15 @@ async function renderSerRules(sid) {
       <span class="quiet" style="font-size:12px">작가실이 넘치면 덜고 비면 채우고, 감독은 생성 길이 합을 여기에 맞춥니다(${fmtMS(r.target_seconds || 120)})</span></div>
     <label style="margin:0">말투 규칙 <span class="quiet">(이 시리즈만 · 비우면 말투 규칙 없음)</span></label>
     <textarea id="srRules" rows="7" placeholder="예: 말에 장난기가 있고, 높낮이가 분명하게. 감동적인 말은 내레이션으로">${esc(r.speech_rules || '')}</textarea>
-    <div class="row" style="gap:8px"><button class="btn dark" id="srSave">저장</button><span class="quiet" style="font-size:12px">다음 작가실 정리·감독 설계부터 적용됩니다</span></div>
-    <details><summary class="quiet" style="cursor:pointer">20화 흐름 노트 ${r.arc_at ? '· ' + fmt(r.arc_at) : '· 아직 없음(다음 작가실 정리 때 전체 대본을 읽고 만듭니다)'}</summary>
+    <div class="row" style="gap:8px"><button class="btn dark" id="srSave">저장</button><span class="quiet" style="font-size:12px">다음 작가실 다듬기·감독 설계부터 적용됩니다</span></div>
+    <details><summary class="quiet" style="cursor:pointer">20화 흐름 노트 ${r.arc_at ? '· ' + fmt(r.arc_at) : '· 아직 없음(다음 작가실 다듬기 때 전체 대본을 읽고 만듭니다)'}</summary>
       ${r.arc_summary ? `<pre class="doc" style="white-space:pre-wrap;font-size:12.5px;max-height:420px;margin-top:8px">${esc(r.arc_summary)}</pre><button class="btn small" id="srArc">다시 읽게 하기</button>` : ''}</details></div>`;
   $('#srSave').onclick = guard(async () => {
     await q(S.sb.from('series').update({ target_seconds: Math.max(30, parseInt($('#srSec').value, 10) || 120), speech_rules: $('#srRules').value.trim() || null }).eq('id', sid));
-    toast('저장했습니다 — 다음 작가실 정리·감독 설계부터 적용됩니다'); renderSerRules(sid);
+    toast('저장했습니다 — 다음 작가실 다듬기·감독 설계부터 적용됩니다'); renderSerRules(sid);
   });
   const a = $('#srArc'); if (a) a.onclick = guard(async () => {
-    if (!confirm('20화 흐름 노트를 지우고, 다음 작가실 정리 때 전체 대본을 다시 읽게 합니다(Claude 비용 수천 원).')) return;
+    if (!confirm('20화 흐름 노트를 지우고, 다음 작가실 다듬기 때 전체 대본을 다시 읽게 합니다(Claude 비용 수천 원).')) return;
     await q(S.sb.from('series').update({ arc_summary: null, arc_at: null }).eq('id', sid)); renderSerRules(sid);
   });
 }
@@ -11582,7 +11584,7 @@ async function renderProposals(ep) {
   const open = list.filter(p => p.status === 'proposed');
   box.innerHTML = `<div class="card" style="border-color:${open.length ? 'var(--warn)' : 'var(--line)'}">
     <b>작가실 흐름 변경 제안${open.length ? ` · 승인 대기 ${open.length}건` : ''}</b>
-    <p class="quiet" style="margin:4px 0 8px">작가실은 흐름을 직접 바꾸지 않습니다. 승인하면 작가실이 반영한 새 정리본을 만들고, 반려하면 다시 올리지 않습니다.</p>
+    <p class="quiet" style="margin:4px 0 8px">작가실은 흐름을 직접 바꾸지 않습니다. 승인하면 작가실이 반영한 새 다듬은 대본을 만들고, 반려하면 다시 올리지 않습니다.</p>
     ${list.map(p => `<div style="border-top:1px solid var(--line);padding:10px 0">
       <div class="row">${pill(PKIND[p.kind] || p.kind)}${p.scene_no ? `<b>S#${p.scene_no}</b>` : ''}${pill(PST[p.status][0], PST[p.status][1])}<span class="quiet">${fmt(p.created_at)}</span></div>
       ${p.current_text ? `<div class="quiet" style="margin-top:6px">지금: ${esc(p.current_text)}</div>` : ''}
@@ -11595,7 +11597,7 @@ async function renderProposals(ep) {
   const decide = (id, status) => guard(async () => {
     const note = box.querySelector(`[data-pnote="${id}"]`)?.value.trim() || null;
     await q(S.sb.from('story_proposals').update({ status, owner_note: note, decided_at: new Date().toISOString() }).eq('id', id));
-    toast(status === 'approved' ? '승인했습니다. 작가실이 반영한 정리본을 올립니다' : '반려했습니다'); renderProposals(ep);
+    toast(status === 'approved' ? '승인했습니다. 작가실이 반영한 다듬은 대본을 올립니다' : '반려했습니다'); renderProposals(ep);
   });
   box.querySelectorAll('[data-pok]').forEach(b => b.onclick = decide(b.dataset.pok, 'approved'));
   box.querySelectorAll('[data-pno]').forEach(b => b.onclick = decide(b.dataset.pno, 'rejected'));
@@ -11694,7 +11696,7 @@ function lineDiff(a, b) {
   return out;
 }
 // ===== 원고 대비 바뀐 내용(12/8 대표 요청) — 대본 탭 =====
-// 기존 원고(처음 넣은 대표 원고) → 작가실 정리본(빨강) → 편집실·타임라인에서 더 바뀐 것(파랑) → 최종본(색 없음)
+// 기존 원고(처음 넣은 대표 원고) → 작가실이 다듬은 대본(빨강) → 편집실·타임라인에서 더 바뀐 것(파랑) → 최종본(색 없음)
 const CV_LABELS = new Set(['캐릭터', '구도/무빙', '위치·시선', '행동', '손·소품', '감정·톤', '대사/음향', '연속성', '얼굴 처리', '감정 메모', '감정 곡선', '무빙', '구도', '위치', '등장', '화면 글자', '[화면 글자', '[위치']);
 const cvNorm = s => String(s || '').replace(/\([^)]*\)/g, '').replace(/[\s.,!?…~'"“”‘’·\-—–:;()\[\]]/g, '').toLowerCase();
 function cvSim(a, b) {   // 두 문장이 얼마나 비슷한가(글자 두 개씩 묶어 겹치는 비율, 0~1)
@@ -11729,7 +11731,7 @@ function cvInline(a, b, cls) {
   if (!d) return `<span class="${cls}">${esc(b)}</span>`;
   return d.map(x => x.op === ' ' ? esc(B[x.j]) : x.op === '-' ? (A[x.i].trim() ? `<del class="${cls}">${esc(A[x.i])}</del>` : '') : `<ins class="${cls}">${esc(B[x.j])}</ins>`).join('');
 }
-// 원고 → 작가실 정리본: 줄 단위로 비교하고, 같은 자리의 지운 줄·새 줄은 비슷하면 '고친 줄'로 묶는다
+// 원고 → 작가실이 다듬은 대본: 줄 단위로 비교하고, 같은 자리의 지운 줄·새 줄은 비슷하면 '고친 줄'로 묶는다
 function cvWriters(orig, wr) {
   const A = orig.split(/\r?\n/).map(s => s.trim()), B = wr.split(/\r?\n/).map(s => s.trim());
   const d = cvLcs(A, B);
@@ -11746,7 +11748,7 @@ function cvWriters(orig, wr) {
   }
   return { rows, B };
 }
-// 작가실 정리본 → 타임라인(편집실): 씬별로 대본 대사와 타임라인 자막·내레이션을 맞춰 본다
+// 작가실이 다듬은 대본 → 타임라인(편집실): 씬별로 대본 대사와 타임라인 자막·내레이션을 맞춰 본다
 function cvEditing(B, tl, cuts) {
   const sceneOfClip = Object.fromEntries((tl.clips || []).map(c => [c.id, cuts.find(x => x.id === c.cut_id)?.scene_no]));
   const dlg = []; let sc = 0;   // 대본 대사 {scene, j(줄), k(줄 안 순서), who, text}
@@ -11801,7 +11803,7 @@ function cvSceneTail(n, ed) {   // 씬 끝에 편집실에서 더한 말·손본
     v.notes.forEach(t => out.push(`<div class="cv-l cv-b">[편집] ${esc(t)}</div>`)); }
   return out.join('');
 }
-// 최종본: 작가실 정리본에 편집실에서 바뀐 말을 넣은 깔끔한 글
+// 최종본: 작가실이 다듬은 대본에 편집실에서 바뀐 말을 넣은 깔끔한 글
 function cvFinalText(B, ed) {
   const out = []; let sc = null;
   const flush = n => { const v = ed?.byScene[n]; if (v) v.added.forEach(t => out.push(`대사/음향: ${t.who || '자막'}: ${t.text}`)); };
@@ -11821,7 +11823,7 @@ function cvFinalText(B, ed) {
 }
 async function renderChanges(box, ep, origV, wrV) {
   if (!box) return;
-  if (!origV || !wrV) { box.innerHTML = `<div class="row"><b style="font-size:16px">원고 대비 바뀐 내용</b></div><p class="quiet">원고와 작가실 정리본이 있어야 비교할 수 있습니다.</p>`; return; }
+  if (!origV || !wrV) { box.innerHTML = `<div class="row"><b style="font-size:16px">원고 대비 바뀐 내용</b></div><p class="quiet">원고와 작가실이 다듬은 대본이 있어야 비교할 수 있습니다.</p>`; return; }
   box.innerHTML = `<div class="row"><b style="font-size:16px">원고 대비 바뀐 내용</b><span class="quiet" style="font-size:12px">불러오는 중…</span></div>`;
   const [orig, wr, proj, cuts] = await Promise.all([scriptTextOf(origV.id), scriptTextOf(wrV.id),
     q(S.sb.from('edit_projects').select('timeline,rev,updated_at').eq('episode_id', ep.id).maybeSingle()).catch(() => null),
@@ -11833,7 +11835,7 @@ async function renderChanges(box, ep, origV, wrV) {
   const nR = W.rows.filter(r => r.t !== 'same').length;
   const tabs = [['all', '전체 보기'], ['wr', `작가실 수정본${nR ? ' · ' + nR : ''}`], ['ed', `편집실 수정본${ed?.count ? ' · ' + ed.count : ''}`], ['final', '최종본']];
   S.cvTab = S.cvTab || 'all';
-  const wrLabel = wrV.version_no ? `정리본 v${wrV.version_no}` : '확정 대기 정리본';
+  const wrLabel = wrV.version_no ? `다듬은 대본 v${wrV.version_no}` : '확정 대기 다듬은 대본';
   const draw = () => {
     const t = S.cvTab, only = $('#cvOnly')?.checked;
     let body = '';
@@ -11850,7 +11852,7 @@ async function renderChanges(box, ep, origV, wrV) {
       });
       if (blue && sc != null) html.push(cvSceneTail(sc, ed));
       if (blue && ed.music.length) html.push(`<div class="cv-l cv-b">[편집] 음악: ${ed.music.map(esc).join(', ')}</div>`);
-      body = same && t === 'wr' ? '<p class="quiet">아직 작가실 정리본이 원고와 같습니다(작가실 정리 전).</p>' : `<div class="cv-doc">${html.join('')}</div>`;
+      body = same && t === 'wr' ? '<p class="quiet">아직 작가실이 다듬은 대본이 원고와 같습니다(작가실 다듬기 전).</p>' : `<div class="cv-doc">${html.join('')}</div>`;
     } else if (t === 'ed') {
       if (!ed) body = '<p class="quiet">아직 타임라인이 없습니다. 편집 탭에서 영상을 가져오면 여기에 편집실에서 바뀐 내용이 나옵니다.</p>';
       else {
@@ -11864,7 +11866,7 @@ async function renderChanges(box, ep, origV, wrV) {
             ...v.notes.map(x => `<div class="cv-l cv-b">${esc(x)}</div>`)];
           return items.length ? `<div class="cv-sc"><b>${n ? 'S#' + n : '씬 미상'}</b>${items.join('')}</div>` : ''; }).join('');
         body = html || ed.music.length ? `<div class="cv-doc">${html}${ed.music.length ? `<div class="cv-sc"><b>이 화 전체</b><div class="cv-l cv-b">음악: ${ed.music.map(esc).join(', ')}</div></div>` : ''}</div>`
-          : '<p class="quiet">타임라인이 작가실 정리본과 같습니다(편집실에서 바뀐 대사·자막·내레이션 없음).</p>';
+          : '<p class="quiet">타임라인이 작가실이 다듬은 대본과 같습니다(편집실에서 바뀐 대사·자막·내레이션 없음).</p>';
       }
     } else {
       body = `<div class="row" style="margin-bottom:8px"><span class="quiet" style="font-size:12px">${wrLabel}${ed ? ' + 편집실 반영' : ''}</span><button class="btn small" id="cvCopy" style="margin-left:auto">복사</button></div><pre class="cv-doc cv-final">${esc(cvFinalText(W.B, ed))}</pre>`;
@@ -12552,7 +12554,7 @@ function applyHelp(list) {
     </ul></div>`;
 }
 
-// 바이블 → 대본 반영: 고른 항목을 고른 화의 대본 표기(등장·화자·지문)에 반영 → 작가실 정리본(대사 그대로) → 대본 탭에서 확정
+// 바이블 → 대본 반영: 고른 항목을 고른 화의 대본 표기(등장·화자·지문)에 반영 → 작가실이 다듬은 대본(대사 그대로) → 대본 탭에서 확정
 function bibleToScript(entries, episodes) {
   const items = entries.filter(e => e.category !== 'glossary' && e.category !== 'music').sort((a, b) => (a.category === 'character' ? 0 : 1) - (b.category === 'character' ? 0 : 1) || new Date(b.created_at) - new Date(a.created_at));
   const recent = Date.now() - 3 * 86400000;
@@ -12561,7 +12563,7 @@ function bibleToScript(entries, episodes) {
   box.innerHTML = `<div class="zoomin ppop" style="width:min(720px,94vw)">
     <div class="row pphead"><b>📜 바이블을 대본에 반영</b><button class="btn small" id="zClose" style="margin-left:auto">닫기</button></div>
     <div class="ppbody" style="margin-top:8px">
-      <p class="quiet" style="font-size:12.5px;margin:0 0 8px">작가실이 고른 항목을 대본의 <b>등장 인물·대사 화자 이름·지문</b>에 바이블 이름대로 반영합니다. 같은 사람의 다른 모습(예: 예뻐진 린)은 대본상 그 모습이 된 씬부터 씁니다. <b>대사 글자는 바뀌지 않으며</b>, 대사가 바뀐 씬은 반영하지 않습니다. 결과는 대본 탭에 정리본으로 올라오고, 비교해 보신 뒤 확정하면 됩니다.</p>
+      <p class="quiet" style="font-size:12.5px;margin:0 0 8px">작가실이 고른 항목을 대본의 <b>등장 인물·대사 화자 이름·지문</b>에 바이블 이름대로 반영합니다. 같은 사람의 다른 모습(예: 예뻐진 린)은 대본상 그 모습이 된 씬부터 씁니다. <b>대사 글자는 바뀌지 않으며</b>, 대사가 바뀐 씬은 반영하지 않습니다. 결과는 대본 탭에 다듬은 대본으로 올라오고, 비교해 보신 뒤 확정하면 됩니다.</p>
       <b style="font-size:13px">반영할 항목</b> <span class="quiet" style="font-size:12px">(최근 3일 안에 넣은 항목이 먼저 골라져 있습니다)</span>
       <div class="bsl">${items.map(e => `<label><input type="checkbox" data-bsn="${esc(e.name)}" ${new Date(e.created_at) > recent || e.same_as ? 'checked' : ''}> ${esc(e.name)} <span class="quiet">${esc(BIBLE_CAT[e.category] || e.category)}${e.same_as ? ' · 동일인' : ''}</span></label>`).join('')}</div>
       <b style="font-size:13px">반영할 화</b>
@@ -12580,7 +12582,7 @@ function bibleToScript(entries, episodes) {
     if (!names.length) return toast('반영할 항목을 고르세요'); if (!eps.length) return toast('반영할 화를 고르세요');
     const note = box.querySelector('#bsNote').value.trim() || null;
     await q(S.sb.from('pipeline_tasks').insert(eps.map(id => ({ kind: 'writers_room', episode_id: id, payload: { mode: 'bible_sync', names, note } }))));
-    close(); toast(`작가실이 ${eps.length}개 화 대본에 ${names.join(', ')}을(를) 반영합니다. 끝나면 대본 탭에 정리본이 올라옵니다`);
+    close(); toast(`작가실이 ${eps.length}개 화 대본에 ${names.join(', ')}을(를) 반영합니다. 끝나면 대본 탭에 다듬은 대본이 올라옵니다`);
   });
 }
 async function viewBible(main) {
@@ -13771,7 +13773,7 @@ async function renderInbox() {
     <div class="row"><h3 style="margin:0">적용 대기함 ${items.length}건</h3>
       ${[['all', `전체 ${items.length}`], ...Object.entries(INBOX_SRC).map(([k, [l]]) => [k, `${l} ${cnt(k)}`])].map(([k, l]) =>
         `<button class="btn small ${S.inboxF === k ? 'primary' : ''}" data-ibf="${k}">${l}</button>`).join('')}</div>
-    <p class="quiet" style="margin:6px 0">직원 지침 수정안, 작가실 정리본·흐름 변경 제안, 바이블 수정안처럼 대표가 적용해야 움직이는 것들입니다. 체크하고 한 번에 적용·반려하세요. 내용을 자세히 보려면 '보기'.
+    <p class="quiet" style="margin:6px 0">직원 지침 수정안, 작가실이 다듬은 대본·흐름 변경 제안, 바이블 수정안처럼 대표가 적용해야 움직이는 것들입니다. 체크하고 한 번에 적용·반려하세요. 내용을 자세히 보려면 '보기'.
       <b>실패</b>는 AI 작업이 실패한 것으로, 원인이 함께 적혀 있습니다. 적용 = <b>다시 시도</b>, 반려 = <b>목록에서 지우기</b>.</p>
     ${shown.length ? `<div class="row" style="margin:6px 0"><label class="ed-chk" style="margin:0"><input type="checkbox" id="ibAll"> 모두 선택</label>
       <button class="btn small primary" id="ibApply" disabled>선택 적용</button><button class="btn small danger" id="ibReject" disabled>선택 반려</button><span class="quiet" id="ibSel"></span></div>
@@ -13943,7 +13945,7 @@ async function directiveDetail(id) {
       <td>${esc(e.actor)}<br><span class="quiet">${esc(e.devices?.name || '')}</span></td><td>${esc(human(e.summary))}</td></tr>`).join('')}</table>` : '<p class="quiet">기록이 없습니다.</p>'}`;
 }
 const JOB_NAME = {
-  bible_extract: '대본에서 필요 항목 찾기', photo_describe: '코디네이터: 사진 보고 묘사·프롬프트', bible_place: '넣을 화·씬 추천',photo_design: '사진 디자인', photo_set: '얼굴 학습·기준 사진', prep_cut: '컷 준비(사진·목소리)', assemble: '편집본 조립', edit_command: '말로 편집', voice_cast: '시리즈 목소리 설계', voice_design: '목소리 후보 만들기', voice_save: '목소리 저장', writers_room: '작가실 정리', director: '감독 컷 설계', generate: '영상 생성 (Seedance)', store: '집 PC 보관', video_review: '영상 감수',
+  bible_extract: '대본에서 필요 항목 찾기', photo_describe: '코디네이터: 사진 보고 묘사·프롬프트', bible_place: '넣을 화·씬 추천',photo_design: '사진 디자인', photo_set: '얼굴 학습·기준 사진', prep_cut: '컷 준비(사진·목소리)', assemble: '편집본 조립', edit_command: '말로 편집', voice_cast: '시리즈 목소리 설계', voice_design: '목소리 후보 만들기', voice_save: '목소리 저장', writers_room: '작가실 다듬기', director: '감독 컷 설계', generate: '영상 생성 (Seedance)', store: '집 PC 보관', video_review: '영상 감수',
   ping: '연결 시험', summarize_script_diff: '대본 변경 요약', split_scenes: '씬 나누기', summarize_directive: '지시 읽고 담당 정하기',
   write_prompts: '프롬프트 작성 (감독)', review_prompts: '프롬프트 감수 (감정감수자)', generate_keyframe: '키프레임 생성',
   review_keyframe: '키프레임 검사 (영상감수자)', generate_video: '영상 생성', review_video: '영상 검사 (영상감수자)',
@@ -14634,8 +14636,8 @@ const CUT_STATUS = {
   designed: ['설계됨 · 승인 대기', 'accent'], approved: ['승인 · 생성 대기', 'warn'], generating: ['생성 중', 'warn'],
   reviewing: ['감수 중', 'warn'], passed: ['통과', 'good'], failed: ['불합격·실패', 'bad'], hold: ['보류', ''], cancelled: ['취소', ''],
 };
-const TASK_LABEL = { gpt_cast: 'GPT 인물 자동생성', balance_check: '잔액 조회', cut_review: '컷 감수(감정·영상)', coord_review: '코디네이터 감수', bible_prompt: '코디네이터: 영어 프롬프트', bible_suggest: '작가실 추천(스타일·음악)', api_check: '실제 연결 점검', upscale: '1080p 업그레이드', bible_extract: '대본에서 필요 항목 찾기', photo_describe: '코디네이터: 사진 보고 묘사·프롬프트', bible_place: '넣을 화·씬 추천',photo_design: '사진 디자인', photo_set: '얼굴 학습', prep_cut: '사진·목소리 준비', assemble: '편집본 조립', edit_command: '말로 편집', voice_cast: '시리즈 목소리 설계', voice_design: '목소리 후보', voice_save: '목소리 저장', writers_room: '작가실 정리', director: '감독 컷 설계', generate: '영상 생성', store: '집 PC 보관', video_review: '영상 감수', bgm: '배경음악' };
-const PROD_STEPS = [['원고', '대본 탭에서 넣기'], ['작가실', '감정선 정리본'], ['컷 설계', '컷 나누기·대사 미리 듣기·장면 사진'], ['생성 승인', '대표가 컷별로'], ['영상·감수', 'Seedance + 영상감수'], ['씬 보관', '집 PC · OneDrive']];
+const TASK_LABEL = { gpt_cast: 'GPT 인물 자동생성', balance_check: '잔액 조회', cut_review: '컷 감수(감정·영상)', coord_review: '코디네이터 감수', bible_prompt: '코디네이터: 영어 프롬프트', bible_suggest: '작가실 추천(스타일·음악)', api_check: '실제 연결 점검', upscale: '1080p 업그레이드', bible_extract: '대본에서 필요 항목 찾기', photo_describe: '코디네이터: 사진 보고 묘사·프롬프트', bible_place: '넣을 화·씬 추천',photo_design: '사진 디자인', photo_set: '얼굴 학습', prep_cut: '사진·목소리 준비', assemble: '편집본 조립', edit_command: '말로 편집', voice_cast: '시리즈 목소리 설계', voice_design: '목소리 후보', voice_save: '목소리 저장', writers_room: '작가실 다듬기', director: '감독 컷 설계', generate: '영상 생성', store: '집 PC 보관', video_review: '영상 감수', bgm: '배경음악' };
+const PROD_STEPS = [['원고', '대본 탭에서 넣기'], ['작가실', '감정선 다듬은 대본'], ['컷 설계', '컷 나누기·대사 미리 듣기·장면 사진'], ['생성 승인', '대표가 컷별로'], ['영상·감수', 'Seedance + 영상감수'], ['씬 보관', '집 PC · OneDrive']];
 const usdKrw = (usd, rate) => usd == null ? '-' : won(usd * (rate || 1340));
 
 
@@ -14797,11 +14799,11 @@ function explainFail(kind, err) {
   if (/묘사와 대본 모두에서/.test(e)) return R('묘사도 짧고 대본에도 이 항목의 생김새가 거의 없어 영어 프롬프트를 만들지 못했습니다(세 번 시도).', '바이블에서 그 항목 묘사를 한글로 자세히 적어 주세요. ' + (e.match(/\(담을 것:[^)]*\)/) || [''])[0], ['bible', 'retry']);
   if (/묘사|프롬프트/.test(e)) return R('바이블 묘사를 영어 프롬프트로 옮기지 못했습니다(예전 방식에서 난 실패).', '다시 시도하면 새 방식으로 돕니다: 한 번 더 시도 → 그래도 안 되면 대본에서 그 항목이 나오는 부분을 읽고 채움. 대표님이 직접 쓴 묘사면 빠진 것을 알려 드립니다.', ['retry', 'bible']);
   if (/씬 구분이 없어|S#0/.test(e)) return R('대본에 씬 구분이 없어 화 전체가 씬 하나로 읽혔습니다. 감독은 한 번에 화 전체를 컷으로 설계할 수 없고, 작가실도 화 전체를 대사 그대로 나누지 못해 실패했습니다(글 내용의 문제가 아니라 씬 표시 형식 문제).',
-    '대본 탭에서 씬마다 "00:12–00:48 | 장소" 줄이 있는지 확인하세요(지금은 이 형식도 씬으로 알아봅니다). 그다음 "감독: 컷 설계"를 다시 누르세요. 씬 줄이 아예 없으면 "작가실 정리 실행"으로 씬 머리를 붙인 정리본을 받으세요.', ['scripts', 'production']);
+    '대본 탭에서 씬마다 "00:12–00:48 | 장소" 줄이 있는지 확인하세요(지금은 이 형식도 씬으로 알아봅니다). 그다음 "감독: 컷 설계"를 다시 누르세요. 씬 줄이 아예 없으면 "작가실이 다듬기"로 씬 머리를 붙인 다듬은 대본을 받으세요.', ['scripts', 'production']);
   if (/긴 씬을 나누지 못했/.test(e)) { const k = (e.match(/대사 보존 (\d+)%/) || [])[1];
     return R(`작가실이 감독 요청대로 긴 씬을 나누다가 대사가 바뀌거나 빠져서(대사 보존 ${k || '?'}%, 기준 95%) 저장하지 않았습니다. 대사를 지키려는 안전장치가 막은 것입니다.`,
       '작가실에 다시 요청하면서 "어디서 나눌지"를 적어 주세요(예: "린이 문을 닫는 장면에서 나눠 줘"). 또는 대본 탭에서 그 씬 중간에 "00:30–00:48 | 장소" 줄을 직접 넣고 확정하세요.', ['writers', 'scripts']); }
-  if (/확정된 대본이 없/.test(e)) return R('이 화에 확정된 대본이 없어 감독이 읽을 대본이 없습니다.', '대본 탭에서 정리본(또는 원고)을 확정한 뒤 다시 시도하세요. 또는 "작가실 정리 실행"을 누르면 정리 → 확정 → 컷 설계까지 이어집니다.', ['scripts', 'retry']);
+  if (/확정된 대본이 없/.test(e)) return R('이 화에 확정된 대본이 없어 감독이 읽을 대본이 없습니다.', '대본 탭에서 다듬은 대본(또는 원고)을 확정한 뒤 다시 시도하세요. 또는 "작가실이 다듬기"을 누르면 정리 → 확정 → 컷 설계까지 이어집니다.', ['scripts', 'retry']);
   if (/읽을 원고가 없/.test(e)) return R('이 화에 원고가 없습니다.', '대본 탭에서 원고를 넣으세요.', ['scripts']);
   if (/nsfw|safety|policy|moderation|content.?filter|inappropriate|prohibited|sensitive/i.test(e)) return /사진|photo|Soul|인물/i.test(kind + e)
     ? R('Higgsfield가 사진 내용을 안전 규정 위반으로 판단해 거절했습니다(키 문제 아님).', '묘사에 신체 노출·성적인 표현(예: 가슴골)이 있으면 Higgsfield가 거절합니다. 고쳐쓰기에서 "글래머러스한 체형"처럼 완곡하게 바꾸거나 그 문장을 빼고 다시 만드세요.', ['bible', 'retry'])
@@ -14850,7 +14852,7 @@ function failWhere(t) {
   const what = t.kind === 'director' && t.cut_id ? (pl.mode === 'ko' ? '한글 프롬프트 만들기' : pl.mode === 'from_ko' ? '한글 프롬프트 → 영어 반영' : pl.script_range ? '대본 범위 조정' : '프롬프트 수정(대표 지시 반영)')
     : t.kind === 'director' ? (pl.scenes?.length ? `컷 설계 (S#${pl.scenes.join(', S#')})` : '컷 설계(화 전체)')
     : t.kind === 'generate' ? '영상 만들기' : t.kind === 'prep_cut' ? '장면 준비' : t.kind === 'cut_review' ? (pl.mode === 'script' ? '대본 감수' : pl.mode === 'flow' ? '흐름 감수' : '컷 감수')
-    : t.kind === 'writers_room' ? '작가실 정리' : (TASK_LABEL[t.kind] || t.kind);
+    : t.kind === 'writers_room' ? '작가실 다듬기' : (TASK_LABEL[t.kind] || t.kind);
   const sc = c?.scene_no ?? t.scene_no;
   const where = c ? `S#${c.scene_no} C${c.cut_no}${c.summary ? ' — ' + c.summary.slice(0, 40) : ''}` : sc ? `S#${sc} (씬 전체)` : `${t.episode_id ? '이 화 전체' : '시리즈'}`;
   return { what, where, cut: c };
@@ -14935,7 +14937,7 @@ async function renderBoard() {
   });
 }
 
-// 제작할 화 고르기: 전체 또는 원하는 화만 골라 작가실 정리(→ 확정 → 컷 설계) 또는 컷 설계를 시작
+// 제작할 화 고르기: 전체 또는 원하는 화만 골라 작가실 다듬기(→ 확정 → 컷 설계) 또는 컷 설계를 시작
 async function renderPicker(episodes) {
   const box = $('#prodPick'); if (!box || !episodes.length) return;
   const held = episodes.filter(e => e.status === 'on_hold'); const all = episodes; episodes = episodes.filter(e => e.status !== 'on_hold');
@@ -14992,9 +14994,9 @@ async function renderPicker(episodes) {
       <b>${e.number}화</b> <span class="quiet">${esc((e.title || '').slice(0, 14))}</span>
       <div class="quiet" style="font-size:12px">${s.busy.length ? `<span style="color:var(--warn)">진행 중: ${esc([...new Set(s.busy)].join(', '))}</span>` : s.cuts ? `컷 ${s.cuts} · 통과 ${s.passed}` : s.conf ? '대본 확정 · 컷 전' : s.raw ? '원고만' : '대본 없음'}</div></label>`; }).join('')}</div>
     ${held.length ? `<div class="row quiet" style="margin-top:6px">보류한 화: ${held.map(e => `<span>${e.number}화${e.hold_note ? ` (${esc(e.hold_note)})` : ''} <a href="#" data-pkun="${esc(e.id)}">꺼내기</a></span>`).join(' · ')}</div>` : ''}
-    <div class="row" style="margin-top:8px"><button class="btn primary small" id="pkWr">선택한 화: 작가실 정리부터</button>
+    <div class="row" style="margin-top:8px"><button class="btn primary small" id="pkWr">선택한 화: 작가실 다듬기부터</button>
       <button class="btn small" id="pkDir">선택한 화: 감독 컷 설계만(확정본 있는 화)</button><span class="quiet" id="pkN"></span></div>
-    <p class="quiet" style="margin:4px 0 0">작가실 정리부터: 정리본 → (자동 확정이 켜져 있으면) 확정 → 컷 설계까지 이어집니다. 이미 진행 중인 화는 건너뜁니다. 영상 생성은 여전히 컷마다 대표 승인으로만.</p></div>`;
+    <p class="quiet" style="margin:4px 0 0">작가실 다듬기부터: 다듬은 대본 → (자동 확정이 켜져 있으면) 확정 → 컷 설계까지 이어집니다. 이미 진행 중인 화는 건너뜁니다. 영상 생성은 여전히 컷마다 대표 승인으로만.</p></div>`;
   const sel = () => episodes.filter(e => S.pick[e.id]);
   const upd = () => { $('#pkN').textContent = sel().length ? `${sel().length}개 화 선택` : ''; };
   box.querySelectorAll('[data-pk]').forEach(c => c.onchange = () => { S.pick[c.dataset.pk] = c.checked; c.closest('.pk').classList.toggle('on', c.checked); upd(); });
@@ -15027,7 +15029,7 @@ async function renderPicker(episodes) {
       if (kind === 'director' && !s.conf) { skip.push(`${e.number}화(확정본 없음)`); continue; }
       go2.push(e); }
     if (!go2.length) return toast('시작할 수 있는 화가 없습니다: ' + skip.join(', '));
-    if (!confirm(`${go2.map(e => e.number + '화').join(', ')}에 ${kind === 'writers_room' ? '작가실 정리' : '감독 컷 설계'}를 맡깁니다(Claude 비용, 화당 수백 원).${skip.length ? `\n건너뜀: ${skip.join(', ')}` : ''}`)) return;
+    if (!confirm(`${go2.map(e => e.number + '화').join(', ')}에 ${kind === 'writers_room' ? '작가실 다듬기' : '감독 컷 설계'}를 맡깁니다(Claude 비용, 화당 수백 원).${skip.length ? `\n건너뜀: ${skip.join(', ')}` : ''}`)) return;
     const conf = kind === 'director' ? await q(S.sb.from('script_versions').select('id,episode_id,version_no').in('episode_id', go2.map(e => e.id)).eq('status', 'confirmed').order('version_no', { ascending: false })) : [];
     await q(S.sb.from('pipeline_tasks').insert(go2.map(e => ({ kind, episode_id: e.id, payload: kind === 'director' ? { script_version_id: conf.find(v => v.episode_id === e.id)?.id } : {} }))));
     toast(`${go2.length}개 화를 맡겼습니다. 위 제작 현황에서 진행을 볼 수 있습니다`); S.boardOpen = true; renderBoard(); renderPicker(all);
@@ -15200,11 +15202,11 @@ async function renderProduction(ep, quietRefresh = false) {
     const at = new Date(srTask.payload?.applied_at || srFixWr?.created_at || 0).getTime();
     const chain = tasks.filter(t => ['writers_room', 'director'].includes(t.kind) && new Date(t.created_at).getTime() >= at - 2000);
     const wr = chain.find(t => t.id === srTask.payload?.applied) || srFixWr || chain.find(t => t.kind === 'writers_room');
-    if (chain.some(t => ['queued', 'running'].includes(t.status))) return { st: 'run', msg: chain.some(t => t.kind === 'director' && ['queued', 'running'].includes(t.status)) ? '감독이 컷을 다시 설계하는 중' : '작가실이 고친 정리본을 만드는 중' };
+    if (chain.some(t => ['queued', 'running'].includes(t.status))) return { st: 'run', msg: chain.some(t => t.kind === 'director' && ['queued', 'running'].includes(t.status)) ? '감독이 컷을 다시 설계하는 중' : '작가실이 고친 다듬은 대본을 만드는 중' };
     if (wr && wr.status === 'failed') return { st: 'fail', msg: wr.error || '반영 실패' };
     if (wr && wr.status === 'done' && /확정 대기/.test(wr.result || '') && !(confirmed && new Date(confirmed.created_at) > new Date(wr.created_at))) {
       const dr = versions.filter(v => v.status === 'draft' && new Date(v.created_at) >= new Date(wr.created_at)).sort((a, b) => new Date(b.created_at) - new Date(a.created_at))[0];
-      return { st: 'wait', draft: dr?.id, msg: '고친 정리본이 확정을 기다립니다' + (props.length ? ` · 작가실의 흐름 변경 제안 ${props.length}건은 정리본에 들어가지 않고 따로 결정 대기` : '') };
+      return { st: 'wait', draft: dr?.id, msg: '고친 다듬은 대본이 확정을 기다립니다' + (props.length ? ` · 작가실의 흐름 변경 제안 ${props.length}건은 다듬은 대본에 들어가지 않고 따로 결정 대기` : '') };
     }
     return { st: 'done', msg: (wr?.result || '').slice(0, 120) };
   })() : null;
@@ -15213,7 +15215,7 @@ async function renderProduction(ep, quietRefresh = false) {
   const srFresh = srRes && srTask.finished_at && new Date(srTask.finished_at).getTime() >= lastCut - 60e3;
   const afterBtn = (id, m, label) => btn(id, `${label}${madeCuts.length ? ` (${madeCuts.filter(c => c.reviews?.['after_' + m]).length}/${madeCuts.length})` : ''}`, madeCuts.length > 0, false);
   const B = {
-    wr: p => btn('pWr', versions.length ? '작가실 정리 실행' : '작가실 정리(원고 필요)', versions.length, p),
+    wr: p => btn('pWr', versions.length ? '작가실이 다듬기' : '작가실이 다듬기(원고 필요)', versions.length, p),
     scr: p => btn('pScr', srBusy ? '대본 감수 중…' : '대본 감수', versions.length > 1 && !srBusy, p),
     avid: () => afterBtn('pAVid', 'video', '영상 감수'), avoi: () => afterBtn('pAVoi', 'voice', '음성 감수'), aemo: () => afterBtn('pAEmo', 'emotion', '감정 감수'),
     prep: p => { const n = toReview.filter(c => ['none', 'failed', 'fix'].includes(c.prep_status)).length;
@@ -15224,13 +15226,13 @@ async function renderProduction(ep, quietRefresh = false) {
   };
   // 다음 할 일: 지금 단계에서 대표가 눌러야 할 것 하나만 크게
   const next = !versions.length ? { t: '대본 탭에서 원고 넣기', d: `${ep.number}화 원고가 아직 없습니다`, go: 'scripts' }
-    : busyKinds.has('writers_room') ? { t: '작가실이 정리하는 중', d: '끝나면 대본 탭에서 정리본을 확인·확정합니다' }
-    : !confirmed && drafts.length ? { t: '대본 탭에서 정리본 확정', d: `정리본 ${drafts.length}개가 확정을 기다립니다${props.length ? ` · 흐름 변경 제안 ${props.length}건` : ''}`, go: 'scripts' }
-    : !confirmed ? { t: '작가실 정리 실행', d: '원고를 장소별 씬으로 나누고 감정선을 다듬습니다 → 확정하면 컷 설계까지 이어집니다(Claude 비용, 수백 원)', k: 'wr' }
+    : busyKinds.has('writers_room') ? { t: '작가실이 정리하는 중', d: '끝나면 대본 탭에서 다듬은 대본을 확인·확정합니다' }
+    : !confirmed && drafts.length ? { t: '대본 탭에서 다듬은 대본 확정', d: `다듬은 대본 ${drafts.length}개가 확정을 기다립니다${props.length ? ` · 흐름 변경 제안 ${props.length}건` : ''}`, go: 'scripts' }
+    : !confirmed ? { t: '작가실이 다듬기', d: '원고를 장소별 씬으로 나누고 감정선을 다듬습니다 → 확정하면 컷 설계까지 이어집니다(Claude 비용, 수백 원)', k: 'wr' }
     : busyKinds.has('director') ? { t: `감독이 ${ep.number}화 컷을 설계하는 중`, d: '끝나면 아래 씬 순서에 컷이 채워집니다' }
     : !cuts.length ? { t: `${ep.number}화 컷 설계`, d: '감독이 씬마다 4~15초 컷으로 나누고 감정감수자가 감수합니다(Claude 비용, 수백 원)', k: 'dir' }
-    // 작가실 정리 → 확정 → 컷 설계(자동)까지 넘어오면: 대본 감수로 빠진 것 없는지 확인 → 승인 대기 컷 전체 생성
-    : designedCost && srBusy ? { t: '대본 감수 중', d: '대본감수자가 원고·정리본·컷을 씬 순서대로 대조하고 있습니다. 끝나면 아래에 결과가 나옵니다' }
+    // 작가실 다듬기 → 확정 → 컷 설계(자동)까지 넘어오면: 대본 감수로 빠진 것 없는지 확인 → 승인 대기 컷 전체 생성
+    : designedCost && srBusy ? { t: '대본 감수 중', d: '대본감수자가 원고·다듬은 대본·컷을 씬 순서대로 대조하고 있습니다. 끝나면 아래에 결과가 나옵니다' }
     : designedCost && srAp?.st === 'done' ? { t: '대본 감수 반영 완료 → 컷 생성', d: `감수한 내용을 반영해 컷 ${toReview.length}개를 다시 설계했습니다. 됐다고 보시면 바로 생성하세요. 한 번 더 확인하려면 옆의 '대본 감수'(Claude 비용, 수백 원)`, k: 'ap' }
     : designedCost && !srFresh ? { t: '대본 감수', d: `작가실이 정리해 온 대본과 컷 ${toReview.length}개가 씬 순서대로 빠짐없는지 확인합니다(Claude 비용, 수백 원). 이상 없으면 전체 생성으로`, k: 'scr' }
     : srAp?.st === 'run' ? { t: '대본 감수 반영 중', d: srAp.msg + ' — 끝나면 아래 씬 순서가 새로 채워집니다' }
@@ -15239,7 +15241,7 @@ async function renderProduction(ep, quietRefresh = false) {
     : inProg ? { t: '영상 만드는 중', d: `${inProg}컷 생성·감수 중 · 통과 ${passed}/${cuts.length}` }
     : passed ? { t: '편집실에서 이어 붙이기', d: `통과 ${passed}/${cuts.length}컷`, k: 'ed' }
     : { t: '컷 상태 확인', d: '아래 씬에서 불합격·보류 컷을 확인하세요' };
-  // 자주 쓰는 것만 보이게: 작가실 정리 · 대본 감수 · 전체 생성 · 편집실 / 생성 후 감수. 컷 다시 설계·장면 사진 준비는 컷 설계·대본 감수 반영 때 자동이라 ⋯ 안으로
+  // 자주 쓰는 것만 보이게: 작가실 다듬기 · 대본 감수 · 전체 생성 · 편집실 / 생성 후 감수. 컷 다시 설계·장면 사진 준비는 컷 설계·대본 감수 반영 때 자동이라 ⋯ 안으로
   // 제작 탭 = 대본 흐름 확인. 영상·음성·감정 감수와 영상 보기는 편집실(흐름 감수)에서
   // 대본 감수 단계라도 바로 만들 수 있게: 같은 '다음 할 일' 상자 안에 파란 '전체 영상 생성'을 함께(감수는 건너뛰어도 됨)
   const apInNext = !!designedCost && next.k !== 'ap' && (next.k === 'scr' || srBusy || srAp?.st === 'done' || srAp?.st === 'run');
@@ -15279,11 +15281,11 @@ async function renderProduction(ep, quietRefresh = false) {
       <details class="pr"><summary style="cursor:pointer">영문 프롬프트 ${(c.prompt || '').length.toLocaleString()}자 · 복사</summary><pre class="doc" style="max-height:360px;font-size:12px;margin-top:8px">${esc(c.prompt || '')}</pre><button class="btn small" data-mscopy="${c.id}" style="margin-top:6px">복사</button></details>
       ${st.checkpoint || c.director_note ? `<div class="quiet" style="font-size:12px">체크포인트: ${esc(st.checkpoint || c.director_note)}</div>` : ''}
     </div>`; };
-  // 새 방식의 다음 할 일(생성 리스트가 아직 없을 때): 원고 → 작가실 정리 → 확정 → 생성 리스트(감독)
+  // 새 방식의 다음 할 일(생성 리스트가 아직 없을 때): 원고 → 작가실 다듬기 → 확정 → 생성 리스트(감독)
   const msNext = !versions.length ? { t: '대본 탭에서 원고 넣기', d: `${ep.number}화 원고가 아직 없습니다`, b: '<button class="btn primary" data-hgo2="scripts">대본 탭으로</button>' }
-    : busyKinds.has('writers_room') ? { t: '작가실이 정리하는 중', d: '끝나면 대본 탭에서 정리본을 확인하고 확정합니다' }
-    : !confirmed && drafts.length ? { t: '정리본 확정', d: `정리본 ${drafts.length}개가 확정을 기다립니다${props.length ? ` · 흐름 변경 제안 ${props.length}건` : ''} — 대본 탭에서 확정하면 감독이 생성 리스트를 짭니다`, b: '<button class="btn primary" data-hgo2="scripts">대본 탭으로</button>' }
-    : !confirmed ? { t: '작가실 정리', d: '원고를 장소별 씬으로 나누고 감정선을 다듬습니다(Claude 비용 수백 원) → 확정하면 생성 리스트로', b: '<button class="btn primary" data-mswr>작가실 정리 실행</button>' }
+    : busyKinds.has('writers_room') ? { t: '작가실이 정리하는 중', d: '끝나면 대본 탭에서 다듬은 대본을 확인하고 확정합니다' }
+    : !confirmed && drafts.length ? { t: '다듬은 대본 확정', d: `다듬은 대본 ${drafts.length}개가 확정을 기다립니다${props.length ? ` · 흐름 변경 제안 ${props.length}건` : ''} — 대본 탭에서 확정하면 감독이 생성 리스트를 짭니다`, b: '<button class="btn primary" data-hgo2="scripts">대본 탭으로</button>' }
+    : !confirmed ? { t: '작가실 다듬기', d: '원고를 장소별 씬으로 나누고 감정선을 다듬습니다(Claude 비용 수백 원) → 확정하면 생성 리스트로', b: '<button class="btn primary" data-mswr>작가실이 다듬기</button>' }
     : busyKinds.has('director') ? { t: `감독이 ${ep.number}화 생성 리스트를 짜는 중`, d: '씬마다 생성 1~여러 개, 생성마다 샷 2~8개 · 끝나면 여기 생성 리스트가 채워집니다' }
     : { t: '생성 리스트 만들기', d: `감독이 확정 대본 v${confirmed.version_no}로 생성 리스트·샷 리스트를 짭니다(Claude 비용, 한 화 약 ₩2,500)`, b: '<button class="btn primary" data-msredo>생성 리스트 만들기</button>' };
   const newTop = `${pageHead(`${esc(seriesTitle)} · ${ep.number}화${ep.title ? ' ' + esc(ep.title) : ''}${gens.length ? ` · 생성 ${gens.length} · ${fmtMS(gTot)}` : ''}`, '제작')}
@@ -16339,7 +16341,7 @@ function bindProduction(ep, ctx) {
   pane.querySelectorAll('[data-bgo]').forEach(a => a.onclick = e => { e.preventDefault(); S.bibleFocus = a.dataset.bgo; go('bible'); });
   const wrRun = guard(async () => {
     if (hasOpen('writers_room')) return toast('작가실이 이미 일하고 있습니다');
-    if (!confirm('작가실이 원고를 장소별 씬으로 나누고(한 씬 30초 이하), 흐름은 그대로 둔 채 감정선을 다듬은 정리본을 만듭니다.\n정리본을 확정하면 컷 설계까지 바로 이어집니다. 옆의 \'대본 감수\'로 원고와 정리본이 씬 순서대로 빠짐없이 맞는지 확인한 뒤 제작(생성)하세요.\n(Claude 비용, 한 화에 수백 원 수준)')) return;
+    if (!confirm('작가실이 원고를 장소별 씬으로 나누고(한 씬 30초 이하), 흐름은 그대로 둔 채 감정선을 다듬은 대본을 만듭니다.\n다듬은 대본을 확정하면 컷 설계까지 바로 이어집니다. 옆의 \'대본 감수\'로 원고와 다듬은 대본이 씬 순서대로 빠짐없이 맞는지 확인한 뒤 제작(생성)하세요.\n(Claude 비용, 한 화에 수백 원 수준)')) return;
     await addTask({ kind: 'writers_room', payload: {} }); toast('작가실에 맡겼습니다'); again();
   });
   { const w0 = $('#pWr'); if (w0) w0.onclick = wrRun; }
@@ -16348,7 +16350,7 @@ function bindProduction(ep, ctx) {
     const t = $(b.dataset.srgo === 'ap' ? '#pApproveAll' : '#pScr'); if (t) t.click(); else toast(b.dataset.srgo === 'ap' ? '생성할 컷이 없습니다' : '대본 감수를 지금 할 수 없습니다'); });
   const sc = $('#srConfirm'); if (sc) sc.onclick = guard(async ev => {
     ev.preventDefault(); ev.stopPropagation();
-    if (!confirm('대본 감수 내용을 반영한 정리본을 확정합니다. 확정하면 감독이 바로 컷을 다시 설계합니다(이미 생성한 컷은 그대로).')) return;
+    if (!confirm('대본 감수 내용을 반영한 다듬은 대본을 확정합니다. 확정하면 감독이 바로 컷을 다시 설계합니다(이미 생성한 컷은 그대로).')) return;
     const no = await q(S.sb.rpc('confirm_script_version', { p_id: sc.dataset.v, p_note: '대본 감수 반영' }));
     toast(`v${no}로 확정했습니다. 감독이 컷을 다시 설계합니다`); again();
   });
@@ -16365,7 +16367,7 @@ function bindProduction(ep, ctx) {
         content: `[대본감수자 → 감독 · ${i.type || ''} · 대표 적용] ${[i.now, i.fix].filter(Boolean).join(' → ')}`.slice(0, 2000) })); } catch (e) { console.warn(e); }
     }
     if (writerIss.length) {
-      if (!confirm(`대본 감수 ${issues.length}건을 그대로 적용합니다.\n작가실이 고친 정리본을 만들어 바로 확정하고, 감독이 컷을 다시 설계합니다(이미 생성한 컷은 그대로).\n(Claude 비용, 한 화에 수백 원~천 원대)`)) return;
+      if (!confirm(`대본 감수 ${issues.length}건을 그대로 적용합니다.\n작가실이 고친 다듬은 대본을 만들어 바로 확정하고, 감독이 컷을 다시 설계합니다(이미 생성한 컷은 그대로).\n(Claude 비용, 한 화에 수백 원~천 원대)`)) return;
       const wt = await addTask({ kind: 'writers_room', payload: { source_version_id: ctx.confirmed?.id, fix_issues: issues.map(i => ({ scene: i.scene, type: i.type, original: i.original, now: i.now, fix: i.fix })) } });
       await markApplied(wt?.id);
       toast('작가실이 대본 감수 내용을 반영하고 있습니다'); return again();
@@ -16378,7 +16380,7 @@ function bindProduction(ep, ctx) {
   });
   const ps = $('#pScr'); if (ps) ps.onclick = guard(async () => {
     if (ctx.tasks.some(t => t.kind === 'cut_review' && t.payload?.mode === 'script')) return toast('대본감수자가 이미 감수하고 있습니다');
-    if (!confirm('대본감수자가 대표 원고 → 작가실 정리본(→ 컷 설계)이 씬 순서대로 빠짐없이 옮겨졌는지 대조합니다.\n씬 번호·순서, 빠진 씬·대사, 장소별 씬 구분, 컷이 대사를 모두 담았는지 봅니다(Claude 비용, 수백 원).')) return;
+    if (!confirm('대본감수자가 대표 원고 → 작가실이 다듬은 대본(→ 컷 설계)이 씬 순서대로 빠짐없이 옮겨졌는지 대조합니다.\n씬 번호·순서, 빠진 씬·대사, 장소별 씬 구분, 컷이 대사를 모두 담았는지 봅니다(Claude 비용, 수백 원).')) return;
     await addTask({ kind: 'cut_review', payload: { mode: 'script' } }); toast('대본 감수를 맡겼습니다'); again();
   });
   const pp1 = $('#pPrep'); if (pp1) pp1.onclick = guard(async () => {
@@ -18858,16 +18860,16 @@ function adRunForm(c) {
 // ------------------------------------------------------------------
 const HELP = {
   home: ['홈 사용법', `<p>매일 여기서 시작합니다. 위에서부터 <b>대표가 정할 것 → 자동 실행 → 새로 시작 → 화별 진행</b> 순서입니다.</p>
-<ul><li><b>오늘 할 일</b> — 자동 실행이 멈춘 이유(흐름 제안·두 번 실패·예산)와 버튼, 적용 대기함(정리본·제안·바이블 수정안·실패한 일).</li>
+<ul><li><b>오늘 할 일</b> — 자동 실행이 멈춘 이유(흐름 제안·두 번 실패·예산)와 버튼, 적용 대기함(다듬은 대본·제안·바이블 수정안·실패한 일).</li>
 <li><b>자동 실행 중</b> 카드 — 지금 단계, 쓴 돈, 진행 기록. 일시정지 / 멈추고 수동으로.</li>
 <li><b>⚡ 완전 자동</b> — 화 고르기 → 위 줄 '부터' 카드 하나, 아래 줄 '까지' 카드 하나 → 예산 한도 → 자동으로 시작. ✓는 이미 끝난 단계.<span class="ex">예: 2화, 프롬프트부터 결과물까지, ₩80,000</span></li>
 <li><b>화별 진행</b> — 칸을 누르면 그 단계 탭으로 갑니다. '멈춤'은 빨강, '진행 중'은 파랑.</li></ul>`],
 
   guide: ['사용법', `<p>처음 익히기 10단계, 완전 자동이 움직이는 방식, 화면별 설명, 자주 묻는 것을 한 페이지에 모았습니다.</p>`],
 
-  scripts: ['대본 사용법', `<p>왼쪽에서 화를 고르면 <b>원고 · 작가실 정리본 · 확정본</b> 세 칸과 <b>씬 목록</b>이 나옵니다. 확정본(초록 테두리)이 제작 기준입니다.</p>
+  scripts: ['대본 사용법', `<p>왼쪽에서 화를 고르면 <b>원고 · 작가실이 다듬은 대본 · 확정본</b> 세 칸과 <b>씬 목록</b>이 나옵니다. 확정본(초록 테두리)이 제작 기준입니다.</p>
 <ul><li><b>+ 원고 올리기</b> — 여러 화를 한 파일로(EP.01 — 제목 줄로 나뉨). 한 화만은 아래 접힌 칸 "원고 넣기".</li>
-<li><b>작가실 정리 다시</b> — 원고를 장소별 씬으로 나누고 감정선을 다듬은 정리본을 만듭니다(Claude 수백 원).</li>
+<li><b>작가실이 다시 다듬기</b> — 원고를 장소별 씬으로 나누고 감정선을 다듬은 대본을 만듭니다(Claude 수백 원).</li>
 <li><b>흐름 변경 제안</b> — 그 씬 줄이 노랗게 표시됩니다. "그대로" 또는 "바꾸기 → 작가실 반영".</li>
 <li><b>확정 → 제작으로</b> — 확정하면 감독이 생성 리스트를 짜고 제작 탭으로 갑니다.</li>
 <li>씬 줄 오른쪽은 그 씬의 생성 상태(설계 전 · 생성 x/n · 완료).</li></ul>`],
@@ -18924,9 +18926,9 @@ const HELP = {
   directives: ['지시 사용법', `
 <h4>적용 대기함 (맨 위)</h4>
 <ul>
-<li>대표가 적용해야 움직이는 것을 한곳에 모읍니다. 출처: <b>직원</b>(지침 수정안) · <b>대본</b>(정리본·PPL 수정본 확정, 흐름 변경 제안) · <b>바이블</b>(수정안).<span class="ex">예: 직원 2 · 대본 10 · 바이블 18 = 30건</span></li>
+<li>대표가 적용해야 움직이는 것을 한곳에 모읍니다. 출처: <b>직원</b>(지침 수정안) · <b>대본</b>(다듬은 대본·PPL 수정본 확정, 흐름 변경 제안) · <b>바이블</b>(수정안).<span class="ex">예: 직원 2 · 대본 10 · 바이블 18 = 30건</span></li>
 <li>출처 버튼으로 거르고, 체크 후 <b>선택 적용 / 선택 반려</b>. '모두 선택'으로 한 번에.<span class="ex">예: 바이블만 거르기 → 모두 선택 → 선택 적용</span></li>
-<li>같은 대상에 여러 건을 함께 적용하면 가장 최근 것만 적용하고 나머지는 반려합니다.<span class="ex">예: 1화 정리본 v2·v3 둘 다 체크 → v3만 확정</span></li>
+<li>같은 대상에 여러 건을 함께 적용하면 가장 최근 것만 적용하고 나머지는 반려합니다.<span class="ex">예: 1화 다듬은 대본 v2·v3 둘 다 체크 → v3만 확정</span></li>
 <li><b>실패</b> — AI 작업(영어 프롬프트, 사진 묘사, 넣을 곳 추천, 컷 준비 등)이 실패하면 알림을 하나하나 울리지 않고 여기 <b>원인과 함께</b> 모입니다. 적용 = <b>다시 시도</b>, 반려 = <b>목록에서 지우기</b>. 같은 내용으로 실패한 영어 프롬프트는 자동으로 다시 돌지 않습니다(묘사를 고치거나 다시 시도할 때만).<span class="ex">예: "바이블 영어 프롬프트 실패 — 민지(캐릭터) · 원인: 영어 프롬프트가 너무 짧습니다 … 묘사를 보강해 주세요" → 바이블에서 묘사 보강 → 자동으로 다시 돎</span></li>
 <li>적용하다 실패한 건은 목록 위에 빨간 상자로 원인이 남고, 그 항목은 목록에 그대로 있어 다시 시도할 수 있습니다.</li>
 <li>'보기'는 해당 탭으로 이동합니다. 사진·목소리 고르기는 카드에서 해야 해서 개수만 보여 줍니다.<span class="ex">예: "사진 후보 6건 · 목소리 후보 3건 — 바이블 탭에서 고르기"</span></li>
@@ -18976,7 +18978,7 @@ const HELP = {
 <li><b>모델·도구 표</b>(제작 칸) — 분야마다 <b>지금 고정된 것</b>(왼쪽)과 <b>바꾸기</b>(오른쪽). 영상 생성·장면 사진·대사 목소리·배경음악·작가실·감독·감수자 모델을 고릅니다. Higgsfield 영상 모델은 전체 목록이 보이고, 입력 형식을 확인해 연결한 것만 고를 수 있습니다("연결 준비 중"은 회색).<span class="ex">예: 영상 Seedance 2.5 · 장면 사진 Nano Banana Pro · 대사 ElevenLabs · 배경음악 ElevenLabs Music(music_v1) · 감독 Opus 5.5</span></li>
 <li><b>영상 모델 · 대사 도구 · 배경음악 도구</b>(제작 칸) — <b>API 키가 등록된 것 중에서</b> 고릅니다(키 없는 도구는 회색). 영상 모델은 Higgsfield 안의 Seedance 2.5 / Kling 4.0.<span class="ex">예: 영상 Seedance 2.5 · 대사 Higgsfield(영상과 함께 만든 목소리) · 배경음악 ElevenLabs Music</span><span class="ex">예: 영상 Kling 4.0 · 대사 ElevenLabs(Kling은 소리가 없어 바이블 목소리로 입힘) · 배경음악 직접 올리기(Suno)</span></li>
 <li><b>실제 연결 점검</b>(제작 칸) — 진짜 호출을 한 번씩(약 100~300원) 해서 결과를 알려 줍니다. 집에서 에이전트를 켠 뒤 처음 한 번.<span class="ex">예: "OK 장면 사진 모델 경로: Seedream 5.0 Pro (bytedance/seedream/v5.0/pro)"</span></li>
-<li><b>작가실</b> — 정리본 자동 확정. PPL 수정본은 켜져 있어도 항상 대표 확정.<span class="ex">예: 켬 → 정리본이 오면 바로 감독까지</span></li>
+<li><b>작가실</b> — 다듬은 대본 자동 확정. PPL 수정본은 켜져 있어도 항상 대표 확정.<span class="ex">예: 켬 → 다듬은 대본이 오면 바로 감독까지</span></li>
 <li><b>배포</b> — 묶음 크기·알림 수·시간.<span class="ex">예: 3화 묶음 · 알림 1번 · 18:00</span></li>
 <li><b>광고</b> — 월 한도. 0원이면 돈 드는 제안 없음.<span class="ex">예: 월 30만 원</span></li>
 <li><b>다국어</b> — 언어별 등급.<span class="ex">예: 영어 자막 · 일본어 더빙</span></li>
@@ -19051,12 +19053,12 @@ async function viewSettings(main) {
       const row = await q(S.sb.from('app_settings').select('value').eq('key', 'writers_room_auto_confirm').maybeSingle());
       const on = row?.value === true;
       box.innerHTML = `<b>작가실</b>
-        <p class="quiet" style="margin:4px 0 8px">원고를 올리면 작가실이 흐름은 그대로 두고 감정선과 감정 연결 장치만 다듬어 정리본을 만듭니다. 흐름을 바꾸는 것은 제안으로만 올라옵니다(대본 탭에서 승인).</p>
+        <p class="quiet" style="margin:4px 0 8px">원고를 올리면 작가실이 흐름은 그대로 두고 감정선과 감정 연결 장치만 다듬은 대본을 만듭니다. 흐름을 바꾸는 것은 제안으로만 올라옵니다(대본 탭에서 승인).</p>
         <label style="display:flex;gap:8px;align-items:center;color:var(--ink)"><input type="checkbox" id="wrAuto" style="width:auto" ${on ? 'checked' : ''}>
-          정리본 자동 확정: 흐름 제안이 없는 정리본은 바로 확정하고 변경 요약만 알림으로 받기</label>`;
+          다듬은 대본 자동 확정: 흐름 제안이 없는 다듬은 대본은 바로 확정하고 변경 요약만 알림으로 받기</label>`;
       $('#wrAuto').onchange = guard(async e => {
         await q(S.sb.from('app_settings').upsert({ key: 'writers_room_auto_confirm', value: e.target.checked, updated_at: new Date().toISOString() }));
-        toast(e.target.checked ? '정리본을 자동으로 확정합니다' : '정리본을 확정하기 전에 직접 확인합니다');
+        toast(e.target.checked ? '다듬은 대본을 자동으로 확정합니다' : '다듬은 대본을 확정하기 전에 직접 확인합니다');
       });
     } catch (e) { box.innerHTML = `<b>작가실</b><div class="msg err">${esc(errText(e))}</div>`; }
   })();

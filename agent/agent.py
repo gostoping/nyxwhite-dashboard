@@ -10,7 +10,7 @@ Supabase(중앙 기록 창고)만 바라보고 일합니다.
   새 버전이 시작에 계속 실패하면 이전 버전으로 되돌립니다.
 표준 라이브러리만 씁니다. 설정은 같은 폴더의 config.json(설치할 때 자동 생성)에 있습니다.
 """
-VERSION = "1.61.6"
+VERSION = "1.61.7"
 
 import base64
 import glob
@@ -2551,7 +2551,7 @@ def t_director(t):
     longs = long_scenes(all_sc)
     if longs == [0]:
         raise RuntimeError(f"{epno}화 확정 대본에 씬 구분이 없어 화 전체가 씬 하나로 읽혔습니다. "
-                           "이렇게 하세요: 대본 탭에서 씬마다 '00:12–00:48 | 장소' 줄을 넣고 확정하거나, '작가실 정리 실행'으로 씬을 나눈 정리본을 받아 확정하세요.")
+                           "이렇게 하세요: 대본 탭에서 씬마다 '00:12–00:48 | 장소' 줄을 넣고 확정하거나, '작가실이 다듬기'로 씬을 나눈 대본을 받아 확정하세요.")
     if longs and not p.get("prepped") and not want_set:
         rpc("agent_add_task", p_token=TOKEN, p={"kind": "writers_room", "episode_id": ep, "payload": {
             "mode": "split_scenes", "prep": True, "scenes": longs, "source_version_id": script["id"],
@@ -2721,7 +2721,7 @@ JSON 최상위에 "end_state"도 함께 준다: 이 씬들이 끝났을 때 주�
     asked = []
     if 0 in other_nos:   # 씬 구분이 아예 없는 대본(설계 전 점검을 지나친 경우)
         raise RuntimeError(f"{epno}화 확정 대본에 씬 구분이 없어 화 전체가 씬 하나로 읽혔습니다(감독이 한 번에 설계할 수 없는 길이). "
-                           "이렇게 하세요: 대본 탭에서 씬마다 '00:12–00:48 | 장소' 줄을 넣고 확정하거나, '작가실 정리 실행'으로 씬을 나눈 정리본을 받아 확정하세요.")
+                           "이렇게 하세요: 대본 탭에서 씬마다 '00:12–00:48 | 장소' 줄을 넣고 확정하거나, '작가실이 다듬기'로 씬을 나눈 대본을 받아 확정하세요.")
     if other_nos and not p.get("retry_scenes"):
         rpc("agent_add_task", p_token=TOKEN, p={"kind": "director", "episode_id": ep,
             "payload": {"script_version_id": script["id"], "scenes": other_nos, "retry_scenes": True, "prepped": True}})
@@ -7371,7 +7371,7 @@ def auto_s0_script(run, ep, st, es, ctx):
         return True, f"{ep['number']}화 정리본 v{no} 확정(말투·늘어짐 주의 반영)"
     if (st.get("confirmed_no") or 0) > es.get("wr_conf", 0):
         return True, f"{ep['number']}화 대본 v{st['confirmed_no']} 확정"
-    return False, auto_wait("fail", f"{ep['number']}화 작가실 정리가 끝났는데 정리본이 없습니다 — 대본 탭에서 확인해 주세요")
+    return False, auto_wait("fail", f"{ep['number']}화 작가실 다듬기가 끝났는데 다듬은 대본이 없습니다 — 대본 탭에서 확인해 주세요")
 
 
 def auto_s1_bible(run, ep, st, es, ctx):
@@ -7786,7 +7786,7 @@ def script_review(t):
     conf = next((v for v in reversed(vers) if v.get("status") == "confirmed"), None)
     draft = conf or next((v for v in reversed(vers) if v is not orig and v.get("status") in ("draft", "proposed", "review")), None)
     if not orig or not draft or orig is draft:
-        raise RuntimeError("대본 감수할 정리본이 없습니다. 먼저 '작가실 정리 실행'으로 정리본을 만들어 주세요")
+        raise RuntimeError("대본 감수할 정리본이 없습니다. 먼저 대본 탭 '작가실이 다듬기'로 다듬은 대본을 만들어 주세요")
     # ① 기계 점검: 씬 번호가 1부터 빠짐·겹침 없이 이어지는가
     nos = [n for n, _, _ in split_scenes(draft["content"]) if n]
     mech = []
