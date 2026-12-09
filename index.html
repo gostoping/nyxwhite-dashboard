@@ -11943,6 +11943,29 @@ async function startGptCast(silent = false) {
   if (!meta.some(m => m.name === 'openai_api_key')) { alert('OpenAI API 키가 없습니다. 설정 → API 키에서 먼저 넣어 주세요'); return false; }
   const open = await q(S.sb.from('pipeline_tasks').select('id').eq('kind', 'gpt_cast').in('status', ['queued', 'running']).limit(1)).catch(() => []);
   if (open.length) { if (!silent) toast('이미 인물 자동생성이 진행 중입니다'); return true; }
+  if (!silent) {
+    // 만들 인물이 없으면 바로 '완료'로 끝나 버리므로 먼저 이유를 알려 준다(새 시리즈: 바이블이 비어 있음 / 인물이 적용 대기 중)
+    const chars = await q(S.sb.from('bible_entries').select('id,name,photo_source,bible_versions(status,image_paths)')
+      .eq('series_id', S.seriesId).eq('category', 'character')).catch(() => []);
+    const act = c => (c.bible_versions || []).find(v => v.status === 'active');
+    const todo = chars.filter(c => act(c) && !(act(c).image_paths || []).length && (c.photo_source || 'auto') !== 'upload');
+    const pend = chars.filter(c => !act(c) && (c.bible_versions || []).some(v => v.status === 'proposed'));
+    if (!todo.length) {
+      if (!chars.length) {
+        const ok = await askChoice('바이블에 인물이 아직 없습니다',
+          '새 시리즈는 먼저 작가실이 대본에서 필요한 인물·장소·소품을 찾아 바이블에 올려야 합니다.\n찾은 인물을 적용한 뒤 GPT 인물 자동생성을 다시 눌러 주세요. (Claude 화당 수백 원)',
+          [{ label: '대본에서 인물·장소·소품 찾기', desc: '작가실에 맡기기', value: true, primary: true }]);
+        if (ok) {
+          const busy = await q(S.sb.from('pipeline_tasks').select('id').eq('kind', 'bible_extract').eq('series_id', S.seriesId).in('status', ['queued', 'running']).limit(1)).catch(() => []);
+          if (!busy.length) await q(S.sb.from('pipeline_tasks').insert({ kind: 'bible_extract', series_id: S.seriesId, payload: { series_id: S.seriesId } }));
+          toast(busy.length ? '작가실이 이미 대본에서 찾는 중입니다' : '작가실에 맡겼습니다. 찾은 인물을 적용한 뒤 다시 눌러 주세요');
+        }
+      } else if (pend.length) {
+        alert(`인물 ${pend.length}명(${pend.slice(0, 6).map(c => c.name).join(', ')}${pend.length > 6 ? ' 외' : ''})이 아직 적용 대기 중입니다.\n바이블에서 수정안을 적용하면 GPT 인물 자동생성으로 사진을 만들 수 있습니다.`);
+      } else toast('사진을 만들 인물이 없습니다(모두 사진이 있거나 직접 올릴 예정)');
+      return false;
+    }
+  }
   const gen = (await q(S.sb.from('app_settings').select('value').eq('key', 'generation').maybeSingle()).catch(() => null))?.value || {};
   if (gen.char_photo_model !== 'gpt') await q(S.sb.from('app_settings').upsert({ key: 'generation', value: { ...gen, char_photo_model: 'gpt' } }));
   await q(S.sb.from('pipeline_tasks').insert({ kind: 'gpt_cast', series_id: S.seriesId, payload: { series_id: S.seriesId, since: new Date().toISOString() } }));
