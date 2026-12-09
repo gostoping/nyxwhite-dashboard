@@ -10,7 +10,7 @@ Supabase(중앙 기록 창고)만 바라보고 일합니다.
   새 버전이 시작에 계속 실패하면 이전 버전으로 되돌립니다.
 표준 라이브러리만 씁니다. 설정은 같은 폴더의 config.json(설치할 때 자동 생성)에 있습니다.
 """
-VERSION = "1.61.4"
+VERSION = "1.61.5"
 
 import base64
 import glob
@@ -5782,6 +5782,8 @@ def t_bible_extract(t):
                          if e.get("category") == "style" and (e.get("description") or "").strip())[:12000]
     eps = [e for e in ov.get("episodes") or [] if (e.get("text") or "").strip()]
     if not eps:
+        if p.get("then_cast"):
+            notify("인물을 찾을 대본이 없습니다", "대본 탭에서 1화 대본을 먼저 넣은 뒤 GPT 인물 자동생성을 다시 눌러 주세요", "warning")
         return "읽을 대본이 없습니다"
     system = """너는 드라마 작가실의 미술·캐스팅 담당이다. 대본을 읽고 씬마다 화면에 나와야 하는 것을 빠짐없이 뽑아 시리즈 바이블 항목으로 만든다.
 - category: character(대사가 있거나 얼굴이 보이는 인물. 단역도 얼굴이 나오면 포함, '군중'처럼 얼굴이 중요하지 않으면 제외),
@@ -5817,6 +5819,12 @@ def t_bible_extract(t):
         for it in items:
             if not any(k["name"].lower() == (it.get("name") or "").lower() and k.get("category") == it.get("category") for k in known):
                 known.append({k: it.get(k) for k in ("category", "name", "summary", "same_as", "stage") if it.get(k)})
+    if p.get("then_cast"):
+        # 대표가 'GPT 인물 자동생성 → 찾기까지 해 드릴까요? → 예'를 고른 경우: 찾은 인물을 적용하고 사진 자동생성으로 이어 간다
+        n = rpc("agent_bible_apply_extracted_chars", p_token=TOKEN, p_series=sid) or 0
+        rpc("agent_add_task", p_token=TOKEN, p={"kind": "gpt_cast", "payload": {"series_id": sid, "since": datetime.utcnow().isoformat() + "Z"}})
+        notify(f"대본에서 찾은 인물 {n}명 적용 · 사진 만들기 시작", "원래 인물(코어)부터 1명씩 사진을 만들어 바이블에 넣습니다. 장소·소품은 묘사로 적용했습니다")
+        return f"새 항목 {total['new_entries']}개 · 인물 {n}명 적용 → GPT 인물 자동생성으로 이어 감"
     if total["proposals"]:
         notify(f"바이블 필요 항목 {total['proposals']}개 제안", "바이블 탭에서 확인하고 '모두 적용 + 사진 만들기'를 눌러 주세요")
     return f"새 항목 {total['new_entries']}개 · 적용 대기 {total['proposals']}개"

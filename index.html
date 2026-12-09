@@ -739,7 +739,7 @@ Supabase(중앙 기록 창고)만 바라보고 일합니다.
   새 버전이 시작에 계속 실패하면 이전 버전으로 되돌립니다.
 표준 라이브러리만 씁니다. 설정은 같은 폴더의 config.json(설치할 때 자동 생성)에 있습니다.
 """
-VERSION = "1.61.4"
+VERSION = "1.61.5"
 
 import base64
 import glob
@@ -6511,6 +6511,8 @@ def t_bible_extract(t):
                          if e.get("category") == "style" and (e.get("description") or "").strip())[:12000]
     eps = [e for e in ov.get("episodes") or [] if (e.get("text") or "").strip()]
     if not eps:
+        if p.get("then_cast"):
+            notify("인물을 찾을 대본이 없습니다", "대본 탭에서 1화 대본을 먼저 넣은 뒤 GPT 인물 자동생성을 다시 눌러 주세요", "warning")
         return "읽을 대본이 없습니다"
     system = """너는 드라마 작가실의 미술·캐스팅 담당이다. 대본을 읽고 씬마다 화면에 나와야 하는 것을 빠짐없이 뽑아 시리즈 바이블 항목으로 만든다.
 - category: character(대사가 있거나 얼굴이 보이는 인물. 단역도 얼굴이 나오면 포함, '군중'처럼 얼굴이 중요하지 않으면 제외),
@@ -6546,6 +6548,12 @@ def t_bible_extract(t):
         for it in items:
             if not any(k["name"].lower() == (it.get("name") or "").lower() and k.get("category") == it.get("category") for k in known):
                 known.append({k: it.get(k) for k in ("category", "name", "summary", "same_as", "stage") if it.get(k)})
+    if p.get("then_cast"):
+        # 대표가 'GPT 인물 자동생성 → 찾기까지 해 드릴까요? → 예'를 고른 경우: 찾은 인물을 적용하고 사진 자동생성으로 이어 간다
+        n = rpc("agent_bible_apply_extracted_chars", p_token=TOKEN, p_series=sid) or 0
+        rpc("agent_add_task", p_token=TOKEN, p={"kind": "gpt_cast", "payload": {"series_id": sid, "since": datetime.utcnow().isoformat() + "Z"}})
+        notify(f"대본에서 찾은 인물 {n}명 적용 · 사진 만들기 시작", "원래 인물(코어)부터 1명씩 사진을 만들어 바이블에 넣습니다. 장소·소품은 묘사로 적용했습니다")
+        return f"새 항목 {total['new_entries']}개 · 인물 {n}명 적용 → GPT 인물 자동생성으로 이어 감"
     if total["proposals"]:
         notify(f"바이블 필요 항목 {total['proposals']}개 제안", "바이블 탭에서 확인하고 '모두 적용 + 사진 만들기'를 눌러 주세요")
     return f"새 항목 {total['new_entries']}개 · 적용 대기 {total['proposals']}개"
@@ -11943,31 +11951,42 @@ async function startGptCast(silent = false) {
   if (!meta.some(m => m.name === 'openai_api_key')) { alert('OpenAI API 키가 없습니다. 설정 → API 키에서 먼저 넣어 주세요'); return false; }
   const open = await q(S.sb.from('pipeline_tasks').select('id').eq('kind', 'gpt_cast').in('status', ['queued', 'running']).limit(1)).catch(() => []);
   if (open.length) { if (!silent) toast('이미 인물 자동생성이 진행 중입니다'); return true; }
+  const gen = (await q(S.sb.from('app_settings').select('value').eq('key', 'generation').maybeSingle()).catch(() => null))?.value || {};
+  const useGpt = async () => { if (gen.char_photo_model !== 'gpt') await q(S.sb.from('app_settings').upsert({ key: 'generation', value: { ...gen, char_photo_model: 'gpt' } })); };
   if (!silent) {
-    // 만들 인물이 없으면 바로 '완료'로 끝나 버리므로 먼저 이유를 알려 준다(새 시리즈: 바이블이 비어 있음 / 인물이 적용 대기 중)
-    const chars = await q(S.sb.from('bible_entries').select('id,name,photo_source,bible_versions(status,image_paths)')
+    // 만들 인물이 없으면 바로 '완료'로 끝나 버리므로 먼저 묻는다(대표 결정 12/9)
+    //  · 바이블에 인물이 없음(새 시리즈) → "찾기까지 해 드릴까요?" → 작가실이 대본에서 찾고 → 찾은 인물 적용 → 사진 자동생성(에이전트가 이어 감)
+    //  · 인물이 적용 대기 중 → "적용하고 사진까지 만들까요?" → 적용 → 사진 자동생성
+    const chars = await q(S.sb.from('bible_entries').select('id,name,photo_source,bible_versions(id,status,image_paths,created_at)')
       .eq('series_id', S.seriesId).eq('category', 'character')).catch(() => []);
     const act = c => (c.bible_versions || []).find(v => v.status === 'active');
     const todo = chars.filter(c => act(c) && !(act(c).image_paths || []).length && (c.photo_source || 'auto') !== 'upload');
     const pend = chars.filter(c => !act(c) && (c.bible_versions || []).some(v => v.status === 'proposed'));
-    if (!todo.length) {
-      if (!chars.length) {
-        const ok = await askChoice('바이블에 인물이 아직 없습니다',
-          '새 시리즈는 먼저 작가실이 대본에서 필요한 인물·장소·소품을 찾아 바이블에 올려야 합니다.\n찾은 인물을 적용한 뒤 GPT 인물 자동생성을 다시 눌러 주세요. (Claude 화당 수백 원)',
-          [{ label: '대본에서 인물·장소·소품 찾기', desc: '작가실에 맡기기', value: true, primary: true }]);
-        if (ok) {
-          const busy = await q(S.sb.from('pipeline_tasks').select('id').eq('kind', 'bible_extract').eq('series_id', S.seriesId).in('status', ['queued', 'running']).limit(1)).catch(() => []);
-          if (!busy.length) await q(S.sb.from('pipeline_tasks').insert({ kind: 'bible_extract', series_id: S.seriesId, payload: { series_id: S.seriesId } }));
-          toast(busy.length ? '작가실이 이미 대본에서 찾는 중입니다' : '작가실에 맡겼습니다. 찾은 인물을 적용한 뒤 다시 눌러 주세요');
-        }
-      } else if (pend.length) {
-        alert(`인물 ${pend.length}명(${pend.slice(0, 6).map(c => c.name).join(', ')}${pend.length > 6 ? ' 외' : ''})이 아직 적용 대기 중입니다.\n바이블에서 수정안을 적용하면 GPT 인물 자동생성으로 사진을 만들 수 있습니다.`);
-      } else toast('사진을 만들 인물이 없습니다(모두 사진이 있거나 직접 올릴 예정)');
-      return false;
+    if (!todo.length && !chars.length) {
+      const busy = await q(S.sb.from('pipeline_tasks').select('id').eq('kind', 'bible_extract').eq('series_id', S.seriesId).in('status', ['queued', 'running']).limit(1)).catch(() => []);
+      if (busy.length) { alert('작가실이 지금 대본에서 인물·장소·소품을 찾고 있습니다.\n끝난 뒤 GPT 인물 자동생성을 다시 누르면 찾은 인물을 적용하고 사진까지 이어서 만듭니다.'); return false; }
+      const ok = await askChoice('바이블에 인물이 아직 없습니다',
+        '대본에서 인물·장소·소품 찾기까지 해 드릴까요?\n작가실이 대본을 읽고 필요한 인물·장소·소품을 바이블에 올린 뒤, 찾은 인물을 바로 적용하고 인물 사진까지 이어서 만듭니다.\n(찾기: Claude 화당 수백 원 · 인물 사진: 1명당 GPT Image 1장)',
+        [{ label: '네, 찾기부터 사진까지', desc: '작가실 → 인물 적용 → GPT 인물 사진', value: true, primary: true }]);
+      if (!ok) return false;
+      await useGpt();
+      await q(S.sb.from('pipeline_tasks').insert({ kind: 'bible_extract', series_id: S.seriesId, payload: { series_id: S.seriesId, then_cast: true } }));
+      toast('작가실에 맡겼습니다. 대본에서 찾은 뒤 인물을 적용하고 사진까지 이어서 만듭니다');
+      return true;
     }
+    if (!todo.length && pend.length) {
+      const names = pend.slice(0, 6).map(c => c.name).join(', ') + (pend.length > 6 ? ` 외 ${pend.length - 6}명` : '');
+      const ok = await askChoice(`적용 대기 중인 인물 ${pend.length}명`,
+        `${names}\n이 인물들을 바이블에 적용하고 사진까지 만들까요?\n(인물 사진: 1명당 GPT Image 1장)`,
+        [{ label: '네, 적용하고 사진까지', value: true, primary: true }]);
+      if (!ok) return false;
+      for (const c of pend) {
+        const v = (c.bible_versions || []).filter(x => x.status === 'proposed').sort((x, y) => String(y.created_at).localeCompare(String(x.created_at)))[0];
+        if (v) await q(S.sb.rpc('activate_bible_version', { p_id: v.id }));
+      }
+    } else if (!todo.length) { toast('사진을 만들 인물이 없습니다(모두 사진이 있거나 직접 올릴 예정)'); return false; }
   }
-  const gen = (await q(S.sb.from('app_settings').select('value').eq('key', 'generation').maybeSingle()).catch(() => null))?.value || {};
-  if (gen.char_photo_model !== 'gpt') await q(S.sb.from('app_settings').upsert({ key: 'generation', value: { ...gen, char_photo_model: 'gpt' } }));
+  await useGpt();
   await q(S.sb.from('pipeline_tasks').insert({ kind: 'gpt_cast', series_id: S.seriesId, payload: { series_id: S.seriesId, since: new Date().toISOString() } }));
   if (!silent) toast('GPT 인물 자동생성을 시작했습니다. 원래 인물(코어)부터 1장씩 만들어 바로 바이블에 넣습니다');
   return true;
