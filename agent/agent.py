@@ -10,7 +10,7 @@ Supabase(중앙 기록 창고)만 바라보고 일합니다.
   새 버전이 시작에 계속 실패하면 이전 버전으로 되돌립니다.
 표준 라이브러리만 씁니다. 설정은 같은 폴더의 config.json(설치할 때 자동 생성)에 있습니다.
 """
-VERSION = "1.61.5"
+VERSION = "1.61.6"
 
 import base64
 import glob
@@ -7377,10 +7377,38 @@ def auto_s0_script(run, ep, st, es, ctx):
 def auto_s1_bible(run, ep, st, es, ctx):
     if not ctx.get("script"):
         return False, auto_wait("script", f"{ep['number']}화 확정된 대본이 없습니다 — 대본을 확정하거나 '대본부터'로 시작해 주세요")
+    sid = (ctx.get("series") or {}).get("id")
+    # 대표 결정 12/9: 바이블에 인물이 없으면(새 시리즈) 작가실이 대본에서 인물·장소·소품을 찾고 → 찾은 인물 적용 → 인물 사진까지 이어 간다.
+    # 대본에서 찾은 인물이 적용 대기로만 있으면 적용하고 사진을 만든다(대표가 직접 쓴 수정안은 건드리지 않음).
+    if sid and not es.get("chars_ok"):
+        ov = rpc("agent_bible_overview", p_token=TOKEN, p_series=sid, p_episode=ep["id"]) or {}
+        chars = [e for e in ov.get("entries") or [] if e.get("category") == "character"]
+        log_ = lambda m: rpc("agent_auto_update", p_token=TOKEN, p_id=run["id"], p={"log": m})
+        if not chars:
+            if not es.get("ext_at"):
+                rpc("agent_add_task", p_token=TOKEN, p={"kind": "bible_extract", "series_id": sid, "payload": {"series_id": sid, "then_cast": True, "auto_run": run["id"]}})
+                es["ext_at"], es["cast_at"], es["cast_tries"] = time.time(), time.time(), 1
+                log_(f"{ep['number']}화: 바이블에 인물이 없어 작가실이 대본에서 인물·장소·소품을 찾습니다(찾은 인물 적용 → 인물 사진까지)")
+                return False, None
+            if time.time() - es["ext_at"] < 20 * 60:
+                return False, None
+            return False, auto_wait("bible", f"{ep['number']}화 대본에서 인물을 찾지 못했습니다 — 바이블에서 인물을 넣거나 '필요한 인물·장소·소품 찾기'를 다시 눌러 주세요")
+        if any(not c.get("description") for c in chars) and not es.get("applied"):
+            es["applied"] = True
+            n = rpc("agent_bible_apply_extracted_chars", p_token=TOKEN, p_series=sid) or 0
+            if n:
+                rpc("agent_add_task", p_token=TOKEN, p={"kind": "gpt_cast", "payload": {"series_id": sid, "since": datetime.utcnow().isoformat() + "Z"}})
+                es["cast_at"], es["cast_tries"] = time.time(), 1
+                log_(f"{ep['number']}화: 대본에서 찾은 인물 {n}명 적용 → 인물 사진 만들기 시작")
+                return False, None
+        es["chars_ok"] = True
     missing = [b for b in auto_needed_chars(ctx) if not (b.get("images") or []) and (b.get("photo_source") or "auto") != "upload"]
     if not missing:
         return True, f"{ep['number']}화 인물 시트 준비됨"
     names = ", ".join(b["name"] for b in missing[:6])
+    if len(missing) < es.get("miss_n", 10 ** 6) and es.get("cast_at"):
+        es["cast_at"] = time.time()   # 사진이 한 명씩 들어오는 중이면 기다리는 시간을 다시 잰다(인물이 많을 때 중복 사슬 방지)
+    es["miss_n"] = len(missing)
     started = es.get("cast_at") or 0
     if time.time() - started < 25 * 60:
         return False, None

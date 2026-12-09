@@ -739,7 +739,7 @@ Supabase(중앙 기록 창고)만 바라보고 일합니다.
   새 버전이 시작에 계속 실패하면 이전 버전으로 되돌립니다.
 표준 라이브러리만 씁니다. 설정은 같은 폴더의 config.json(설치할 때 자동 생성)에 있습니다.
 """
-VERSION = "1.61.5"
+VERSION = "1.61.6"
 
 import base64
 import glob
@@ -8106,10 +8106,38 @@ def auto_s0_script(run, ep, st, es, ctx):
 def auto_s1_bible(run, ep, st, es, ctx):
     if not ctx.get("script"):
         return False, auto_wait("script", f"{ep['number']}화 확정된 대본이 없습니다 — 대본을 확정하거나 '대본부터'로 시작해 주세요")
+    sid = (ctx.get("series") or {}).get("id")
+    # 대표 결정 12/9: 바이블에 인물이 없으면(새 시리즈) 작가실이 대본에서 인물·장소·소품을 찾고 → 찾은 인물 적용 → 인물 사진까지 이어 간다.
+    # 대본에서 찾은 인물이 적용 대기로만 있으면 적용하고 사진을 만든다(대표가 직접 쓴 수정안은 건드리지 않음).
+    if sid and not es.get("chars_ok"):
+        ov = rpc("agent_bible_overview", p_token=TOKEN, p_series=sid, p_episode=ep["id"]) or {}
+        chars = [e for e in ov.get("entries") or [] if e.get("category") == "character"]
+        log_ = lambda m: rpc("agent_auto_update", p_token=TOKEN, p_id=run["id"], p={"log": m})
+        if not chars:
+            if not es.get("ext_at"):
+                rpc("agent_add_task", p_token=TOKEN, p={"kind": "bible_extract", "series_id": sid, "payload": {"series_id": sid, "then_cast": True, "auto_run": run["id"]}})
+                es["ext_at"], es["cast_at"], es["cast_tries"] = time.time(), time.time(), 1
+                log_(f"{ep['number']}화: 바이블에 인물이 없어 작가실이 대본에서 인물·장소·소품을 찾습니다(찾은 인물 적용 → 인물 사진까지)")
+                return False, None
+            if time.time() - es["ext_at"] < 20 * 60:
+                return False, None
+            return False, auto_wait("bible", f"{ep['number']}화 대본에서 인물을 찾지 못했습니다 — 바이블에서 인물을 넣거나 '필요한 인물·장소·소품 찾기'를 다시 눌러 주세요")
+        if any(not c.get("description") for c in chars) and not es.get("applied"):
+            es["applied"] = True
+            n = rpc("agent_bible_apply_extracted_chars", p_token=TOKEN, p_series=sid) or 0
+            if n:
+                rpc("agent_add_task", p_token=TOKEN, p={"kind": "gpt_cast", "payload": {"series_id": sid, "since": datetime.utcnow().isoformat() + "Z"}})
+                es["cast_at"], es["cast_tries"] = time.time(), 1
+                log_(f"{ep['number']}화: 대본에서 찾은 인물 {n}명 적용 → 인물 사진 만들기 시작")
+                return False, None
+        es["chars_ok"] = True
     missing = [b for b in auto_needed_chars(ctx) if not (b.get("images") or []) and (b.get("photo_source") or "auto") != "upload"]
     if not missing:
         return True, f"{ep['number']}화 인물 시트 준비됨"
     names = ", ".join(b["name"] for b in missing[:6])
+    if len(missing) < es.get("miss_n", 10 ** 6) and es.get("cast_at"):
+        es["cast_at"] = time.time()   # 사진이 한 명씩 들어오는 중이면 기다리는 시간을 다시 잰다(인물이 많을 때 중복 사슬 방지)
+    es["miss_n"] = len(missing)
     started = es.get("cast_at") or 0
     if time.time() - started < 25 * 60:
         return False, None
@@ -10706,11 +10734,14 @@ async function episodeStages(epIds, seriesId) {
     q(S.sb.from('production_cuts').select('episode_id,status,best_take_id,est_usd,seconds,method:staging->>method,skip:staging->>auto_skip').in('episode_id', epIds).neq('status', 'cancelled')),
     q(S.sb.from('edit_projects').select('episode_id,rev,first:timeline->clips->0->>id').in('episode_id', epIds)),
     q(S.sb.from('edit_renders').select('episode_id,status,rev,created_at,files').eq('kind', 'preview').in('episode_id', epIds).order('created_at', { ascending: false })),
-    seriesId ? q(S.sb.from('bible_entries').select('id,image_paths').eq('series_id', seriesId).eq('category', 'character')).catch(() => []) : [],
+    seriesId ? q(S.sb.from('bible_entries').select('id,photo_source,bible_versions(status,image_paths)').eq('series_id', seriesId).eq('category', 'character')).catch(() => []) : [],
     q(S.sb.from('auto_runs').select('id,status,episode_ids,from_stage,to_stage,state').in('status', ['running', 'paused'])).catch(() => []),
     q(S.sb.from('pipeline_tasks').select('episode_id,kind,cut_id').in('episode_id', epIds).in('status', ['queued', 'running']).in('kind', ['writers_room', 'director', 'gpt_cast', 'assemble'])).catch(() => []),
   ]);
-  const noPhoto = chars.filter(c => !(c.image_paths || []).length).length;
+  // 인물: 적용본 기준(예전엔 없는 열을 읽어 늘 0명 → 인물이 없어도 '준비됨'으로 보였음)
+  const actV = c => (c.bible_versions || []).find(v => v.status === 'active');
+  const noPhoto = chars.filter(c => actV(c) && !(actV(c).image_paths || []).length && (c.photo_source || 'auto') !== 'upload').length;
+  const pendChars = chars.filter(c => !actV(c)).length, nChars = chars.length;
   const out = {};
   for (const id of epIds) {
     const ms = cuts.filter(c => c.episode_id === id && c.method === 'multishot' && c.skip !== 'true');
@@ -10720,13 +10751,13 @@ async function episodeStages(epIds, seriesId) {
     const conf = confs.filter(c => c.episode_id === id).sort((a, b) => b.version_no - a.version_no)[0];
     const done = new Set();
     if (conf && !bz('writers_room')) done.add(0);
-    if (done.has(0) && !noPhoto) done.add(1);
+    if (done.has(0) && nChars && !noPhoto && !pendChars) done.add(1);
     if (ms.length && !bz('director')) done.add(2);
     if (ms.length && ms.every(c => c.best_take_id)) done.add(3);
     if (pr?.first) done.add(4);
     if (pr?.first && rd?.status === 'done' && rd.rev === pr.rev) done.add(5);
     out[id] = { done, ms, run, conf, draft: drafts.some(d => d.episode_id === id && freshDraft(d, conf)), runStage: run ? (run.state?.[id]?.stage ?? run.from_stage) : null, waiting: run?.state?.[id]?.waiting || null,
-      left: ms.filter(c => !c.best_take_id), noPhoto, render: rd, secs: ms.reduce((a, c) => a + (c.seconds || 0), 0), busyDir: bz('director'), busyWr: bz('writers_room') };
+      left: ms.filter(c => !c.best_take_id), noPhoto, pendChars, nChars, render: rd, secs: ms.reduce((a, c) => a + (c.seconds || 0), 0), busyDir: bz('director'), busyWr: bz('writers_room') };
   }
   return out;
 }
@@ -10734,7 +10765,7 @@ async function episodeStages(epIds, seriesId) {
 function stageLine(i, st) {
   if (!st) return '';
   if (i === 0) return st.busyWr ? '작가실 정리 중' : st.draft ? '정리본 확정 전' : st.conf ? `확정 v${st.conf.version_no}` : '원고';
-  if (i === 1) return st.noPhoto ? `사진 없는 인물 ${st.noPhoto}명` : '인물 시트 준비됨';
+  if (i === 1) return !st.nChars ? '인물 없음 · 대본에서 찾기' : st.pendChars ? `적용 대기 인물 ${st.pendChars}명` : st.noPhoto ? `사진 없는 인물 ${st.noPhoto}명` : '인물 시트 준비됨';
   if (i === 2) return st.busyDir ? '감독 설계 중' : st.ms.length ? `생성 ${st.ms.length}개` : '설계 전';
   if (i === 3) return st.ms.length ? `생성 ${st.ms.length - st.left.length} / ${st.ms.length}` : '—';
   if (i === 4) return st.done.has(4) ? '조립됨' : '자동 조립';
@@ -10771,6 +10802,27 @@ async function viewHome(main) {
   const liveOther = liveAll.filter(r => r.series_id && r.series_id !== S.seriesId);
   const otherEps = liveOther.length ? await q(S.sb.from('episodes').select('id,number').in('id', liveOther.flatMap(r => r.episode_ids || []))).catch(() => []) : [];
   const serTitle = id => series.find(s => s.id === id)?.title || '';
+  // 인물 준비(대본에서 찾기 → 인물 적용 → 인물 사진) 진행: 자동 실행이 아니어도(바이블 버튼으로 맡긴 일) 어느 시리즈가 어디까지 왔는지 보여 준다
+  const bTasks = await q(S.sb.from('pipeline_tasks').select('kind,status,series_id,payload,progress,created_at').in('kind', ['bible_extract', 'gpt_cast', 'photo_design', 'photo_set'])
+    .in('status', ['queued', 'running'])).catch(() => []);
+  const bSid = t => t.series_id || t.payload?.series_id || null;
+  const bSers = [...new Set(bTasks.map(bSid).filter(Boolean))].sort((a, b) => (a === S.seriesId ? -1 : b === S.seriesId ? 1 : 0));
+  const bChars = bSers.length ? await q(S.sb.from('bible_entries').select('series_id,photo_source,bible_versions(status,image_paths)').in('series_id', bSers).eq('category', 'character')).catch(() => []) : [];
+  const castBox = sid => { const ts = bTasks.filter(t => bSid(t) === sid), cs = bChars.filter(c => c.series_id === sid);
+    const av = c => (c.bible_versions || []).find(v => v.status === 'active');
+    const act = cs.filter(av), need = act.filter(c => (c.photo_source || 'auto') !== 'upload'), got = need.filter(c => (av(c).image_paths || []).length);
+    const ext = ts.find(t => t.kind === 'bible_extract'), cast = ts.find(t => ['gpt_cast', 'photo_design', 'photo_set'].includes(t.kind));
+    const run = ts.find(t => t.status === 'running');
+    const tile = (n, l, k, t) => `<div class="stp ${k}"><div class="n">${n} ${l}</div><div class="t">${esc(t)}</div></div>`;
+    const tiles = [
+      tile(1, '대본에서 찾기', ext ? (ext.status === 'running' ? 'run' : '') : cs.length ? 'done' : '', ext ? (ext.status === 'running' ? '작가실이 읽는 중' : '차례 기다림') : cs.length ? `인물 ${cs.length}명 찾음` : '—'),
+      tile(2, '인물 적용', !cs.length ? '' : act.length === cs.length ? 'done' : '', !cs.length ? (ext?.payload?.then_cast ? '찾으면 바로 적용' : '—') : `${act.length} / ${cs.length}명 적용${act.length < cs.length ? ' · 대기 ' + (cs.length - act.length) : ''}`),
+      tile(3, '인물 사진', cast ? 'run' : need.length && got.length === need.length ? 'done' : '', need.length ? `${got.length} / ${need.length}명${cast ? ' 만드는 중' : ''}` : ext?.payload?.then_cast ? '적용 뒤 자동으로' : '—')];
+    return `<section class="card" aria-label="인물 준비 진행" style="display:flex;flex-direction:column;gap:14px">
+      <div class="row" style="gap:12px"><div class="sec-t">《${esc(serTitle(sid))}》 인물 준비 중</div>${pill('찾기 → 적용 → 사진', 'accent')}
+        <span class="quiet" style="margin-left:auto;font-size:13px">${esc(run?.progress || (run ? '처리 중' : '차례 기다리는 중'))}</span>
+        ${sid !== S.seriesId ? `<button class="btn small" data-hser="${sid}">이 시리즈 보기</button>` : `<button class="btn small" data-hgo="bible">바이블에서 보기</button>`}</div>
+      <div class="steps6" style="grid-template-columns:repeat(3,1fr)">${tiles.join('')}</div></section>`; };
   const lastDone = runs.find(r => !['running', 'paused'].includes(r.status) && r.series_id === S.seriesId);
   const epNo = id => eps.find(e => e.id === id)?.number;
   const weekKrw = week.reduce((a, c) => a + Number(c.krw ?? Number(c.usd || 0) * rate), 0);
@@ -10829,7 +10881,7 @@ async function viewHome(main) {
   main.innerHTML = `
   ${pageHead(series.length > 1 ? `<select id="hSer" aria-label="시리즈">${series.map(s => `<option value="${s.id}" ${s.id === S.seriesId ? 'selected' : ''}>${esc(s.title)}</option>`).join('')}</select>` : esc(ser?.title || '전체 시리즈'), '오늘 할 일',
     `<button class="btn primary" id="hOpen" ${eps.length ? '' : 'disabled'}>⚡ 완전 자동 시작</button><button class="btn" data-hgo="directives" title="말로 시키는 일">지시</button>`)}
-  ${live.map(runBox).join('')}${showDone ? runBox(lastDone) : ''}${liveOther.map(otherBox).join('')}
+  ${live.map(runBox).join('')}${showDone ? runBox(lastDone) : ''}${liveOther.map(otherBox).join('')}${bSers.map(castBox).join('')}
   ${!live.length && !showDone ? `<section class="card" style="display:flex;flex-direction:column;gap:14px"><div class="row" style="gap:12px"><div class="sec-t">${liveOther.length ? `《${esc(ser?.title || '')}》 자동 진행 없음` : '자동 진행 없음'}</div>${pill(S.mode === 'auto' ? '완전 자동' : '단계별 수동', S.mode === 'auto' ? 'accent' : '')}<span class="quiet" style="margin-left:auto">화를 고르고 어디서부터 어디까지만 정하면 알아서 이어 갑니다</span></div>
     ${(() => { const nx = eps.find(e => !stages[e.id]?.done.has(5)); return nx ? `<div class="quiet" style="font-size:13px">다음 차례: <b style="color:var(--ink)">${nx.number}화</b></div>${stepTiles(stages[nx.id], null, nx.id)}` : ''; })()}</section>` : ''}
   <div class="cols">
@@ -10844,6 +10896,8 @@ async function viewHome(main) {
   <div id="hModal"></div>`;
 
   const sel = $('#hSer'); if (sel) sel.onchange = e => { S.seriesId = e.target.value; S.autoSel = null; go('home'); };
+  clearTimeout(S.homeTimer);   // 진행 중인 일이 있으면 15초마다 홈을 새로 그린다(창이 열려 있으면 건너뜀)
+  if (liveAll.length || bSers.length) S.homeTimer = setTimeout(() => { if (S.tab === 'home' && !document.hidden && !$('#hModal')?.innerHTML.trim() && !document.getElementById('askBox')) go('home'); }, 15000);
   main.querySelectorAll('[data-hser]').forEach(b => b.onclick = () => { S.seriesId = b.dataset.hser; S.autoSel = null; go('home'); });
   main.querySelectorAll('[data-hgo]').forEach(b => b.onclick = e => { e.preventDefault(); if (b.dataset.ep) S.episodeId = b.dataset.ep; go(b.dataset.hgo); });
   main.querySelectorAll('[data-pgo]').forEach(td => td.onclick = () => { S.episodeId = td.dataset.ep; go(td.dataset.pgo); });
