@@ -10,7 +10,7 @@ Supabase(중앙 기록 창고)만 바라보고 일합니다.
   새 버전이 시작에 계속 실패하면 이전 버전으로 되돌립니다.
 표준 라이브러리만 씁니다. 설정은 같은 폴더의 config.json(설치할 때 자동 생성)에 있습니다.
 """
-VERSION = "1.61.9"
+VERSION = "1.62.0"
 
 import base64
 import glob
@@ -989,6 +989,11 @@ def guide(ctx, *names):
 
 # ---------------- 작가실
 DIALOG_LINE = re.compile(r"^\s*([^\s:()（）\[\]]{1,14})\s*[:：]\s*(.+)$")
+# "이름: 내용" 모양이지만 대사가 아닌 설명 줄의 머리(대표 지적 12/10: 화면·액션·장르·자막 줄을 대사로 세어 다듬기가 '대사 보존 46%'로 실패)
+NOT_SPEAKER = re.compile(r"^(?:캐릭터|인물|위치|시선|손\s*[·・]|감정\s*[·・]|구도|무빙|행동|연속성|장소|시간|등장|배경|지문|카메라|소품|의상|효과|컷|씬|참고|메모|노트"
+                         r"|화면|액션|자막|장르|러닝타임|분위기|시점|연출|상황|설명|영상|스타일|전체|주요|제목|타이틀|로그라인|줄거리|시놉시스|기획|음악|사운드|조명|색감|비율"
+                         r"|전환|트랜지션|인서트|오프닝|엔딩|다음\s*화|예고|외형|특징|설정"
+                         r"|(?:SFX|BGM|CUT|SCENE|EPISODE|NOTE|TIP|INT|EXT|FX|VFX|CG)(?![A-Za-z]))", re.I)
 
 
 def dialog_set(text):
@@ -996,7 +1001,7 @@ def dialog_set(text):
     out = []
     for ln in (text or "").splitlines():
         m = DIALOG_LINE.match(ln)
-        if m and not m.group(1).startswith("S#"):
+        if m and not m.group(1).startswith("S#") and not NOT_SPEAKER.match(m.group(1)):
             out.append(re.sub(r"\s+", "", re.sub(r"[（(][^)）]*[)）]", "", m.group(2))))
     return [x for x in out if x]
 
@@ -1108,7 +1113,7 @@ def dlg_kept(orig, new):
         if not m:
             continue
         name, t = m.group(1), m.group(2)
-        if re.match(r"^(캐릭터|인물|위치|시선|손\s*[·・]|감정\s*[·・]|구도|무빙|행동|연속성|장소|시간|등장|배경|지문|카메라|소품|의상|효과|SFX|BGM|CUT|컷|씬|SCENE|EPISODE|참고|메모|노트)", name, re.I):
+        if NOT_SPEAKER.match(name):
             continue
         if re.match(r"^(대사|음향)", name):   # "대사/음향: 탄: 너 정말…" → "너 정말…", "대사/음향: 대사 없음" → 건너뜀
             m2 = re.match(r"^\s*([^:：]{1,16}?)\s*[:：]\s*(.+)$", t)
