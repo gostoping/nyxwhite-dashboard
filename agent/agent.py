@@ -10,7 +10,7 @@ Supabase(중앙 기록 창고)만 바라보고 일합니다.
   새 버전이 시작에 계속 실패하면 이전 버전으로 되돌립니다.
 표준 라이브러리만 씁니다. 설정은 같은 폴더의 config.json(설치할 때 자동 생성)에 있습니다.
 """
-VERSION = "1.61.8"
+VERSION = "1.61.9"
 
 import base64
 import glob
@@ -1494,7 +1494,7 @@ EP02에서 실제로 효과가 컸던 것(대표가 준 기준 영상을 쇼트�
   · 연결: 앞 쇼트 끝의 자세·손·시선에서 그대로 이어 시작하고, 다음 쇼트가 이어받을 자세로 끝난다(대표 지적: 연결 동작이 부자연스러운 게 많다)
 - 금지 문장은 꼭 필요할 때만 한두 개. 금지어를 늘어놓으면 모델이 그 단어에 끌려간다.
 - SHOT 뒤에 "One continuous shot, no cuts, same camera position and background throughout."
-SCENE: 첫 문단(2~3문장). "Photorealistic live-action Korean drama scene, cinematic film still quality, natural skin texture." + 장소·시간·분위기 한 줄 +
+SCENE: 첫 문단(2~3문장). "Photorealistic live-action Korean drama scene, cinematic film still quality, clean clear skin on every face." + 장소·시간·분위기 한 줄 +
   화면 속 인물마다 누구인지(이름 없이: 나이·성별·얼굴형·머리·의상의 핵심, 바이블 그대로) + 이 순간의 이야기와 감정 한 문장(왜 이 표정·동작인지).
   화면 밖 인물은 적지 않는다.
 SHOT: 샷 크기·카메라 높이·앵글·렌즈(한 문장)
@@ -4254,7 +4254,7 @@ def t_prep_cut(t):
             fprompt = fr.get("prompt") or (c.get("prompt") or "")[:900] + (" — opening frame, still image." if key == "frame_first" else " — closing frame, still image.")
             progress(f"{code} {'첫' if key == 'frame_first' else '끝'} 장면 사진 만드는 중")
             try:
-                fp = (fprompt + " Photorealistic live-action film still shot on a cinema camera, natural skin texture, realistic lighting."
+                fp = (fprompt + " Photorealistic live-action film still shot on a cinema camera, clean clear skin on every face, realistic flattering lighting."
                       " Keep each person's face, hair and outfit exactly as in the reference photos."
                       + (PLACE_MOOD_NOTE if has_place_ref(ctx, c.get("reference_names")) else "") + " No text, no subtitles.")
                 url = None
@@ -4302,7 +4302,7 @@ def t_prep_cut(t):
                             break
                         progress(f"{code} 장면 사진 점검 지적({'; '.join(pc['issues'][:2])[:120]}) → 사진 다시 만드는 중({k2 + 1}/2)")
                         fprompt = pc["fix_prompt"]
-                        fp2 = (fprompt + " Photorealistic live-action film still shot on a cinema camera, natural skin texture, realistic lighting."
+                        fp2 = (fprompt + " Photorealistic live-action film still shot on a cinema camera, clean clear skin on every face, realistic flattering lighting."
                                " Keep each person's face, hair and outfit exactly as in the reference photos."
                                + (PLACE_MOOD_NOTE if has_place_ref(ctx, c.get("reference_names")) else "") + " No text, no subtitles.")
                         url = hf_image(fp2, refs, aspect, imodel)
@@ -5232,8 +5232,8 @@ def el_json(path, body=None, method="POST", timeout=180):
 
 
 # ---------------- 바이블 사진 디자인: Soul 2(실사 인물) + Soul ID(얼굴 고정)
-PHOTO_LOOK = ("Photorealistic photograph of a real person, shot on a full-frame camera with an 85mm lens, natural skin texture with pores, "
-              "soft natural light, realistic hair strands, no makeup filter, no illustration, no 3D render, "
+PHOTO_LOOK = ("Photorealistic photograph of a real person, shot on a full-frame camera with an 85mm lens, clean clear healthy skin with an even tone and light natural makeup like a Korean drama actor, "
+              "no blemishes, spots, acne, moles or oily shine, still real skin and not plastic, soft flattering light, realistic hair strands, no makeup filter, no illustration, no 3D render, "
               "no text, no letters, no captions, no name tags, no subtitles, no watermark, no logo.")
 SET_SHOTS = [("정면 얼굴", "Head-and-shoulders portrait facing the camera, neutral expression, plain light grey studio background."),
              ("3/4 얼굴", "Three-quarter view portrait turned slightly to the left, gentle smile, plain light grey studio background."),
@@ -5243,7 +5243,7 @@ SET_SHOTS = [("정면 얼굴", "Head-and-shoulders portrait facing the camera, n
 
 GPT_SHEET = ("Character reference sheet for a live-action Korean TV drama: ONE real person shown in THREE side-by-side panels on a plain light grey studio background - "
              "left: full body from the front wearing the outfit described; middle: full body from the back in the same outfit; right: head-and-shoulders face close-up facing the camera, neutral expression. "
-             "The same person, face, hairstyle, body shape and outfit in all three panels. Photorealistic, natural unretouched skin with visible pores, true-to-life colors, soft even studio light. "
+             "The same person, face, hairstyle, body shape and outfit in all three panels. Photorealistic, clean, clear, healthy skin with an even tone like a well-groomed Korean drama actor (light natural makeup; no blemishes, spots, acne, moles or oily shine; still real skin, not plastic), true-to-life colors, soft even studio light. "
              "Modest clothing fully covering the body. No text, no labels, no logos, no borders between panels.")
 
 
@@ -5338,7 +5338,7 @@ def core_identity(prompt_en, name):
         return CORE_CACHE[key]
     try:
         txt, _ = claude("claude-haiku-5-5", "From a character description, extract ONLY permanent identity features that do not change with weight gain/loss, hairstyle, makeup, outfit or age stage: "
-                        "ethnicity, bone structure, eye shape and color, eyebrow shape, nose, lip shape, ears, hairline, skin tone, moles/scars/marks, height. "
+                        "ethnicity, bone structure, eye shape and color, eyebrow shape, nose, lip shape, ears, hairline, skin tone, height (clean clear skin: do not describe moles, spots or blemishes). "
                         "English, 1-3 sentences, no names. Answer <json>{\"core\": \"\"}</json>", prompt_en[:2500], max_tokens=400, stage="other", note=f"코어 특징: {name}")
         m = re.search(r"\{.*\}", txt or "", re.S)
         core = (json.loads(m.group(0)).get("core") or "").strip() if m else ""
@@ -5436,7 +5436,7 @@ def _photo_generate(d, name):
         text = GPT_SHEET + " PERSON: " + d["prompt"] + (" OUTFIT/DETAILS: " + outfit[:600] if outfit else "")
         if is_root:   # 원래 인물 = 코어: 살이 찌고 변해도 같은 사람으로 보이게 하는 기준
             text += (" This sheet is the CORE IDENTITY ANCHOR of this character for the whole series: make the permanent features "
-                     "(bone structure, eye shape and color, eyebrows, nose, lips, ears, hairline, skin tone, moles/marks) distinct, clear and memorable, "
+                     "(bone structure, eye shape and color, eyebrows, nose, lips, ears, hairline, skin tone) distinct, clear and memorable, with clean clear skin (no moles or spots), "
                      "so the same person stays recognizable later even after gaining or losing weight, changing hair, makeup or style.")
         else:
             root = next((k for k in (d.get("kin") or []) if k.get("root")), None)
@@ -5444,7 +5444,7 @@ def _photo_generate(d, name):
             text += (f" STAGE: this is the same person as the core character ({root.get('name') if root else 'reference'}) at another stage of the story"
                      + (f" ({d.get('stage')})" if d.get("stage") else "") + "."
                      + (f" CORE IDENTITY (never changes): {core}" if core else "")
-                     + " The first reference photo is the core identity sheet: keep that person's face structure, eyes, nose, lips, ears, skin tone and marks identical. "
+                     + " The first reference photo is the core identity sheet: keep that person's face structure, eyes, nose, lips, ears, skin tone identical (clean clear skin). "
                        "Change ONLY what this stage describes (body weight and shape, face fullness, hair, makeup, outfit, age signs)."
                      + (" Other reference photos show the same person at earlier stages, in story order." if len(refs) > 1 else ""))
         if own:
@@ -5564,7 +5564,7 @@ def t_photo_set(t):
             extra = [("정면 얼굴", "Head-and-shoulders portrait facing the camera, neutral expression, plain light grey studio background."),
                      ("3/4 얼굴", "Three-quarter view portrait turned slightly to the left, plain light grey studio background.")]
             res = parallel([(lambda lb=lb, sh=sh: {"label": lb, "path": upload_local_image(gpt_image(
-                f"The SAME person as in the reference character sheet - copy the face, hairstyle, body shape and outfit exactly. {sh} Photorealistic, natural unretouched skin. {look}",
+                f"The SAME person as in the reference character sheet - copy the face, hairstyle, body shape and outfit exactly. {sh} Photorealistic, clean, clear, healthy skin with an even tone like a well-groomed Korean drama actor (light natural makeup; no blemishes, spots, acne, moles or oily shine; still real skin, not plastic). {look}",
                 src[:1], "1024x1536"), f"photos/{did}/set_{lb}_{uuid.uuid4().hex[:6]}.jpg")}) for lb, sh in extra], workers=2)
             ref_set += [r for r in res if not isinstance(r, Exception)]
             rpc("agent_update_photo_design", p_token=TOKEN, p_id=did, p={"status": "set_ready", "soul_id": "gpt-sheet", "ref_set": ref_set})
@@ -6516,15 +6516,16 @@ def photo_auto_continue(d, items, best):
 MS_MIN, MS_MAX = 4, 25
 
 MS_SERIES_LOOK = ("Photoreal live-action Korean TV drama, ARRI Alexa 35, spherical prime lenses, true-to-life color, fine film grain. "
-                  "SKIN: real, unretouched skin on everyone at every distance - visible pores, fine texture, natural tone variation; "
-                  "no airbrushing, no waxy or plastic look, no glow, no beauty filter; makeup never changes.")
+                  "FACES (대표 결정 12/10: 모든 화면에서 얼굴이 깨끗하게): every face is clean and clear at every distance - healthy, even-toned, smooth skin like well-groomed "
+                  "Korean drama actors with light natural makeup; no blemishes, spots, acne, moles, scars, oily shine, sweat or dirt unless written; faces are in sharp focus "
+                  "and softly, flatteringly lit with a gentle key light even in dark scenes; still real skin - never waxy, plastic or glowing; makeup never changes.")
 MS_FRAMING = ("{ar} FULL FRAME, edge to edge in every shot: no black bars, borders, split screen or picture-in-picture; no on-screen text, subtitles or logos. "
               "A single person or object sits in the horizontal center, eyes on the upper third. Never cut off more than a third of a head or body: "
               "in medium shots and close-ups the whole head with both eyes, the nose and the mouth stays in frame (only shots named extreme close-up or insert "
               "may show part of a face or a hand). Each shot uses exactly its written size, angle, move and lens; no two shots in a row share size and angle; "
               "camera moves are slow and smooth.")
 MS_IDENTITY = ("Character images are three-panel sheets (front, back, face) of ONE person each. Copy every face EXACTLY and keep it identical in every shot and angle: "
-               "the same face shape, hairline, hairstyle, eyebrows (shape, thickness, color), eyes, nose, lips, jaw, moles, age and build; no aging, "
+               "the same face shape, hairline, hairstyle, eyebrows (shape, thickness, color), eyes, nose, lips, jaw, age and build; no aging, "
                "no change of hair color or makeup; close-ups clearly match the wide shots. The wardrobe below is fixed for the whole clip: nothing added or removed "
                "(no extra ties, glasses, hats or jewelry). Only these named characters appear; background extras stay soft and silent.")
 MS_VOICES = ("Each Korean line is spoken exactly as written, word for word, clearly and fully audible, only by the named character in their own fixed voice below, "
