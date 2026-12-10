@@ -11622,7 +11622,13 @@ async function viewEpisode(pane, ep) {
   { const b = $('#scConf'); if (b) b.onclick = guard(async () => {
     if (!confirm((pace.length ? `늘어짐 주의 ${pace.length}건(${pace.map(p => 'S#' + p.scene_no).join(', ')})을 아직 정하지 않았습니다. 그대로 확정할까요?\n\n` : '') + (rawOnly ? '올린 원고를 그대로 확정하고 제작으로 갑니다.' : '작가실이 다듬은 대본(가장 최근)을 확정하고 제작으로 갑니다.') + ' 확정하면 감독이 생성 리스트를 설계합니다.')) return;
     const no = await q(S.sb.rpc('confirm_script_version', { p_id: drafts[0].id, p_note: null }));
-    toast(`v${no}로 확정했습니다`); S.episodeId = ep.id; go('production'); }); }
+    S.episodeId = ep.id;
+    // 순서대로(대표 지시 12/10): 자동 진행 중이면 자동이 바이블 다음에 감독을, 바이블에 인물이 없으면 바이블 먼저
+    const live = (await q(S.sb.from('auto_runs').select('id,episode_ids').in('status', ['running', 'paused'])).catch(() => [])).some(r => (r.episode_ids || []).includes(ep.id));
+    const nChar = live ? 1 : (await q(S.sb.from('bible_entries').select('id,bible_versions!inner(status)').eq('series_id', ep.series_id || S.seriesId).eq('category', 'character').eq('bible_versions.status', 'active').limit(1)).catch(() => [1])).length;
+    if (live) { toast(`v${no}로 확정했습니다 — 완전 자동이 바이블 → 프롬프트 순서로 이어 갑니다`); go('home'); }
+    else if (!nChar) { toast(`v${no}로 확정했습니다 — 바이블에 인물이 없어 먼저 바이블을 준비합니다(GPT 인물 자동생성 → 찾기부터 사진까지)`); go('bible'); }
+    else { toast(`v${no}로 확정했습니다`); go('production'); } }); }
   { const b = $('#scGo'); if (b) b.onclick = () => { S.episodeId = ep.id; go('production'); }; }
   if ($('#cmp')) $('#cmp').onclick = guard(() => compareVersions($('#cmpA').value, $('#cmpB').value));
   await renderNotes(ep);
