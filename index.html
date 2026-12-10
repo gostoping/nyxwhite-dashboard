@@ -85,6 +85,12 @@
   .tmpimg img { width: 72px; aspect-ratio: 3 / 4; object-fit: cover; border-radius: 6px; display: block; }
   .msg.warn { background: rgba(214,140,20,.13); color: var(--warn, #a36a00); }
   .rmk { border: 1.5px solid var(--warn, #d68c14); margin-bottom: 14px; }
+  /* 지금 하는 일(모든 탭 맨 위, 대표 지시 12/10) */
+  .wb { margin-bottom: 14px; padding: 12px 18px; display: flex; flex-direction: column; gap: 6px; }
+  .wb .wbr { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; font-size: 13.5px; cursor: pointer; border-radius: 8px; padding: 4px 6px; margin: 0 -6px; }
+  .wb .wbr:hover { background: var(--soft); }
+  .wb .wbr .pg { color: var(--quiet); flex: 1 1 200px; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .wb.idle { flex-direction: row; align-items: center; gap: 10px; padding: 8px 18px; }
   .rmk .it { padding: 10px 0; border-top: 1px solid var(--line); }
   .rmk .it:first-of-type { border-top: 0; }
   .rmk .why { font-size: 13.5px; margin: 4px 0; }
@@ -10548,7 +10554,7 @@ function go(tab) {
   // 화면을 빠르게 두 번 그리면(두 번 누름·자동 새로 고침) 먼저 시작한 그리기가 이미 바뀐 화면에서 칸을 못 찾아 오류를 냈다 → 옛 그리기의 오류는 무시
   const seq = S.goSeq = (S.goSeq || 0) + 1;
   views[tab](main)
-    .then(() => { done(); if (seq === S.goSeq) remakeBanner(tab).catch(e => console.warn('재제작 요청 표시 실패', e)); }).catch(e => {
+    .then(async () => { done(); if (seq !== S.goSeq) return; await workBar(tab).catch(e => console.warn('지금 하는 일 표시 실패', e)); if (seq === S.goSeq) remakeBanner(tab).catch(e => console.warn('재제작 요청 표시 실패', e)); }).catch(e => {
       console.error(e);
       if (seq !== S.goSeq || S.tab !== tab) return;
       const where = (String(e?.stack || '').split('\n').find(l => /at (view|render|bind|show)\w*/.test(l)) || '').match(/at (\w+)/)?.[1];
@@ -10578,6 +10584,63 @@ async function updateRemakeDot(rows) {
   if (!d) { d = document.createElement('span'); d.className = 'rmkdot'; b.appendChild(d); }
   d.textContent = rows.length; d.title = `재제작 승인 대기 ${rows.length}건`;
 }
+// ------------------------------------------------------------------
+// 지금 하는 일(대표 지시 12/10): 모든 탭 맨 위에 고른 시리즈에서 돌아가는 일·기다리는 일·방금 끝난 일. 15초마다 새로 고침.
+// ------------------------------------------------------------------
+const WB_TAB = { writers_room: 'scripts', script_review: 'production', director: 'production', generate: 'production', store: 'production', video_review: 'production',
+  prep_cut: 'production', cut_review: 'production', assemble: 'edit', edit_command: 'edit', bgm: 'edit', upscale: 'edit', narration: 'edit',
+  bible_extract: 'bible', bible_prompt: 'bible', bible_suggest: 'bible', bible_place: 'bible', gpt_cast: 'bible', photo_design: 'bible', photo_set: 'bible',
+  photo_describe: 'bible', coord_review: 'bible', voice_cast: 'bible', voice_design: 'bible', voice_save: 'bible' };
+const WB_SKIP = ['auto_run', 'ping', 'balance_check', 'api_check'];
+async function workBar(tab) {
+  clearTimeout(S.wbTimer);
+  if (!S.sb || S.tab !== tab) return;
+  const main = $('#main'); if (!main) return;
+  const since = new Date(Date.now() - 3 * 60e3).toISOString();
+  const [open, recent, eps, devs, sers] = await Promise.all([
+    q(S.sb.from('pipeline_tasks').select('id,kind,status,episode_id,series_id,payload,progress,started_at,created_at,device_id').in('status', ['queued', 'running']).order('created_at').limit(200)).catch(() => []),
+    q(S.sb.from('pipeline_tasks').select('id,kind,status,episode_id,series_id,payload,result,error,finished_at').in('status', ['done', 'failed']).gte('finished_at', since).order('finished_at', { ascending: false }).limit(20)).catch(() => []),
+    q(S.sb.from('episodes').select('id,number,series_id')).catch(() => []),
+    q(S.sb.from('agent_status').select('device_id,devices(name)')).catch(() => []),
+    q(S.sb.from('series').select('id,title')).catch(() => []),
+  ]);
+  if (S.tab !== tab) return;
+  const epOf = id => eps.find(e => e.id === id);
+  const serOf = t => t.series_id || t.payload?.series_id || epOf(t.episode_id)?.series_id || null;
+  const keep = t => !WB_SKIP.includes(t.kind);
+  const mine = t => !S.seriesId || serOf(t) === S.seriesId;
+  const run = open.filter(t => keep(t) && mine(t) && t.status === 'running');
+  const wait = open.filter(t => keep(t) && mine(t) && t.status === 'queued');
+  const fin = recent.filter(t => keep(t) && mine(t));
+  const others = [...new Set(open.filter(t => keep(t) && serOf(t) && serOf(t) !== S.seriesId).map(serOf))];
+  const lab = t => (TASK_LABEL[t.kind] || t.kind), epl = t => epOf(t.episode_id) ? `${epOf(t.episode_id).number}화` : '';
+  const dev = t => devs.find(d => d.device_id === t.device_id)?.devices?.name || '';
+  const mins = t => t.started_at ? Math.max(0, Math.round((Date.now() - new Date(t.started_at)) / 60000)) : 0;
+  // 방금 끝난 일이 지금 탭의 일이면 화면을 새로 그린다(예: 다듬기가 끝나면 대본 탭에 다듬은 대본이 바로 보이게)
+  const prev = S.wbRun || [], nowIds = run.map(t => t.id);
+  S.wbRun = nowIds;
+  const justDone = fin.filter(t => prev.includes(t.id));
+  let box = $('#workBar');
+  if (!box) { box = document.createElement('div'); box.id = 'workBar'; const bar = $('#hSerBar'); if (bar && main.contains(bar)) bar.after(box); else main.prepend(box); }
+  const serName = id => sers.find(s => s.id === id)?.title || '';
+  const otherHtml = others.length ? `<span class="quiet" style="font-size:12.5px">다른 시리즈 진행 중:</span>${others.map(x => `<button class="btn small" data-wbser="${x}">《${esc(serName(x))}》 보기</button>`).join('')}` : '';
+  if (!run.length && !wait.length && !fin.length) {
+    box.className = 'card wb idle';
+    box.innerHTML = `<b style="font-size:14px">지금 하는 일</b><span class="quiet" style="font-size:13px">《${esc(serName(S.seriesId))}》에서 돌아가는 일이 없습니다</span><span style="margin-left:auto"></span>${otherHtml}`;
+  } else {
+    box.className = 'card wb';
+    const waitKinds = [...new Set(wait.map(lab))];
+    box.innerHTML = `<div class="row" style="gap:10px"><b style="font-size:14px">지금 하는 일</b><span class="quiet" style="font-size:12.5px">《${esc(serName(S.seriesId))}》 · 15초마다 새로 고침 · 누르면 그 탭으로</span><span style="margin-left:auto"></span>${otherHtml}</div>
+      ${run.map(t => `<div class="wbr" data-wbgo="${WB_TAB[t.kind] || ''}" data-ep="${t.episode_id || ''}"><span class="spin"></span><b>${esc(lab(t))}</b>${epl(t) ? `<span>${epl(t)}</span>` : ''}${dev(t) ? pill(dev(t)) : ''}<span class="pg">${esc(t.progress || '처리 중')}</span><span class="quiet">${mins(t)}분째</span></div>`).join('')}
+      ${wait.length ? `<div class="wbr" data-wbgo="${WB_TAB[wait[0].kind] || ''}" data-ep="${wait[0].episode_id || ''}">${pill('차례 기다림 ' + wait.length + '개')}<span class="pg">${esc(waitKinds.slice(0, 4).join(' · '))}${waitKinds.length > 4 ? ' 외' : ''}</span></div>` : ''}
+      ${fin.slice(0, 4).map(t => `<div class="wbr" data-wbgo="${WB_TAB[t.kind] || ''}" data-ep="${t.episode_id || ''}">${t.status === 'done' ? pill('✓ 끝', 'good') : pill('실패', 'bad')}<b>${esc(lab(t))}</b>${epl(t) ? `<span>${epl(t)}</span>` : ''}<span class="pg">${esc(String(t.status === 'done' ? (t.result || '') : (t.error || '')).slice(0, 160))}</span></div>`).join('')}`;
+  }
+  box.querySelectorAll('[data-wbgo]').forEach(b => b.onclick = () => { if (!b.dataset.wbgo) return; if (b.dataset.ep) S.episodeId = b.dataset.ep; go(b.dataset.wbgo); });
+  box.querySelectorAll('[data-wbser]').forEach(b => b.onclick = () => { S.seriesId = b.dataset.wbser; S.episodeId = null; go(S.tab); });
+  const busyForm = () => document.getElementById('askBox') || ($('#hModal')?.innerHTML || '').trim() || (document.activeElement && /INPUT|TEXTAREA|SELECT/.test(document.activeElement.tagName));
+  if (justDone.some(t => WB_TAB[t.kind] === tab) && !busyForm() && tab !== 'home') { go(tab); return; }
+  S.wbTimer = setTimeout(() => { if (S.tab === tab && !document.hidden) workBar(tab).catch(() => {}); else if (S.tab === tab) S.wbTimer = setTimeout(() => workBar(tab).catch(() => {}), 15000); }, 15000);
+}
 async function remakeBanner(tab) {
   const all = await pendingRemakes();
   updateRemakeDot(all).catch(() => {});
@@ -10587,7 +10650,7 @@ async function remakeBanner(tab) {
   const main = $('#main'); if (!main) return;
   let box = $('#rmkBanner');
   if (!rows.length) { if (box) box.remove(); return; }
-  if (!box) { box = document.createElement('div'); box.id = 'rmkBanner'; const bar = $('#hSerBar'); if (bar && main.contains(bar)) bar.after(box); else main.prepend(box); }
+  if (!box) { box = document.createElement('div'); box.id = 'rmkBanner'; const bar = $('#workBar') || $('#hSerBar'); if (bar && main.contains(bar)) bar.after(box); else main.prepend(box); }
   const rate = S.prodRate || 1340;
   box.innerHTML = `<div class="card rmk">
     <div class="row" style="gap:8px"><b>🔁 재제작 승인 필요 ${rows.length}건</b>
@@ -10739,8 +10802,10 @@ async function episodeStages(epIds, seriesId) {
     q(S.sb.from('edit_renders').select('episode_id,status,rev,created_at,files').eq('kind', 'preview').in('episode_id', epIds).order('created_at', { ascending: false })),
     seriesId ? q(S.sb.from('bible_entries').select('id,photo_source,bible_versions(status,image_paths)').eq('series_id', seriesId).eq('category', 'character')).catch(() => []) : [],
     q(S.sb.from('auto_runs').select('id,status,episode_ids,from_stage,to_stage,state').in('status', ['running', 'paused'])).catch(() => []),
-    q(S.sb.from('pipeline_tasks').select('episode_id,kind,cut_id').in('episode_id', epIds).in('status', ['queued', 'running']).in('kind', ['writers_room', 'director', 'gpt_cast', 'assemble'])).catch(() => []),
+    q(S.sb.from('pipeline_tasks').select('episode_id,kind,cut_id').in('episode_id', epIds).in('status', ['queued', 'running']).in('kind', ['writers_room', 'director', 'gpt_cast', 'assemble', 'generate', 'prep_cut', 'store', 'video_review', 'edit_command', 'bgm', 'upscale'])).catch(() => []),
   ]);
+  const bibBusy = seriesId ? (await q(S.sb.from('pipeline_tasks').select('series_id,payload').in('status', ['queued', 'running']).in('kind', ['bible_extract', 'gpt_cast', 'photo_design', 'photo_set'])).catch(() => []))
+    .some(t => (t.series_id || t.payload?.series_id) === seriesId) : false;
   // 인물: 적용본 기준(예전엔 없는 열을 읽어 늘 0명 → 인물이 없어도 '준비됨'으로 보였음)
   const actV = c => (c.bible_versions || []).find(v => v.status === 'active');
   const noPhoto = chars.filter(c => actV(c) && !(actV(c).image_paths || []).length && (c.photo_source || 'auto') !== 'upload').length;
@@ -10760,7 +10825,11 @@ async function episodeStages(epIds, seriesId) {
     if (pr?.first) done.add(4);
     if (pr?.first && rd?.status === 'done' && rd.rev === pr.rev) done.add(5);
     out[id] = { done, ms, run, conf, draft: drafts.some(d => d.episode_id === id && freshDraft(d, conf)), runStage: run ? (run.state?.[id]?.stage ?? run.from_stage) : null, waiting: run?.state?.[id]?.waiting || null,
-      left: ms.filter(c => !c.best_take_id), noPhoto, pendChars, nChars, render: rd, secs: ms.reduce((a, c) => a + (c.seconds || 0), 0), busyDir: bz('director'), busyWr: bz('writers_room') };
+      left: ms.filter(c => !c.best_take_id), noPhoto, pendChars, nChars, render: rd, secs: ms.reduce((a, c) => a + (c.seconds || 0), 0), busyDir: bz('director'), busyWr: bz('writers_room'),
+      // 단계별로 실제로 돌고 있는 일(완전 자동이 아니어도 '진행 중'으로, 대표 지적 12/10)
+      busyAt: [bz('writers_room'), bibBusy, busy.some(t => t.episode_id === id && t.kind === 'director'),
+        ms.some(c => ['generating', 'approved'].includes(c.status)) || busy.some(t => t.episode_id === id && ['generate', 'prep_cut', 'store', 'video_review'].includes(t.kind)),
+        busy.some(t => t.episode_id === id && ['assemble', 'edit_command', 'bgm'].includes(t.kind)), ['queued', 'running'].includes(rd?.status) || busy.some(t => t.episode_id === id && t.kind === 'upscale')] };
   }
   return out;
 }
@@ -10768,17 +10837,19 @@ async function episodeStages(epIds, seriesId) {
 function stageLine(i, st) {
   if (!st) return '';
   if (i === 0) return st.busyWr ? '작가실이 다듬는 중' : st.draft ? '다듬은 대본 확정 전' : st.conf ? `확정 v${st.conf.version_no}` : '원고';
+  if (i === 1 && st.busyAt?.[1]) return '인물 찾기·사진 만드는 중';
   if (i === 1) return !st.nChars ? '인물 없음 · 대본에서 찾기' : st.pendChars ? `적용 대기 인물 ${st.pendChars}명` : st.noPhoto ? `사진 없는 인물 ${st.noPhoto}명` : '인물 시트 준비됨';
   if (i === 2) return st.busyDir ? '감독 설계 중' : st.ms.length ? `생성 ${st.ms.length}개` : '설계 전';
-  if (i === 3) return st.ms.length ? `생성 ${st.ms.length - st.left.length} / ${st.ms.length}` : '—';
-  if (i === 4) return st.done.has(4) ? '조립됨' : '자동 조립';
+  if (i === 3) return st.ms.length ? `생성 ${st.busyAt?.[3] ? '중 ' : ''}${st.ms.length - st.left.length} / ${st.ms.length}` : '—';
+  if (i === 4) return st.busyAt?.[4] ? '조립 중' : st.done.has(4) ? '조립됨' : '자동 조립';
+  if (st.busyAt?.[5]) return '미리보기 만드는 중';
   return st.render?.status === 'done' ? `미리보기 ${fmtMS(st.render.files?.seconds || 0)}` : '미리보기';
 }
 function stepTiles(st, run, epId) {
   const cur = run ? (run.state?.[epId]?.stage ?? run.from_stage) : -1, waiting = run?.state?.[epId]?.waiting;
   return `<div class="steps6">${AUTO_STAGES.map((l, i) => {
     const out = run && (i < run.from_stage || i > run.to_stage);
-    const k = st?.done.has(i) && !(run && i === cur) ? 'done' : run && i === cur ? (waiting ? 'stop' : 'run') : '';
+    const k = run && i === cur ? (waiting ? 'stop' : 'run') : st?.busyAt?.[i] ? 'run' : st?.done.has(i) ? 'done' : '';
     const tail = k === 'run' && i === 3 && st?.ms.length ? `<div class="bar"><i style="width:${Math.round((st.ms.length - st.left.length) / st.ms.length * 100)}%"></i></div>`
       : `<div class="d">${k === 'done' ? '완료' : k === 'run' ? '진행 중' : k === 'stop' ? '대표 확인 대기' : out ? '범위 밖' : '대기'}</div>`;
     return `<a class="stp ${k} ${out ? 'out' : ''}" data-hgo="${AUTO_TAB[i]}" data-ep="${epId}"><div class="n">${i + 1} ${l}</div><div class="t">${esc(stageLine(i, st))}</div>${tail}</a>`; }).join('')}</div>`;
@@ -11426,6 +11497,8 @@ async function viewEpisode(pane, ep) {
   const first = versions.at(-1);
   // 올린 원고만 있고 작가실이 다듬은 대본은 아직 없음(원고가 '확정 대기'로 보여 헷갈리던 것)
   const rawOnly = !!drafts[0] && drafts[0].id === first?.id, hasWr = versions.some(v => v.id !== first?.id);
+  // 작가실이 지금 다듬는 중이면 가운데 칸·버튼에 바로 보이게(대표 지적 12/10: 대본 탭에서 안 보임)
+  const wrBusy = (await q(S.sb.from('pipeline_tasks').select('status,progress,started_at').eq('episode_id', ep.id).eq('kind', 'writers_room').in('status', ['queued', 'running']).limit(1)).catch(() => []))[0];
   const [props, gcuts] = await Promise.all([
     q(S.sb.from('story_proposals').select('id,scene_no,kind,proposed_text,reason,current_text,status,auto_applied,created_at').eq('episode_id', ep.id)
       .or('status.eq.proposed,and(kind.eq.pacing,auto_applied.eq.true)').order('created_at', { ascending: false })).catch(() => []),
@@ -11449,11 +11522,11 @@ async function viewEpisode(pane, ep) {
     `<select id="epStatus" aria-label="화 상태" style="width:auto;background:var(--panel)">${Object.entries(EP_STATUS).map(([k, l]) => `<option value="${k}" ${k === ep.status ? 'selected' : ''}>${l}</option>`).join('')}</select>`)}
   <div class="steps3" style="display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px;margin-bottom:16px">
     <div class="card" style="padding:16px 18px;margin:0"><div class="quiet" style="font-size:12px">원고</div><div style="font-weight:700;margin-top:4px">${first ? `대표 원고 · ${new Date(first.created_at).toLocaleDateString('ko-KR', { month: 'numeric', day: 'numeric' })}` : '아직 없음'}</div><div class="quiet" style="font-size:12px;margin-top:6px">${firstNos.length ? `S#${firstNos[0]}~${firstNos.at(-1)} · 씬 ${firstNos.length}` : first ? '씬 구분 전' : '원고를 넣으세요'}</div></div>
-    <div class="card" style="padding:16px 18px;margin:0"><div class="quiet" style="font-size:12px">작가실이 다듬은 대본</div><div style="font-weight:700;margin-top:4px">${rawOnly || !hasWr ? '아직 없음' : drafts.length ? `확정 대기 ${drafts.length}개` : cur ? `v${cur.version_no} · ${esc((cur.change_summary || '감정선·씬 정리').slice(0, 24))}` : '아직 없음'}</div><div class="quiet" style="font-size:12px;margin-top:6px">${rawOnly ? '원고를 그대로 확정하거나 작가실에 다듬기를 맡기세요' : !hasWr ? '원고 그대로 확정했습니다' : ''}${rawOnly || !hasWr ? '' : props.length ? `<span style="color:var(--warn)">흐름 변경 제안 ${props.length}</span>` : '흐름 변경 제안 없음'}${pace.length ? ` · <span style="color:var(--accent-ink)">늘어짐 주의 ${pace.length}</span>` : paceAuto.length ? ` · 늘어짐 자동 반영 ${paceAuto.length}` : ''}</div></div>
+    <div class="card" style="padding:16px 18px;margin:0"><div class="quiet" style="font-size:12px">작가실이 다듬은 대본</div><div style="font-weight:700;margin-top:4px">${wrBusy ? `<span class="spin"></span> ${wrBusy.status === 'running' ? '작가실이 다듬는 중' : '다듬기 차례 기다림'}` : rawOnly || !hasWr ? '아직 없음' : drafts.length ? `확정 대기 ${drafts.length}개` : cur ? `v${cur.version_no} · ${esc((cur.change_summary || '감정선·씬 정리').slice(0, 24))}` : '아직 없음'}</div><div class="quiet" style="font-size:12px;margin-top:6px">${wrBusy ? esc(wrBusy.progress || '곧 시작합니다') + (wrBusy.started_at ? ` · ${Math.max(0, Math.round((Date.now() - new Date(wrBusy.started_at)) / 60000))}분째` : '') : rawOnly ? '원고를 그대로 확정하거나 작가실에 다듬기를 맡기세요' : !hasWr ? '원고 그대로 확정했습니다' : ''}${wrBusy || rawOnly || !hasWr ? '' : props.length ? `<span style="color:var(--warn)">흐름 변경 제안 ${props.length}</span>` : '흐름 변경 제안 없음'}${pace.length ? ` · <span style="color:var(--accent-ink)">늘어짐 주의 ${pace.length}</span>` : paceAuto.length ? ` · 늘어짐 자동 반영 ${paceAuto.length}` : ''}</div></div>
     <div class="card" style="padding:16px 18px;margin:0;${cur ? 'border:2px solid #10B981' : ''}"><div style="font-size:12px;color:${cur ? 'var(--good)' : 'var(--quiet)'}">확정본 (제작 기준)</div><div style="font-weight:700;margin-top:4px">${cur ? `v${cur.version_no} 확정 · ${cur.confirmed_at ? new Date(cur.confirmed_at).toLocaleDateString('ko-KR', { month: 'numeric', day: 'numeric' }) : ''}` : '확정 전'}</div><div style="font-size:12px;color:${cur ? 'var(--good)' : 'var(--quiet)'};margin-top:6px">${nGen ? `생성 ${nGen}개가 이 대본으로 설계됨` : cur ? '아직 생성 리스트 없음' : '확정해야 제작에 쓰입니다'}</div></div>
   </div>
   ${scNos.length ? `<section class="card" aria-label="씬" style="padding:8px 0">
-    <div class="row" style="padding:12px 24px"><b style="font-size:16px">씬 ${scNos.length}</b><span class="quiet" style="font-size:12px">${rawOnly ? '원고 기준(확정 전)' : drafts[0] ? '작가실이 다듬은 대본 기준(확정 전)' : cur ? `확정본 v${cur.version_no} 기준` : '원고 기준'}</span><div class="row" style="margin-left:auto;gap:8px"><button class="btn" id="scWr" title="AI 작가실이 원고를 장소별 씬으로 나누고 말투·감정선·늘어짐을 한 번 손봅니다(대사는 그대로, Claude 수백 원). 다듬은 대본은 확정 전까지 제작에 쓰이지 않습니다">✎ ${hasWr ? '작가실의 다듬기 다시' : '작가실의 다듬기'}</button>${drafts.length ? `<button class="btn dark" id="scConf" title="${rawOnly ? '올린 원고를 손대지 않고 그대로 제작 기준으로 확정합니다' : '작가실이 다듬은 대본을 제작 기준으로 확정합니다'}">✓ ${rawOnly ? '원고 그대로 확정' : '다듬은 대본 확정'}</button>` : cur ? `<button class="btn dark" id="scGo">제작으로</button>` : ''}</div></div>
+    <div class="row" style="padding:12px 24px"><b style="font-size:16px">씬 ${scNos.length}</b><span class="quiet" style="font-size:12px">${rawOnly ? '원고 기준(확정 전)' : drafts[0] ? '작가실이 다듬은 대본 기준(확정 전)' : cur ? `확정본 v${cur.version_no} 기준` : '원고 기준'}</span><div class="row" style="margin-left:auto;gap:8px"><button class="btn" id="scWr" ${wrBusy ? 'disabled' : ''} title="AI 작가실이 원고를 장소별 씬으로 나누고 말투·감정선·늘어짐을 한 번 손봅니다(대사는 그대로, Claude 수백 원). 다듬은 대본은 확정 전까지 제작에 쓰이지 않습니다">${wrBusy ? '<span class="spin"></span> 다듬는 중' : `✎ ${hasWr ? '작가실의 다듬기 다시' : '작가실의 다듬기'}`}</button>${drafts.length ? `<button class="btn dark" id="scConf" title="${rawOnly ? '올린 원고를 손대지 않고 그대로 제작 기준으로 확정합니다' : '작가실이 다듬은 대본을 제작 기준으로 확정합니다'}">✓ ${rawOnly ? '원고 그대로 확정' : '다듬은 대본 확정'}</button>` : cur ? `<button class="btn dark" id="scGo">제작으로</button>` : ''}</div></div>
     ${scNos.map(n => { const i = scn[n], ps = props.filter(p => +p.scene_no === n), pa = pace.filter(p => +p.scene_no === n), pd = paceAuto.filter(p => +p.scene_no === n);
       return `<div style="display:flex;gap:14px;align-items:flex-start;padding:12px 24px;border-top:1px solid var(--line);flex-wrap:wrap;${ps.length ? 'background:var(--warn-soft)' : pa.length ? 'background:var(--accent-soft)' : ''}"><b style="width:44px;font-size:13px">S#${n}</b>
         <div style="flex:1;min-width:200px;font-size:13px"><b>${esc(i.place || '')}</b>${i.cast ? ` · ${esc(i.cast)}` : ''}${i.time ? ` · ${esc(i.time)}` : ''}
