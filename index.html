@@ -10807,10 +10807,12 @@ async function episodeStages(epIds, seriesId) {
     q(S.sb.from('edit_renders').select('episode_id,status,rev,created_at,files').eq('kind', 'preview').in('episode_id', epIds).order('created_at', { ascending: false })),
     seriesId ? q(S.sb.from('bible_entries').select('id,photo_source,bible_versions(status,image_paths)').eq('series_id', seriesId).eq('category', 'character')).catch(() => []) : [],
     q(S.sb.from('auto_runs').select('id,status,episode_ids,from_stage,to_stage,state').in('status', ['running', 'paused'])).catch(() => []),
-    q(S.sb.from('pipeline_tasks').select('episode_id,kind,cut_id').in('episode_id', epIds).in('status', ['queued', 'running']).in('kind', ['writers_room', 'director', 'gpt_cast', 'assemble', 'generate', 'prep_cut', 'store', 'video_review', 'edit_command', 'bgm', 'upscale'])).catch(() => []),
+    q(S.sb.from('pipeline_tasks').select('episode_id,kind,cut_id,status,started_at').in('episode_id', epIds).in('status', ['queued', 'running']).in('kind', ['writers_room', 'director', 'gpt_cast', 'assemble', 'generate', 'prep_cut', 'store', 'video_review', 'edit_command', 'bgm', 'upscale'])).catch(() => []),
   ]);
-  const bibBusy = seriesId ? (await q(S.sb.from('pipeline_tasks').select('series_id,payload').in('status', ['queued', 'running']).in('kind', ['bible_extract', 'gpt_cast', 'photo_design', 'photo_set'])).catch(() => []))
-    .some(t => (t.series_id || t.payload?.series_id) === seriesId) : false;
+  const bibTasks = seriesId ? (await q(S.sb.from('pipeline_tasks').select('series_id,payload,kind,status,started_at').in('status', ['queued', 'running']).in('kind', ['bible_extract', 'gpt_cast', 'photo_design', 'photo_set'])).catch(() => []))
+    .filter(t => (t.series_id || t.payload?.series_id) === seriesId) : [];
+  const bibBusy = bibTasks.length > 0;
+  await taskStats();
   // 인물: 적용본 기준(예전엔 없는 열을 읽어 늘 0명 → 인물이 없어도 '준비됨'으로 보였음)
   const actV = c => (c.bible_versions || []).find(v => v.status === 'active');
   const noPhoto = chars.filter(c => actV(c) && !(actV(c).image_paths || []).length && (c.photo_source || 'auto') !== 'upload').length;
@@ -10832,6 +10834,11 @@ async function episodeStages(epIds, seriesId) {
     out[id] = { done, ms, run, conf, draft: drafts.some(d => d.episode_id === id && freshDraft(d, conf)), runStage: run ? (run.state?.[id]?.stage ?? run.from_stage) : null, waiting: run?.state?.[id]?.waiting || null,
       left: ms.filter(c => !c.best_take_id), noPhoto, pendChars, nChars, render: rd, secs: ms.reduce((a, c) => a + (c.seconds || 0), 0), busyDir: bz('director'), busyWr: bz('writers_room'),
       // 단계별로 실제로 돌고 있는 일(완전 자동이 아니어도 '진행 중'으로, 대표 지적 12/10)
+      // 단계별 지금 일이 시작된 때(남은 시간 계산용)
+      since: [['writers_room'], null, ['director'], ['generate', 'prep_cut', 'store', 'video_review'], ['assemble', 'edit_command', 'bgm'], ['upscale']].map((ks, i) => {
+        const ts = i === 1 ? bibTasks : busy.filter(t => t.episode_id === id && ks.includes(t.kind) && (i !== 2 || !t.cut_id));
+        const s = ts.filter(t => t.started_at).map(t => +new Date(t.started_at)); return s.length ? Math.min(...s) : null; }),
+      bibExtracting: bibTasks.some(t => t.kind === 'bible_extract'),
       busyAt: [bz('writers_room'), bibBusy, busy.some(t => t.episode_id === id && t.kind === 'director'),
         ms.some(c => ['generating', 'approved'].includes(c.status)) || busy.some(t => t.episode_id === id && ['generate', 'prep_cut', 'store', 'video_review'].includes(t.kind)),
         busy.some(t => t.episode_id === id && ['assemble', 'edit_command', 'bgm'].includes(t.kind)), ['queued', 'running'].includes(rd?.status) || busy.some(t => t.episode_id === id && t.kind === 'upscale')] };
@@ -10850,14 +10857,61 @@ function stageLine(i, st) {
   if (st.busyAt?.[5]) return '미리보기 만드는 중';
   return st.render?.status === 'done' ? `미리보기 ${fmtMS(st.render.files?.seconds || 0)}` : '미리보기';
 }
+// 걸린 시간 통계(대표 요청 12/10: 진행 중·대기 칸에 얼마나 걸릴지): 최근 끝난 일의 종류별 시간(80% 지점, 넉넉하게). 10분마다 새로.
+async function taskStats() {
+  if (S.taskStatsAt && Date.now() - S.taskStatsAt < 600e3) return S.taskStats;
+  const rows = await q(S.sb.from('pipeline_tasks').select('kind,cut_id,started_at,finished_at').eq('status', 'done').not('started_at', 'is', null)
+    .in('kind', ['writers_room', 'bible_extract', 'photo_design', 'coord_review', 'director', 'generate', 'store', 'assemble']).order('finished_at', { ascending: false }).limit(1000)).catch(() => []);
+  const by = {};
+  rows.forEach(x => { const k = x.kind === 'director' ? (x.cut_id ? 'director_cut' : 'director') : x.kind; const d = (new Date(x.finished_at) - new Date(x.started_at)) / 1000; if (d >= 0 && d < 7200) (by[k] = by[k] || []).push(d); });
+  const p80 = a => { const s = [...a].sort((x, y) => x - y); return s[Math.min(s.length - 1, Math.floor(s.length * 0.8))]; };
+  const def = { writers_room: 360, bible_extract: 810, photo_design: 55, coord_review: 16, director: 600, generate: 260, store: 5, assemble: 20 };
+  S.taskStats = Object.fromEntries(Object.keys(def).map(k => [k, by[k]?.length >= 3 ? Math.max(p80(by[k]), k === 'writers_room' ? 300 : 0) : def[k]]));
+  S.taskStatsAt = Date.now();
+  return S.taskStats;
+}
+// 단계 하나가 이 화에서 처음부터 끝까지 걸릴 시간(초)
+function stageDur(i, st) {
+  const T = S.taskStats || {}; if (!st) return 0;
+  if (i === 0) return T.writers_room || 360;
+  if (i === 1) { const need = st.nChars ? st.noPhoto + st.pendChars : 8;   // 아직 인물을 안 찾았으면 8명쯤으로
+    return (st.nChars ? 0 : (T.bible_extract || 810)) + need * ((T.photo_design || 55) + 2 * (T.coord_review || 16)); }
+  if (i === 2) return T.director || 600;
+  if (i === 3) { const n = st.ms.length ? st.left.length : 8; return Math.ceil(n / 3) * (T.generate || 260) * 1.3 + n * (T.store || 5); }
+  if (i === 4) return (T.assemble || 20) + 20;
+  return 90;
+}
+const fmtDur = s => s < 90 ? '1분 안팎' : s < 3600 ? `약 ${Math.round(s / 60)}분` : `약 ${Math.floor(s / 3600)}시간 ${Math.round((s % 3600) / 60)}분`;
+// 칸마다: 진행 중이면 남은 시간, 기다리는 칸이면 언제 시작할지(자동 진행 범위 안에서 앞 단계 시간을 더함)
+function stageEta(st, run, epId) {
+  const out = {}; if (!st) return out;
+  const cur = run ? (run.state?.[epId]?.stage ?? run.from_stage) : -1, waiting = run?.state?.[epId]?.waiting;
+  let acc = 0;
+  for (let i = 0; i < 6; i++) {
+    const going = (run && i === cur && !waiting) || st.busyAt?.[i];
+    if (going) {
+      const full = stageDur(i, st), since = st.since?.[i], el = since ? (Date.now() - since) / 1000 : 0;
+      const left = full - el;
+      out[i] = left > 30 ? `남은 시간 ${fmtDur(left)}` : '거의 끝남(예상보다 조금 더)';
+      if (run && i === cur) acc = Math.max(left, 60);
+    } else if (run && i > cur && i <= run.to_stage && !st.done.has(i) && !waiting) {
+      out[i] = `${fmtDur(acc)} 뒤 시작 · ${fmtDur(stageDur(i, st))} 걸림`;
+      acc += stageDur(i, st);
+    }
+  }
+  if (run && !waiting && acc > 0) out.total = acc;
+  return out;
+}
 function stepTiles(st, run, epId) {
+  const eta = stageEta(st, run, epId);
   const cur = run ? (run.state?.[epId]?.stage ?? run.from_stage) : -1, waiting = run?.state?.[epId]?.waiting;
   return `<div class="steps6">${AUTO_STAGES.map((l, i) => {
     const out = run && (i < run.from_stage || i > run.to_stage);
     const k = run && i === cur ? (waiting ? 'stop' : 'run') : st?.busyAt?.[i] ? 'run' : st?.done.has(i) ? 'done' : '';
     const tail = k === 'run' && i === 3 && st?.ms.length ? `<div class="bar"><i style="width:${Math.round((st.ms.length - st.left.length) / st.ms.length * 100)}%"></i></div>`
       : `<div class="d">${k === 'done' ? '완료' : k === 'run' ? '진행 중' : k === 'stop' ? '대표 확인 대기' : out ? '범위 밖' : '대기'}</div>`;
-    return `<a class="stp ${k} ${out ? 'out' : ''}" data-hgo="${AUTO_TAB[i]}" data-ep="${epId}"><div class="n">${i + 1} ${l}</div><div class="t">${esc(stageLine(i, st))}</div>${tail}</a>`; }).join('')}</div>`;
+    const etaLine = eta[i] ? `<div class="d" style="font-weight:600">${esc(eta[i])}</div>` : '';
+    return `<a class="stp ${k} ${out ? 'out' : ''}" data-hgo="${AUTO_TAB[i]}" data-ep="${epId}"><div class="n">${i + 1} ${l}</div><div class="t">${esc(stageLine(i, st))}</div>${tail}${etaLine}</a>`; }).join('')}</div>${eta.total ? `<div class="quiet" style="font-size:12.5px;margin-top:6px">끝까지 ${fmtDur(eta.total)} 예상 · 최근 작업 시간으로 계산(대표 확인·실패가 생기면 더 걸림)</div>` : ''}`;
 }
 
 async function viewHome(main) {
