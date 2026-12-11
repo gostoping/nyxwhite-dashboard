@@ -10,7 +10,7 @@ Supabase(중앙 기록 창고)만 바라보고 일합니다.
   새 버전이 시작에 계속 실패하면 이전 버전으로 되돌립니다.
 표준 라이브러리만 씁니다. 설정은 같은 폴더의 config.json(설치할 때 자동 생성)에 있습니다.
 """
-VERSION = "1.63.0"
+VERSION = "1.63.1"
 
 import base64
 import glob
@@ -5995,6 +5995,7 @@ def t_bgm(t):
     local = os.path.join(HOME, "work", f"bgm_{uuid.uuid4().hex[:8]}.mp3")
     with open(local, "wb") as f:
         f.write(data)
+    bgm_loud(local)
     path = storage_upload(f"music/{p.get('series_id') or 'series'}/el_{uuid.uuid4().hex[:8]}.mp3", local, "audio/mpeg")
     os.remove(local)
     log_cost("audio", "elevenlabs", "music", {"seconds": secs}, episode_id=ep, note=f"배경음악: {p.get('name') or ''}", outcome="success")
@@ -6017,6 +6018,19 @@ BGM_SYSTEM = """너는 한국 드라마의 음악 감독(감독과 함께 일함
 - gain: 0.25~0.45(대사 많은 큐는 낮게).
 답: <json>{"palette": "영어 한 줄", "cues": [{"cue_no": 1, "scene_from": 1, "scene_to": 2, "title": "한국어 짧은 이름", "mood": "한국어: 분위기와 고조, 앞뒤 연결", "intensity": 6,
 "transition": "crossfade", "prompt_en": "...", "seconds": 20, "gain": 0.35}]}</json>"""
+
+
+def bgm_loud(local):
+    """배경음악 음량을 방송 기준(-16 LUFS)으로 맞춘다(대표 지적 12/11: ElevenLabs 곡이 작아 대사 밑에 0.3 크기로 깔면 거의 안 들림). 실패하면 원본 그대로."""
+    out = local[:-4] + "_n.mp3"
+    try:
+        r = subprocess.run([ffmpeg(), "-y", "-hide_banner", "-loglevel", "error", "-i", local, "-af", "loudnorm=I=-16:TP=-1.5:LRA=11",
+                            "-ar", "48000", "-c:a", "libmp3lame", "-b:a", "192k", out], capture_output=True, timeout=300)
+        if r.returncode == 0 and os.path.getsize(out) > 1000:
+            os.replace(out, local)
+    except Exception as e:
+        log(f"배경음악 음량 맞추기 건너뜀: {e}")
+    return local
 
 
 def bgm_scene_secs(ep_id, script_text):
@@ -6072,6 +6086,21 @@ def t_bgm_plan(t):
 def t_bgm_make(t):
     p = t.get("payload") or {}
     ep = t.get("episode_id")
+    if p.get("renorm"):   # 이미 만든 곡의 음량만 맞춰 새 파일로(편집실이 다음에 열 때 음악 줄 경로를 저절로 바꿈)
+        n = 0
+        for c in rpc("agent_bgm_cues", p_token=TOKEN, p_episode=ep) or []:
+            if c.get("status") != "ready" or not c.get("path") or "_n" in c["path"].rsplit("/", 1)[-1]:
+                continue
+            progress(f"배경음악 큐 {c['cue_no']} 음량 맞추는 중")
+            local = os.path.join(HOME, "work", f"cue_{uuid.uuid4().hex[:8]}.mp3")
+            with urllib.request.urlopen(storage_signed_url("takes", c["path"]), timeout=120) as r, open(local, "wb") as f:
+                f.write(r.read())
+            bgm_loud(local)
+            path = storage_upload(c["path"][:-4] + f"_n{uuid.uuid4().hex[:4]}.mp3", local, "audio/mpeg")
+            os.remove(local)
+            rpc("agent_bgm_cue_set", p_token=TOKEN, p_id=c["id"], p={"path": path})
+            n += 1
+        return f"배경음악 {n}곡 음량 맞춤(-16 LUFS)"
     cues = [c for c in rpc("agent_bgm_cues", p_token=TOKEN, p_episode=ep) or [] if c.get("status") in ("planned", "failed") and c.get("transition") != "skip"]
     gs = (rpc("agent_context", p_token=TOKEN, p_episode=ep) or {}).get("settings") or {}
     model = (gs.get("generation") or {}).get("music_model") or "music_v2"
@@ -6084,6 +6113,7 @@ def t_bgm_make(t):
             local = os.path.join(HOME, "work", f"cue_{uuid.uuid4().hex[:8]}.mp3")
             with open(local, "wb") as f:
                 f.write(data)
+            bgm_loud(local)
             path = storage_upload(f"music/cues/{ep}/cue{c['cue_no']}_{uuid.uuid4().hex[:6]}.mp3", local, "audio/mpeg")
             os.remove(local)
             log_cost("audio", "elevenlabs", "music", {"seconds": int(c.get("seconds") or 30)}, episode_id=ep, note=f"배경음악 큐 {c['cue_no']}: {c.get('title') or ''}", outcome="success")
