@@ -10,7 +10,7 @@ Supabase(중앙 기록 창고)만 바라보고 일합니다.
   새 버전이 시작에 계속 실패하면 이전 버전으로 되돌립니다.
 표준 라이브러리만 씁니다. 설정은 같은 폴더의 config.json(설치할 때 자동 생성)에 있습니다.
 """
-VERSION = "1.62.1"
+VERSION = "1.62.2"
 
 import base64
 import glob
@@ -3528,9 +3528,11 @@ def tts_line(voice_id, text, tags, model):
         raise RuntimeError(f"목소리 만들기 실패 {e.code}: {e.read()[:200]!r}") from None
 
 
-def el_music(prompt, seconds, model="music_v1"):
+def el_music(prompt, seconds, model="music_v2"):
     """ElevenLabs Music: 가사 없는 배경음악(mp3)을 만든다. 길이 3~600초."""
-    body = {"prompt": prompt[:2000], "music_length_ms": int(max(3, min(600, seconds)) * 1000), "model_id": model or "music_v1",
+    if not model or model == "music_v1":   # music_v1은 2027-01-31 ElevenLabs에서 없어짐(대표 결정 12/11: v2로 연결)
+        model = "music_v2"
+    body = {"prompt": prompt[:2000], "music_length_ms": int(max(3, min(600, seconds)) * 1000), "model_id": model,
             "force_instrumental": True}
     req = urllib.request.Request("https://api.elevenlabs.io/v1/music?output_format=mp3_44100_128", data=json.dumps(body).encode(), method="POST",
                                  headers={"xi-api-key": el_key(), "Content-Type": "application/json", "Accept": "audio/mpeg"})
@@ -5989,7 +5991,7 @@ def t_bgm(t):
     if tool != "elevenlabs":
         raise RuntimeError(f"배경음악 도구 '{tool}'는 아직 자동 생성을 지원하지 않습니다(설정 → 제작 → 소리 도구)")
     progress(f"ElevenLabs가 배경음악 {secs}초를 만드는 중")
-    data = el_music(prompt + " Instrumental only, no vocals, cinematic drama underscore that sits under dialogue.", secs, p.get("model") or "music_v1")
+    data = el_music(prompt + " Instrumental only, no vocals, cinematic drama underscore that sits under dialogue.", secs, p.get("model") or "music_v2")
     local = os.path.join(HOME, "work", f"bgm_{uuid.uuid4().hex[:8]}.mp3")
     with open(local, "wb") as f:
         f.write(data)
