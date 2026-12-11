@@ -17799,6 +17799,7 @@ async function edCueBox(box) {
     const blocks = edCueBlocks(cues);
     if (!blocks.length) return toast('타임라인에서 큐의 씬을 찾지 못했습니다(이 화 컷이 타임라인에 있는지 확인)');
     edChange(tl => { tl.music = (tl.music || []).filter(m => !m.cue_id).concat(blocks); });
+    await edSign();   // 새로 넣은 곡의 재생 주소(이게 없어서 넣은 음악이 재생 때 안 들렸음, 12/11)
     toast(`감독 음악 ${blocks.length}곡을 씬 위치에 넣었습니다(직접 넣은 음악은 그대로). 블록을 끌어 옮기거나 크기·페이드를 고칠 수 있습니다`); re(); }); }
 }
 function edMusicBlock(m) {
@@ -18516,7 +18517,8 @@ function edBindHead() {
 function edMusicLen(m) { const d = Math.max(0.5, (+m.out || 0) - (+m.in || 0)); const T = ED.L?.total || edLayout().total; return Math.max(0.5, Math.min(d, T - (+m.start || 0))); }
 function edMusicSync() {
   for (const m of ED.tl.music) {
-    const url = ED.urls[m.path]; if (!url) continue;
+    const url = ED.urls[m.path];
+    if (!url) { if (m.path && !ED.signing) { ED.signing = true; edSign().catch(() => {}).finally(() => { ED.signing = false; }); } continue; }   // 주소가 없는 음악은 받아 와서 다음 순간부터 재생
     const a = edMusicEls[m.id] || (edMusicEls[m.id] = Object.assign(new Audio(url), { preload: 'auto' }));
     const rel = ED.t - (+m.start || 0), dur = (+m.out || 0) - (+m.in || 0);
     if (ED.playing && rel >= 0 && rel < dur && ED.mode !== 'voice') {
