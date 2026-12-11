@@ -745,7 +745,7 @@ Supabase(중앙 기록 창고)만 바라보고 일합니다.
   새 버전이 시작에 계속 실패하면 이전 버전으로 되돌립니다.
 표준 라이브러리만 씁니다. 설정은 같은 폴더의 config.json(설치할 때 자동 생성)에 있습니다.
 """
-VERSION = "1.62.0"
+VERSION = "1.62.1"
 
 import base64
 import glob
@@ -8388,6 +8388,8 @@ def auto_s4_timeline(run, ep, st, es, ctx):
         if keep and (float(keep.get("out") or src) < src - 0.05 or float(keep.get("in") or 0) > 0):   # 대표가 손으로 자른 것은 그대로
             cin, out = float(keep.get("in") or 0), float(keep.get("out") or src)
             kept += 1
+        elif (c.get("staging") or {}).get("keep_full_end"):   # 대표가 '무료 손질 — 끝까지 쓰기'를 고른 컷(12/11)
+            out = src
         else:
             out = auto_freeze_out(tk, c.get("code") or "")
             if out and out < src:
@@ -10659,7 +10661,8 @@ async function remakeBanner(tab) {
   const rate = S.prodRate || 1340;
   box.innerHTML = `<div class="card rmk">
     <div class="row" style="gap:8px"><b>🔁 재제작 승인 필요 ${rows.length}건</b>
-      <span class="quiet" style="font-size:12.5px">감수·연결 점검에서 다시 만들어야 한다고 본 컷입니다. 보고 승인하면 감독이 보완해 다시 만들고, 승인 전에는 만들지 않습니다.</span></div>
+      <span class="quiet" style="font-size:12.5px">감수·연결 점검에서 다시 만들어야 한다고 본 컷입니다. 승인하면 감독이 보완해 다시 만들고, 승인 전에는 만들지 않습니다.</span>
+      ${rows.length > 1 ? `<span style="margin-left:auto"></span><button class="btn small primary" id="rmkAllOk">모두 승인 · ${usdKrw(rows.reduce((a, r) => a + (+r.est_usd || 0), 0), rate)}</button><button class="btn small" id="rmkAllKeep">모두 그대로 쓰기</button>` : ''}</div>
     ${rows.map(r => `<div class="it" data-rmk="${esc(r.id)}">
       <div class="row" style="gap:6px"><b>${r.episodes?.number ? esc(r.episodes.number + '화') + ' ' : ''}${esc(r.code || (r.scene_no ? 'S#' + r.scene_no : '컷'))}</b>
         ${pill(RMK_KIND[r.kind] || r.kind || '연결', r.kind === 'quality' ? 'bad' : 'warn')}<span class="quiet" style="font-size:12px">${esc(r.source || '')} · ${fmt(r.created_at)}</span></div>
@@ -10668,7 +10671,8 @@ async function remakeBanner(tab) {
       <div class="row" style="gap:6px;margin-top:6px">
         <button class="btn small primary" data-rmk-ok="${esc(r.id)}">보고 승인 — 감독 보완 후 다시 만들기 · ${usdKrw(r.est_usd, rate)}</button>
         ${r.cut_id ? `<button class="btn small" data-rmk-go="${esc(r.id)}">제작 탭에서 컷 보기</button>` : ''}
-        <button class="btn small" data-rmk-no="${esc(r.id)}">다시 만들지 않음</button></div></div>`).join('')}</div>`;
+        ${r.cut_id && /말끝|잘림/.test((r.source || '') + (r.reason || '')) ? `<button class="btn small" data-rmk-full="${esc(r.id)}" title="다시 만들지 않고, 타임라인에서 이 영상의 끝을 자르지 않고 끝까지 씁니다(무료). 말이 실제로 영상 안에서 잘렸다면 이것으로는 고쳐지지 않습니다">무료 손질 — 끝까지 쓰기</button>` : ''}
+        <button class="btn small" data-rmk-no="${esc(r.id)}">그대로 쓰기(다시 만들지 않음)</button></div></div>`).join('')}</div>`;
   const find = id => rows.find(r => r.id === id);
   box.querySelectorAll('[data-rmk-ok]').forEach(b => b.onclick = guard(() => approveRemake(find(b.dataset.rmkOk), b)));
   box.querySelectorAll('[data-rmk-no]').forEach(b => b.onclick = guard(async () => {
@@ -10677,6 +10681,33 @@ async function remakeBanner(tab) {
     await q(S.sb.from('remake_requests').update({ status: 'dismissed', decided_at: new Date().toISOString(), updated_at: new Date().toISOString() }).eq('id', r.id));
     toast('다시 만들지 않기로 했습니다'); remakeBanner(S.tab);
   }));
+  // 대표 요청 12/11: 그대로 쓰기·무료 손질·모두 승인
+  const keepOne = async r => q(S.sb.from('remake_requests').update({ status: 'dismissed', decided_at: new Date().toISOString(), updated_at: new Date().toISOString() }).eq('id', r.id));
+  box.querySelectorAll('[data-rmk-full]').forEach(b => b.onclick = guard(async () => {
+    const r = find(b.dataset.rmkFull);
+    const cut = await q(S.sb.from('production_cuts').select('id,staging').eq('id', r.cut_id).maybeSingle());
+    if (cut) await q(S.sb.from('production_cuts').update({ staging: { ...(cut.staging || {}), keep_full_end: true } }).eq('id', cut.id));   // 자동 조립이 끝을 자르지 않게
+    // 이미 조립된 타임라인이 있으면 그 클립도 바로 끝까지
+    const proj = await q(S.sb.from('edit_projects').select('id,timeline,updated_at').eq('episode_id', r.episode_id).maybeSingle()).catch(() => null);
+    let fixed = 0;
+    if (proj?.timeline?.clips?.length) {
+      const tl = proj.timeline;
+      tl.clips.forEach(c => { if (c.cut_id === r.cut_id && c.src_len && (c.out || 0) < c.src_len) { c.out = c.src_len; fixed++; } });
+      if (fixed) await q(S.sb.from('edit_projects').update({ timeline: tl }).eq('id', proj.id).eq('updated_at', proj.updated_at));
+    }
+    await keepOne(r);
+    toast(`${r.code || '컷'}: 다시 만들지 않고 타임라인에서 영상 끝까지 쓰도록 했습니다(무료)${fixed ? ' · 지금 타임라인에도 반영' : ''}`); remakeBanner(S.tab);
+  }));
+  { const b = box.querySelector('#rmkAllKeep'); if (b) b.onclick = guard(async () => {
+    if (!confirm(`${rows.length}건을 모두 다시 만들지 않고 지금 영상을 그대로 쓸까요?`)) return;
+    for (const r of rows) await keepOne(r);
+    toast(`${rows.length}건 모두 그대로 쓰기로 했습니다`); remakeBanner(S.tab); }); }
+  { const b = box.querySelector('#rmkAllOk'); if (b) b.onclick = guard(async () => {
+    const sum = rows.reduce((a, r) => a + (+r.est_usd || 0), 0);
+    if (!confirm(`${rows.length}건을 모두 승인할까요? 감독이 하나씩 보완한 뒤 다시 만듭니다(약 ${usdKrw(sum, rate)}).`)) return;
+    b.disabled = true; b.innerHTML = '<span class="spin"></span> 맡기는 중…';
+    S.rmkBulk = true; try { for (const r of rows) await approveRemake(r, null); } finally { S.rmkBulk = false; }
+    toast(`${rows.length}건 다시 만들기를 승인했습니다`); remakeBanner(S.tab); }); }
   box.querySelectorAll('[data-rmk-go]').forEach(b => b.onclick = () => {
     const r = find(b.dataset.rmkGo);
     S.episodeId = r.episode_id || S.episodeId; S.rmkFocus = r.cut_id; go('production');
@@ -10698,7 +10729,7 @@ async function remakeBanner(tab) {
 }
 async function approveRemake(r, btn) {
   if (!r) return;
-  if (!confirm(`${r.episodes?.number ? r.episodes.number + '화 ' : ''}${r.code || ''} 다시 만들기를 승인할까요?\n\n왜: ${r.reason || '-'}\n감독에게: ${r.fix || '-'}\n\n감독이 위 보완 내용을 반영해 프롬프트를 고친 뒤 바로 다시 만듭니다.\n예상 비용 ${usdKrw(r.est_usd, S.prodRate || 1340)} (Higgsfield) + Claude 수십 원`)) return;
+  if (!S.rmkBulk && !confirm(`${r.episodes?.number ? r.episodes.number + '화 ' : ''}${r.code || ''} 다시 만들기를 승인할까요?\n\n왜: ${r.reason || '-'}\n감독에게: ${r.fix || '-'}\n\n감독이 위 보완 내용을 반영해 프롬프트를 고친 뒤 바로 다시 만듭니다.\n예상 비용 ${usdKrw(r.est_usd, S.prodRate || 1340)} (Higgsfield) + Claude 수십 원`)) return;
   if (btn) { btn.disabled = true; btn.innerHTML = '<span class="spin"></span> 맡기는 중…'; }
   const now = new Date().toISOString();
   const cut = r.cut_id ? await q(S.sb.from('production_cuts').select('id,status,scene_no,episode_id').eq('id', r.cut_id).maybeSingle()) : null;
@@ -10718,6 +10749,7 @@ async function approveRemake(r, btn) {
   }
   await q(S.sb.from('pipeline_tasks').insert({ kind: 'generate', episode_id: cut.episode_id, scene_no: cut.scene_no, cut_id: cut.id, payload: { after_director: true } }));
   await q(S.sb.from('remake_requests').update({ status: 'approved', decided_at: now, updated_at: now }).eq('id', r.id));
+  if (S.rmkBulk) return;
   toast(`${r.code || '컷'} 다시 만들기를 승인했습니다 — 감독이 보완한 뒤 생성합니다`);
   if (S.tab === 'production' || S.tab === 'edit') go(S.tab); else remakeBanner(S.tab);
 }

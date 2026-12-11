@@ -10,7 +10,7 @@ Supabase(중앙 기록 창고)만 바라보고 일합니다.
   새 버전이 시작에 계속 실패하면 이전 버전으로 되돌립니다.
 표준 라이브러리만 씁니다. 설정은 같은 폴더의 config.json(설치할 때 자동 생성)에 있습니다.
 """
-VERSION = "1.62.0"
+VERSION = "1.62.1"
 
 import base64
 import glob
@@ -7653,6 +7653,8 @@ def auto_s4_timeline(run, ep, st, es, ctx):
         if keep and (float(keep.get("out") or src) < src - 0.05 or float(keep.get("in") or 0) > 0):   # 대표가 손으로 자른 것은 그대로
             cin, out = float(keep.get("in") or 0), float(keep.get("out") or src)
             kept += 1
+        elif (c.get("staging") or {}).get("keep_full_end"):   # 대표가 '무료 손질 — 끝까지 쓰기'를 고른 컷(12/11)
+            out = src
         else:
             out = auto_freeze_out(tk, c.get("code") or "")
             if out and out < src:
