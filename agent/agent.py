@@ -10,7 +10,7 @@ Supabase(중앙 기록 창고)만 바라보고 일합니다.
   새 버전이 시작에 계속 실패하면 이전 버전으로 되돌립니다.
 표준 라이브러리만 씁니다. 설정은 같은 폴더의 config.json(설치할 때 자동 생성)에 있습니다.
 """
-VERSION = "1.63.1"
+VERSION = "1.63.2"
 
 import base64
 import glob
@@ -4534,6 +4534,11 @@ def _generate(t):
             body, refs = {"prompt": cut.get("prompt") or "", "duration": int(cut["seconds"])}, []
         else:
             body, refs = ms_body(t, ctx, cut, gen, res)
+            if not body.get("image_urls"):   # 인물·장소·소품 사진이 하나도 없는 컷(예: 밤하늘·추락): 참고→영상은 사진이 꼭 있어야 해서 글→영상으로(12/11 무한 실패)
+                kind, route = "t2v", vm["routes"]["t2v"]
+                body.pop("image_urls", None); body.pop("audio_urls", None)
+                body["output_format"] = "mp4"
+                progress(f"{cut['code']} 참고 사진 없음 — 글로만 만듭니다(text-to-video)")
         song_note = f" · 샷 {len((cut.get('staging') or {}).get('shots') or [])}개"
     else:
         refs, first_url, last_url = [], None, None
@@ -7672,6 +7677,11 @@ def auto_s3_video(run, ep, st, es, ctx, money):
             if money["spent"] + money["inflight"] + est > run["budget_krw"]:
                 waits.append(auto_wait("budget", f"예산 한도 ₩{run['budget_krw']:,} — 다음 생성({c['code']}, 약 ₩{int(est):,})을 만들면 넘습니다"))
                 break
+            gn = es.setdefault("gen_n", {})   # 같은 컷을 계속 맡기기만 하고 실패하는 고리 막기(12/11: 1,000번 넘게 되풀이)
+            if gn.get(c["id"], 0) >= 3:
+                waits.append(auto_wait("twice", f"{c['code']} 생성을 세 번 맡겼는데 영상이 안 나옵니다 — {(c.get('last_error') or '원인 미상')[:120]}", c["id"]))
+                continue
+            gn[c["id"]] = gn.get(c["id"], 0) + 1
             rpc("agent_auto_generate", p_token=TOKEN, p_run=run["id"], p_cut=c["id"], p_after_director=False)
             money["inflight"] += est
     moving = any(c["id"] in gen_busy or c["status"] in ("approved", "generating") for c in pending)

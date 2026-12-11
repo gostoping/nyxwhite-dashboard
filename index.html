@@ -86,6 +86,11 @@
   .msg.warn { background: rgba(214,140,20,.13); color: var(--warn, #a36a00); }
   .rmk { border: 1.5px solid var(--warn, #d68c14); margin-bottom: 14px; }
   /* 지금 하는 일(모든 탭 맨 위, 대표 지시 12/10) */
+  /* 모든 탭 맨 위 시리즈 고르기(대표 지시 12/11) — 탭 안의 옛 시리즈 고르기는 숨김 */
+  .tsb { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; padding: 12px 18px; margin-bottom: 14px; }
+  .tsb select { width: auto; min-width: 260px; font-weight: 700; }
+  #ser, #bser, #pSer, #eSer, #rSer, #aSer { display: none !important; }
+  .row:has(> #ser) { display: none !important; }
   .wb { margin-bottom: 14px; padding: 12px 18px; display: flex; flex-direction: column; gap: 6px; }
   .wb .wbr { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; font-size: 13.5px; cursor: pointer; border-radius: 8px; padding: 4px 6px; margin: 0 -6px; }
   .wb .wbr:hover { background: var(--soft); }
@@ -745,7 +750,7 @@ Supabase(중앙 기록 창고)만 바라보고 일합니다.
   새 버전이 시작에 계속 실패하면 이전 버전으로 되돌립니다.
 표준 라이브러리만 씁니다. 설정은 같은 폴더의 config.json(설치할 때 자동 생성)에 있습니다.
 """
-VERSION = "1.63.1"
+VERSION = "1.63.2"
 
 import base64
 import glob
@@ -5269,6 +5274,11 @@ def _generate(t):
             body, refs = {"prompt": cut.get("prompt") or "", "duration": int(cut["seconds"])}, []
         else:
             body, refs = ms_body(t, ctx, cut, gen, res)
+            if not body.get("image_urls"):   # 인물·장소·소품 사진이 하나도 없는 컷(예: 밤하늘·추락): 참고→영상은 사진이 꼭 있어야 해서 글→영상으로(12/11 무한 실패)
+                kind, route = "t2v", vm["routes"]["t2v"]
+                body.pop("image_urls", None); body.pop("audio_urls", None)
+                body["output_format"] = "mp4"
+                progress(f"{cut['code']} 참고 사진 없음 — 글로만 만듭니다(text-to-video)")
         song_note = f" · 샷 {len((cut.get('staging') or {}).get('shots') or [])}개"
     else:
         refs, first_url, last_url = [], None, None
@@ -8407,6 +8417,11 @@ def auto_s3_video(run, ep, st, es, ctx, money):
             if money["spent"] + money["inflight"] + est > run["budget_krw"]:
                 waits.append(auto_wait("budget", f"예산 한도 ₩{run['budget_krw']:,} — 다음 생성({c['code']}, 약 ₩{int(est):,})을 만들면 넘습니다"))
                 break
+            gn = es.setdefault("gen_n", {})   # 같은 컷을 계속 맡기기만 하고 실패하는 고리 막기(12/11: 1,000번 넘게 되풀이)
+            if gn.get(c["id"], 0) >= 3:
+                waits.append(auto_wait("twice", f"{c['code']} 생성을 세 번 맡겼는데 영상이 안 나옵니다 — {(c.get('last_error') or '원인 미상')[:120]}", c["id"]))
+                continue
+            gn[c["id"]] = gn.get(c["id"], 0) + 1
             rpc("agent_auto_generate", p_token=TOKEN, p_run=run["id"], p_cut=c["id"], p_after_director=False)
             money["inflight"] += est
     moving = any(c["id"] in gen_busy or c["status"] in ("approved", "generating") for c in pending)
@@ -10381,6 +10396,9 @@ const BUCKET = 'bible';
 const PHOTO_CATS = ['character', 'location', 'background', 'prop'];
 
 const S = { sb: null, user: null, device: null, tab: 'home', seriesId: null, episodeId: null, versionId: null };
+// 고른 시리즈를 이 브라우저에 기억(대표 지적 12/11: 새로고침하면 자꾸 '한국왔더니 아이돌?!'로 돌아감)
+{ let sid = null; try { sid = localStorage.getItem('nix.series'); } catch {}
+  Object.defineProperty(S, 'seriesId', { enumerable: true, get: () => sid, set: v => { sid = v || null; try { v ? localStorage.setItem('nix.series', v) : 0; } catch {} } }); }
 
 const $ = (sel, root = document) => root.querySelector(sel);
 const esc = v => String(v ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -10736,7 +10754,7 @@ function go(tab) {
   // 화면을 빠르게 두 번 그리면(두 번 누름·자동 새로 고침) 먼저 시작한 그리기가 이미 바뀐 화면에서 칸을 못 찾아 오류를 냈다 → 옛 그리기의 오류는 무시
   const seq = S.goSeq = (S.goSeq || 0) + 1;
   views[tab](main)
-    .then(async () => { done(); if (seq !== S.goSeq) return; await workBar(tab).catch(e => console.warn('지금 하는 일 표시 실패', e)); if (seq === S.goSeq) remakeBanner(tab).catch(e => console.warn('재제작 요청 표시 실패', e)); }).catch(e => {
+    .then(async () => { done(); if (seq !== S.goSeq) return; await tabSerBar(tab).catch(e => console.warn('시리즈 고르기 표시 실패', e)); await workBar(tab).catch(e => console.warn('지금 하는 일 표시 실패', e)); if (seq === S.goSeq) remakeBanner(tab).catch(e => console.warn('재제작 요청 표시 실패', e)); }).catch(e => {
       console.error(e);
       if (seq !== S.goSeq || S.tab !== tab) return;
       const where = (String(e?.stack || '').split('\n').find(l => /at (view|render|bind|show)\w*/.test(l)) || '').match(/at (\w+)/)?.[1];
@@ -10774,6 +10792,19 @@ const WB_TAB = { writers_room: 'scripts', script_review: 'production', director:
   bible_extract: 'bible', bible_prompt: 'bible', bible_suggest: 'bible', bible_place: 'bible', gpt_cast: 'bible', photo_design: 'bible', photo_set: 'bible',
   photo_describe: 'bible', coord_review: 'bible', voice_cast: 'bible', voice_design: 'bible', voice_save: 'bible' };
 const WB_SKIP = ['auto_run', 'ping', 'balance_check', 'api_check'];
+const TSB_TABS = ['scripts', 'bible', 'production', 'edit', 'release', 'ads'];
+async function tabSerBar(tab) {
+  if (!TSB_TABS.includes(tab) || S.tab !== tab) return;
+  const main = $('#main'); if (!main || $('#tabSerBar')) return;
+  const series = await q(S.sb.from('series').select('id,title,on_hold').order('created_at')).catch(() => []);
+  if (S.tab !== tab || !series.length) return;
+  const box = document.createElement('div'); box.id = 'tabSerBar'; box.className = 'card tsb';
+  box.innerHTML = `<b style="font-size:14px">시리즈</b><select id="tsbSel" aria-label="시리즈">${series.map(s => `<option value="${esc(s.id)}" ${s.id === S.seriesId ? 'selected' : ''}>${esc(s.title)}${s.on_hold ? ' (보류)' : ''}</option>`).join('')}</select>
+    ${tab === 'scripts' && $('#addSer') ? '<button class="btn small" id="tsbAdd">+ 새 시리즈</button>' : ''}`;
+  main.prepend(box);
+  box.querySelector('#tsbSel').onchange = e => { S.seriesId = e.target.value; S.episodeId = null; S.contEp = null; S.relEp = null; S.adSel = null; go(tab); };
+  box.querySelector('#tsbAdd')?.addEventListener('click', () => $('#addSer')?.click());
+}
 async function workBar(tab) {
   clearTimeout(S.wbTimer);
   if (!S.sb || S.tab !== tab) return;
@@ -10803,7 +10834,7 @@ async function workBar(tab) {
   S.wbRun = nowIds;
   const justDone = fin.filter(t => prev.includes(t.id));
   let box = $('#workBar');
-  if (!box) { box = document.createElement('div'); box.id = 'workBar'; const bar = $('#hSerBar'); if (bar && main.contains(bar)) bar.after(box); else main.prepend(box); }
+  if (!box) { box = document.createElement('div'); box.id = 'workBar'; const bar = $('#hSerBar') || $('#tabSerBar'); if (bar && main.contains(bar)) bar.after(box); else main.prepend(box); }
   const serName = id => sers.find(s => s.id === id)?.title || '';
   const otherHtml = others.length ? `<span class="quiet" style="font-size:12.5px">다른 시리즈 진행 중:</span>${others.map(x => `<button class="btn small" data-wbser="${x}">《${esc(serName(x))}》 보기</button>`).join('')}` : '';
   if (!run.length && !wait.length && !fin.length) {
