@@ -10,7 +10,7 @@ Supabase(중앙 기록 창고)만 바라보고 일합니다.
   새 버전이 시작에 계속 실패하면 이전 버전으로 되돌립니다.
 표준 라이브러리만 씁니다. 설정은 같은 폴더의 config.json(설치할 때 자동 생성)에 있습니다.
 """
-VERSION = "1.62.2"
+VERSION = "1.63.0"
 
 import base64
 import glob
@@ -6002,6 +6002,134 @@ def t_bgm(t):
     return json.dumps({"path": path, "seconds": secs, "name": p.get("name") or "ElevenLabs 음악"}, ensure_ascii=False)
 
 
+# ------------------------------------------------------------------
+# 감독 배경음악(대표 지시 12/11): 대본을 보고 씬마다 어울리고 앞뒤가 이어지며 고조되는 음악 큐를 설계 → 곡 만들기 → 타임라인 음악 줄에 씬 위치로
+# ------------------------------------------------------------------
+BGM_SYSTEM = """너는 한국 드라마의 음악 감독(감독과 함께 일함)이다. 작가가 준 확정 대본을 읽고 이 화의 배경음악 큐를 설계한다.
+- 큐 = 같은 음악이 이어지는 씬 묶음. 감정이 바뀌는 곳에서만 큐를 나눈다(보통 한 화 3~6개). 모든 씬이 어느 큐엔가 들어간다(음악을 비울 씬은 transition "silence" 큐로 짧게).
+- 연결성: 화 전체에 공통 palette(주 악기 2~3개, 조성, 기본 템포)를 정하고 모든 큐가 그 위에서 변주한다. 앞 큐의 끝과 다음 큐의 시작이 자연스럽게 이어지게
+  transition을 정한다: crossfade(겹쳐 넘김, 기본), hit(감정이 확 바뀌는 순간 — 짧은 강세로 시작), silence(정적 후 시작), continue(같은 흐름을 이어 더 크게).
+- 고조: intensity(1~10)로 화 전체 곡선을 그린다. 반전·클라이맥스로 갈수록 오르고, 마지막 큐는 다음 화가 궁금하게 끝난다.
+- 대사 밑에 까는 음악이다: 가사·보컬 없음, 대사 주파수를 덮지 않게 중저음·여백 위주, 코미디는 가볍게(피치카토·우쿨렐레·마림바 등), 감정 장면은 피아노·현악.
+- prompt_en: ElevenLabs Music용 영어 120~400자. palette를 꼭 포함하고, 이 큐의 분위기·템포(BPM)·악기·세기 변화(시작→끝)·끝맺음(페이드/이어짐)을 적는다.
+  실존 곡·가수·작곡가 이름 금지. "instrumental, no vocals"를 넣는다.
+- seconds: 이 큐가 덮는 씬들의 길이 합 + 3초(넘김 여유). 씬 길이를 모르면 대본 시간 표기(0:00~0:10)로 계산.
+- gain: 0.25~0.45(대사 많은 큐는 낮게).
+답: <json>{"palette": "영어 한 줄", "cues": [{"cue_no": 1, "scene_from": 1, "scene_to": 2, "title": "한국어 짧은 이름", "mood": "한국어: 분위기와 고조, 앞뒤 연결", "intensity": 6,
+"transition": "crossfade", "prompt_en": "...", "seconds": 20, "gain": 0.35}]}</json>"""
+
+
+def bgm_scene_secs(ep_id, script_text):
+    """씬별 길이(초): 만든 생성이 있으면 그 길이, 없으면 대본 시간 표기."""
+    secs = {}
+    st = rpc("agent_auto_state", p_token=TOKEN, p_episode=ep_id) or {}
+    for c in st.get("cuts") or []:
+        if c.get("ms") and not c.get("auto_skip"):
+            secs[int(c["scene_no"])] = secs.get(int(c["scene_no"]), 0) + float((c.get("take") or {}).get("seconds") or c.get("seconds") or 0)
+    if not secs:
+        for m in re.finditer(r"S#\s*(\d+)\s*\|\s*(\d+):(\d+)\s*~\s*(\d+):(\d+)", script_text or ""):
+            a = int(m.group(2)) * 60 + int(m.group(3)); b = int(m.group(4)) * 60 + int(m.group(5))
+            if b > a:
+                secs[int(m.group(1))] = b - a
+    return secs
+
+
+@task("bgm_plan")
+def t_bgm_plan(t):
+    p = t.get("payload") or {}
+    ep = t.get("episode_id")
+    ctx = rpc("agent_context", p_token=TOKEN, p_episode=ep)
+    sc = ctx.get("script") or {}
+    text = sc.get("content") or ""
+    if not text.strip():
+        raise RuntimeError("확정된 대본이 없습니다 — 대본을 확정한 뒤 음악을 설계합니다")
+    secs = bgm_scene_secs(ep, text)
+    progress("감독이 대본을 읽고 씬별 배경음악 흐름을 설계하는 중")
+    user = (f"[대표 지시 — 최우선]\n{p['hint']}\n\n" if p.get("hint") else "") \
+        + "[씬 길이(초)]\n" + (json.dumps(secs, ensure_ascii=False) if secs else "(모름 — 대본 시간 표기로 계산)") + "\n\n[확정 대본]\n" + text[:60000]
+    out, _ = claude("claude-opus-5-5", BGM_SYSTEM, user, max_tokens=8000, stage="director", episode_id=ep, note="감독 배경음악 설계")
+    j = safe_json(out) or {}
+    cues = j.get("cues") or []
+    if not cues:
+        raise RuntimeError(f"음악 설계 답을 형식대로 받지 못했습니다(다시 시도하면 대부분 해결): {out[:150]}")
+    pal = (j.get("palette") or "").strip()
+    for i, c in enumerate(cues, 1):
+        c["cue_no"] = i
+        c["palette"] = pal
+        a, b = int(c.get("scene_from") or 1), int(c.get("scene_to") or c.get("scene_from") or 1)
+        if secs:
+            c["seconds"] = int(round(sum(v for k, v in secs.items() if a <= k <= b) + 3))
+        c["seconds"] = max(8, min(300, int(c.get("seconds") or 30)))
+        if pal and pal.lower()[:40] not in (c.get("prompt_en") or "").lower():
+            c["prompt_en"] = f"{c.get('prompt_en') or ''} Shared palette for the whole episode: {pal}."
+    n = rpc("agent_bgm_save_plan", p_token=TOKEN, p_episode=ep, p_version=sc.get("id"), p_cues=cues)
+    if p.get("then_make", True):
+        rpc("agent_add_task", p_token=TOKEN, p={"kind": "bgm_make", "episode_id": ep, "payload": {"place": bool(p.get("place"))}})
+    return f"음악 큐 {n}개 설계(" + " → ".join(f"S#{c['scene_from']}~{c['scene_to']} {c.get('title') or ''}" for c in cues)[:300] + ")"
+
+
+@task("bgm_make")
+def t_bgm_make(t):
+    p = t.get("payload") or {}
+    ep = t.get("episode_id")
+    cues = [c for c in rpc("agent_bgm_cues", p_token=TOKEN, p_episode=ep) or [] if c.get("status") in ("planned", "failed") and c.get("transition") != "skip"]
+    gs = (rpc("agent_context", p_token=TOKEN, p_episode=ep) or {}).get("settings") or {}
+    model = (gs.get("generation") or {}).get("music_model") or "music_v2"
+    made, bad = 0, []
+    for c in cues:
+        progress(f"배경음악 큐 {c['cue_no']} '{c.get('title') or ''}' {c.get('seconds')}초 만드는 중")
+        rpc("agent_bgm_cue_set", p_token=TOKEN, p_id=c["id"], p={"status": "making"})
+        try:
+            data = el_music((c.get("prompt_en") or "") + " Instrumental only, no vocals; underscore that sits under dialogue.", int(c.get("seconds") or 30), model)
+            local = os.path.join(HOME, "work", f"cue_{uuid.uuid4().hex[:8]}.mp3")
+            with open(local, "wb") as f:
+                f.write(data)
+            path = storage_upload(f"music/cues/{ep}/cue{c['cue_no']}_{uuid.uuid4().hex[:6]}.mp3", local, "audio/mpeg")
+            os.remove(local)
+            log_cost("audio", "elevenlabs", "music", {"seconds": int(c.get("seconds") or 30)}, episode_id=ep, note=f"배경음악 큐 {c['cue_no']}: {c.get('title') or ''}", outcome="success")
+            rpc("agent_bgm_cue_set", p_token=TOKEN, p_id=c["id"], p={"status": "ready", "path": path})
+            made += 1
+        except Exception as e:
+            rpc("agent_bgm_cue_set", p_token=TOKEN, p_id=c["id"], p={"status": "failed", "error": str(e)[:400]})
+            bad.append(f"큐 {c['cue_no']}: {str(e)[:120]}")
+    if made:
+        notify("배경음악 큐 도착", f"{made}곡 · 편집실 '🎵 감독 음악 넣기'로 씬 위치에 넣을 수 있습니다(자동 조립 때는 저절로 들어감)")
+    if bad and not made:
+        raise RuntimeError("배경음악을 만들지 못했습니다 — " + " / ".join(bad))
+    return f"배경음악 {made}곡 만듦" + (f" · 실패 {len(bad)}곡" if bad else "")
+
+
+def bgm_blocks(cues, clips, cut_scene):
+    """음악 큐 → 타임라인 음악 블록. clips: [{"id","cut_id","in","out","gap"}], cut_scene: {cut_id: scene_no}. 씬 시작 위치에 맞추고 넘김 방식대로 페이드."""
+    t, span = 0.0, {}
+    for c in clips:
+        t += max(0.0, float(c.get("gap") or 0))
+        d = float(c.get("out") or 0) - float(c.get("in") or 0)
+        sn = cut_scene.get(c.get("cut_id"))
+        if sn is not None and d > 0.05:
+            a, b = span.get(sn, (t, t))
+            span[sn] = (min(a, t), max(b, t + d))
+        t += max(0.0, d)
+    total, out = t, []
+    ready = [c for c in cues if c.get("status") == "ready" and c.get("path")]
+    for i, c in enumerate(ready):
+        ss = [span[s] for s in span if int(c["scene_from"]) <= s <= int(c["scene_to"])]
+        if not ss:
+            continue
+        a, b = min(x[0] for x in ss), max(x[1] for x in ss)
+        tr = (c.get("transition") or "crossfade").lower()
+        nxt = (ready[i + 1].get("transition") or "crossfade").lower() if i + 1 < len(ready) else ""
+        start = max(0.0, a - (1.0 if tr == "crossfade" and i else 0.0))
+        src = float(c.get("seconds") or 30)
+        length = min(src, max(1.0, (b - start) + (1.0 if nxt == "crossfade" else 0.3)), total - start)
+        if length < 1:
+            continue
+        out.append({"id": "m" + uuid.uuid4().hex[:7], "path": c["path"], "name": (c.get("title") or f"큐 {c['cue_no']}")[:30], "start": round(start, 3), "in": 0,
+                    "out": round(length, 3), "src_len": round(src, 3), "gain": float(c.get("gain") or 0.35),
+                    "fade_in": 0.15 if tr == "hit" else 2.0 if tr == "silence" else 1.5, "fade_out": 0.4 if nxt == "hit" else 2.0, "cue_id": c["id"]})
+    return out
+
+
 @task("bible_suggest")
 def t_bible_suggest(t):
     """작가실: 대본을 읽고 스타일·톤(전 회차 공통 화면 규칙) 또는 화별 배경음악 톤 추천안을 바이블 수정안으로 올린다."""
@@ -7472,6 +7600,10 @@ def auto_s2_prompt(run, ep, st, es, ctx):
 
 
 def auto_s3_video(run, ep, st, es, ctx, money):
+    if not es.get("bgm_req") and not any(t2["kind"] in ("bgm_plan", "bgm_make") for t2 in st.get("tasks") or []) \
+            and not (rpc("agent_bgm_cues", p_token=TOKEN, p_episode=ep["id"]) or []):
+        rpc("agent_add_task", p_token=TOKEN, p={"kind": "bgm_plan", "episode_id": ep["id"], "payload": {"then_make": True}})   # 영상과 함께 음악도 준비
+        es["bgm_req"] = time.time()
     cuts = [c for c in st.get("cuts") or [] if c.get("ms") and not c.get("auto_skip")]
     pending = [c for c in cuts if not c.get("best_take_id")]
     if not pending:
@@ -7693,7 +7825,18 @@ def auto_s4_timeline(run, ep, st, es, ctx):
             except Exception as ex:
                 rpc("agent_narration_set", p_token=TOKEN, p_id=nid, p={"status": "failed", "error": str(ex)[:300]})
                 log(f"자동 내레이션 실패: {ex}")
-    tl = {"clips": clips, "music": [], "subs": subs, "vo": vo, "settings": {"auto_key": key, "auto_run": run["id"]}}
+    # 감독 배경음악(12/11): 큐가 준비돼 있으면 씬 위치에 넣는다. 아직 없으면 설계·제작을 맡기고 최대 8분 기다렸다가, 그래도 없으면 음악 없이 조립(나중에 편집실에서 넣기)
+    cues = rpc("agent_bgm_cues", p_token=TOKEN, p_episode=ep["id"]) or []
+    if not cues and not es.get("bgm_req"):
+        busy = any(t2["kind"] in ("bgm_plan", "bgm_make") for t2 in st.get("tasks") or [])
+        if not busy:
+            rpc("agent_add_task", p_token=TOKEN, p={"kind": "bgm_plan", "episode_id": ep["id"], "payload": {"then_make": True}})
+        es["bgm_req"] = time.time()
+        return False, None
+    if es.get("bgm_req") and time.time() - es["bgm_req"] < 8 * 60 and (not cues or any(c.get("status") in ("planned", "making") for c in cues)):
+        return False, None
+    music = bgm_blocks(cues, clips, {c["id"]: int(c.get("scene_no") or 0) for c in cuts})
+    tl = {"clips": clips, "music": music, "subs": subs, "vo": vo, "settings": {"auto_key": key, "auto_run": run["id"]}}
     rpc("agent_auto_timeline", p_token=TOKEN, p_run=run["id"], p_episode=ep["id"], p_timeline=tl, p_render=False)
     return True, f"{ep['number']}화 타임라인 조립 · 생성 {len(clips)}개 · {sum(c['out'] - c['in'] for c in clips):.0f}초" + (f" · 멈춘 끝 {trims}곳 잘라냄" if trims else "") + (f" · 대표가 자른 {kept}곳 유지" if kept else "") + (f" · 내레이션 {len(vo)}줄" if vo else "")
 
@@ -9215,7 +9358,7 @@ def fail_hint(e):
 
 
 QUIET_FAIL = {"coord_review", "bible_prompt", "photo_describe", "bible_place", "photo_design", "prep_cut"}
-TASK_NAME = {"auto_run": "자동 실행", "gpt_cast": "GPT 인물 자동생성", "balance_check": "잔액 조회", "cut_review": "컷 감수(감정·영상)", "coord_review": "코디네이터 감수", "upscale": "1080p 업그레이드", "bgm": "배경음악 만들기", "bible_suggest": "작가실 추천(스타일·음악)", "api_check": "실제 연결 점검", "bible_prompt": "코디네이터: 영어 프롬프트", "bible_extract": "대본에서 필요 항목 찾기", "photo_describe": "사진 보고 묘사 쓰기", "bible_place": "넣을 화·씬 추천", "photo_design": "사진 디자인", "photo_set": "얼굴 학습·기준 사진", "prep_cut": "컷 준비(사진·목소리)", "narration": "내레이션 만들기", "song_analyze": "노래 가사 시각 받아 적기", "assemble": "편집본 조립", "edit_command": "말로 편집", "voice_cast": "시리즈 목소리 설계", "voice_design": "목소리 후보 만들기", "voice_save": "목소리 저장", "writers_room": "작가실 정리", "director": "감독 컷 설계", "generate": "영상 생성", "store": "윈도우 보관", "video_review": "영상 감수"}
+TASK_NAME = {"auto_run": "자동 실행", "gpt_cast": "GPT 인물 자동생성", "balance_check": "잔액 조회", "cut_review": "컷 감수(감정·영상)", "coord_review": "코디네이터 감수", "upscale": "1080p 업그레이드", "bgm": "배경음악 만들기", "bgm_plan": "감독 배경음악 설계", "bgm_make": "배경음악 큐 만들기", "bible_suggest": "작가실 추천(스타일·음악)", "api_check": "실제 연결 점검", "bible_prompt": "코디네이터: 영어 프롬프트", "bible_extract": "대본에서 필요 항목 찾기", "photo_describe": "사진 보고 묘사 쓰기", "bible_place": "넣을 화·씬 추천", "photo_design": "사진 디자인", "photo_set": "얼굴 학습·기준 사진", "prep_cut": "컷 준비(사진·목소리)", "narration": "내레이션 만들기", "song_analyze": "노래 가사 시각 받아 적기", "assemble": "편집본 조립", "edit_command": "말로 편집", "voice_cast": "시리즈 목소리 설계", "voice_design": "목소리 후보 만들기", "voice_save": "목소리 저장", "writers_room": "작가실 정리", "director": "감독 컷 설계", "generate": "영상 생성", "store": "윈도우 보관", "video_review": "영상 감수"}
 
 
 # ------------------------------------------------------------------ 본체

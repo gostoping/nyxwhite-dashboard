@@ -745,7 +745,7 @@ Supabase(중앙 기록 창고)만 바라보고 일합니다.
   새 버전이 시작에 계속 실패하면 이전 버전으로 되돌립니다.
 표준 라이브러리만 씁니다. 설정은 같은 폴더의 config.json(설치할 때 자동 생성)에 있습니다.
 """
-VERSION = "1.62.2"
+VERSION = "1.63.0"
 
 import base64
 import glob
@@ -6737,6 +6737,134 @@ def t_bgm(t):
     return json.dumps({"path": path, "seconds": secs, "name": p.get("name") or "ElevenLabs 음악"}, ensure_ascii=False)
 
 
+# ------------------------------------------------------------------
+# 감독 배경음악(대표 지시 12/11): 대본을 보고 씬마다 어울리고 앞뒤가 이어지며 고조되는 음악 큐를 설계 → 곡 만들기 → 타임라인 음악 줄에 씬 위치로
+# ------------------------------------------------------------------
+BGM_SYSTEM = """너는 한국 드라마의 음악 감독(감독과 함께 일함)이다. 작가가 준 확정 대본을 읽고 이 화의 배경음악 큐를 설계한다.
+- 큐 = 같은 음악이 이어지는 씬 묶음. 감정이 바뀌는 곳에서만 큐를 나눈다(보통 한 화 3~6개). 모든 씬이 어느 큐엔가 들어간다(음악을 비울 씬은 transition "silence" 큐로 짧게).
+- 연결성: 화 전체에 공통 palette(주 악기 2~3개, 조성, 기본 템포)를 정하고 모든 큐가 그 위에서 변주한다. 앞 큐의 끝과 다음 큐의 시작이 자연스럽게 이어지게
+  transition을 정한다: crossfade(겹쳐 넘김, 기본), hit(감정이 확 바뀌는 순간 — 짧은 강세로 시작), silence(정적 후 시작), continue(같은 흐름을 이어 더 크게).
+- 고조: intensity(1~10)로 화 전체 곡선을 그린다. 반전·클라이맥스로 갈수록 오르고, 마지막 큐는 다음 화가 궁금하게 끝난다.
+- 대사 밑에 까는 음악이다: 가사·보컬 없음, 대사 주파수를 덮지 않게 중저음·여백 위주, 코미디는 가볍게(피치카토·우쿨렐레·마림바 등), 감정 장면은 피아노·현악.
+- prompt_en: ElevenLabs Music용 영어 120~400자. palette를 꼭 포함하고, 이 큐의 분위기·템포(BPM)·악기·세기 변화(시작→끝)·끝맺음(페이드/이어짐)을 적는다.
+  실존 곡·가수·작곡가 이름 금지. "instrumental, no vocals"를 넣는다.
+- seconds: 이 큐가 덮는 씬들의 길이 합 + 3초(넘김 여유). 씬 길이를 모르면 대본 시간 표기(0:00~0:10)로 계산.
+- gain: 0.25~0.45(대사 많은 큐는 낮게).
+답: <json>{"palette": "영어 한 줄", "cues": [{"cue_no": 1, "scene_from": 1, "scene_to": 2, "title": "한국어 짧은 이름", "mood": "한국어: 분위기와 고조, 앞뒤 연결", "intensity": 6,
+"transition": "crossfade", "prompt_en": "...", "seconds": 20, "gain": 0.35}]}</json>"""
+
+
+def bgm_scene_secs(ep_id, script_text):
+    """씬별 길이(초): 만든 생성이 있으면 그 길이, 없으면 대본 시간 표기."""
+    secs = {}
+    st = rpc("agent_auto_state", p_token=TOKEN, p_episode=ep_id) or {}
+    for c in st.get("cuts") or []:
+        if c.get("ms") and not c.get("auto_skip"):
+            secs[int(c["scene_no"])] = secs.get(int(c["scene_no"]), 0) + float((c.get("take") or {}).get("seconds") or c.get("seconds") or 0)
+    if not secs:
+        for m in re.finditer(r"S#\s*(\d+)\s*\|\s*(\d+):(\d+)\s*~\s*(\d+):(\d+)", script_text or ""):
+            a = int(m.group(2)) * 60 + int(m.group(3)); b = int(m.group(4)) * 60 + int(m.group(5))
+            if b > a:
+                secs[int(m.group(1))] = b - a
+    return secs
+
+
+@task("bgm_plan")
+def t_bgm_plan(t):
+    p = t.get("payload") or {}
+    ep = t.get("episode_id")
+    ctx = rpc("agent_context", p_token=TOKEN, p_episode=ep)
+    sc = ctx.get("script") or {}
+    text = sc.get("content") or ""
+    if not text.strip():
+        raise RuntimeError("확정된 대본이 없습니다 — 대본을 확정한 뒤 음악을 설계합니다")
+    secs = bgm_scene_secs(ep, text)
+    progress("감독이 대본을 읽고 씬별 배경음악 흐름을 설계하는 중")
+    user = (f"[대표 지시 — 최우선]\n{p['hint']}\n\n" if p.get("hint") else "") \
+        + "[씬 길이(초)]\n" + (json.dumps(secs, ensure_ascii=False) if secs else "(모름 — 대본 시간 표기로 계산)") + "\n\n[확정 대본]\n" + text[:60000]
+    out, _ = claude("claude-opus-5-5", BGM_SYSTEM, user, max_tokens=8000, stage="director", episode_id=ep, note="감독 배경음악 설계")
+    j = safe_json(out) or {}
+    cues = j.get("cues") or []
+    if not cues:
+        raise RuntimeError(f"음악 설계 답을 형식대로 받지 못했습니다(다시 시도하면 대부분 해결): {out[:150]}")
+    pal = (j.get("palette") or "").strip()
+    for i, c in enumerate(cues, 1):
+        c["cue_no"] = i
+        c["palette"] = pal
+        a, b = int(c.get("scene_from") or 1), int(c.get("scene_to") or c.get("scene_from") or 1)
+        if secs:
+            c["seconds"] = int(round(sum(v for k, v in secs.items() if a <= k <= b) + 3))
+        c["seconds"] = max(8, min(300, int(c.get("seconds") or 30)))
+        if pal and pal.lower()[:40] not in (c.get("prompt_en") or "").lower():
+            c["prompt_en"] = f"{c.get('prompt_en') or ''} Shared palette for the whole episode: {pal}."
+    n = rpc("agent_bgm_save_plan", p_token=TOKEN, p_episode=ep, p_version=sc.get("id"), p_cues=cues)
+    if p.get("then_make", True):
+        rpc("agent_add_task", p_token=TOKEN, p={"kind": "bgm_make", "episode_id": ep, "payload": {"place": bool(p.get("place"))}})
+    return f"음악 큐 {n}개 설계(" + " → ".join(f"S#{c['scene_from']}~{c['scene_to']} {c.get('title') or ''}" for c in cues)[:300] + ")"
+
+
+@task("bgm_make")
+def t_bgm_make(t):
+    p = t.get("payload") or {}
+    ep = t.get("episode_id")
+    cues = [c for c in rpc("agent_bgm_cues", p_token=TOKEN, p_episode=ep) or [] if c.get("status") in ("planned", "failed") and c.get("transition") != "skip"]
+    gs = (rpc("agent_context", p_token=TOKEN, p_episode=ep) or {}).get("settings") or {}
+    model = (gs.get("generation") or {}).get("music_model") or "music_v2"
+    made, bad = 0, []
+    for c in cues:
+        progress(f"배경음악 큐 {c['cue_no']} '{c.get('title') or ''}' {c.get('seconds')}초 만드는 중")
+        rpc("agent_bgm_cue_set", p_token=TOKEN, p_id=c["id"], p={"status": "making"})
+        try:
+            data = el_music((c.get("prompt_en") or "") + " Instrumental only, no vocals; underscore that sits under dialogue.", int(c.get("seconds") or 30), model)
+            local = os.path.join(HOME, "work", f"cue_{uuid.uuid4().hex[:8]}.mp3")
+            with open(local, "wb") as f:
+                f.write(data)
+            path = storage_upload(f"music/cues/{ep}/cue{c['cue_no']}_{uuid.uuid4().hex[:6]}.mp3", local, "audio/mpeg")
+            os.remove(local)
+            log_cost("audio", "elevenlabs", "music", {"seconds": int(c.get("seconds") or 30)}, episode_id=ep, note=f"배경음악 큐 {c['cue_no']}: {c.get('title') or ''}", outcome="success")
+            rpc("agent_bgm_cue_set", p_token=TOKEN, p_id=c["id"], p={"status": "ready", "path": path})
+            made += 1
+        except Exception as e:
+            rpc("agent_bgm_cue_set", p_token=TOKEN, p_id=c["id"], p={"status": "failed", "error": str(e)[:400]})
+            bad.append(f"큐 {c['cue_no']}: {str(e)[:120]}")
+    if made:
+        notify("배경음악 큐 도착", f"{made}곡 · 편집실 '🎵 감독 음악 넣기'로 씬 위치에 넣을 수 있습니다(자동 조립 때는 저절로 들어감)")
+    if bad and not made:
+        raise RuntimeError("배경음악을 만들지 못했습니다 — " + " / ".join(bad))
+    return f"배경음악 {made}곡 만듦" + (f" · 실패 {len(bad)}곡" if bad else "")
+
+
+def bgm_blocks(cues, clips, cut_scene):
+    """음악 큐 → 타임라인 음악 블록. clips: [{"id","cut_id","in","out","gap"}], cut_scene: {cut_id: scene_no}. 씬 시작 위치에 맞추고 넘김 방식대로 페이드."""
+    t, span = 0.0, {}
+    for c in clips:
+        t += max(0.0, float(c.get("gap") or 0))
+        d = float(c.get("out") or 0) - float(c.get("in") or 0)
+        sn = cut_scene.get(c.get("cut_id"))
+        if sn is not None and d > 0.05:
+            a, b = span.get(sn, (t, t))
+            span[sn] = (min(a, t), max(b, t + d))
+        t += max(0.0, d)
+    total, out = t, []
+    ready = [c for c in cues if c.get("status") == "ready" and c.get("path")]
+    for i, c in enumerate(ready):
+        ss = [span[s] for s in span if int(c["scene_from"]) <= s <= int(c["scene_to"])]
+        if not ss:
+            continue
+        a, b = min(x[0] for x in ss), max(x[1] for x in ss)
+        tr = (c.get("transition") or "crossfade").lower()
+        nxt = (ready[i + 1].get("transition") or "crossfade").lower() if i + 1 < len(ready) else ""
+        start = max(0.0, a - (1.0 if tr == "crossfade" and i else 0.0))
+        src = float(c.get("seconds") or 30)
+        length = min(src, max(1.0, (b - start) + (1.0 if nxt == "crossfade" else 0.3)), total - start)
+        if length < 1:
+            continue
+        out.append({"id": "m" + uuid.uuid4().hex[:7], "path": c["path"], "name": (c.get("title") or f"큐 {c['cue_no']}")[:30], "start": round(start, 3), "in": 0,
+                    "out": round(length, 3), "src_len": round(src, 3), "gain": float(c.get("gain") or 0.35),
+                    "fade_in": 0.15 if tr == "hit" else 2.0 if tr == "silence" else 1.5, "fade_out": 0.4 if nxt == "hit" else 2.0, "cue_id": c["id"]})
+    return out
+
+
 @task("bible_suggest")
 def t_bible_suggest(t):
     """작가실: 대본을 읽고 스타일·톤(전 회차 공통 화면 규칙) 또는 화별 배경음악 톤 추천안을 바이블 수정안으로 올린다."""
@@ -8207,6 +8335,10 @@ def auto_s2_prompt(run, ep, st, es, ctx):
 
 
 def auto_s3_video(run, ep, st, es, ctx, money):
+    if not es.get("bgm_req") and not any(t2["kind"] in ("bgm_plan", "bgm_make") for t2 in st.get("tasks") or []) \
+            and not (rpc("agent_bgm_cues", p_token=TOKEN, p_episode=ep["id"]) or []):
+        rpc("agent_add_task", p_token=TOKEN, p={"kind": "bgm_plan", "episode_id": ep["id"], "payload": {"then_make": True}})   # 영상과 함께 음악도 준비
+        es["bgm_req"] = time.time()
     cuts = [c for c in st.get("cuts") or [] if c.get("ms") and not c.get("auto_skip")]
     pending = [c for c in cuts if not c.get("best_take_id")]
     if not pending:
@@ -8428,7 +8560,18 @@ def auto_s4_timeline(run, ep, st, es, ctx):
             except Exception as ex:
                 rpc("agent_narration_set", p_token=TOKEN, p_id=nid, p={"status": "failed", "error": str(ex)[:300]})
                 log(f"자동 내레이션 실패: {ex}")
-    tl = {"clips": clips, "music": [], "subs": subs, "vo": vo, "settings": {"auto_key": key, "auto_run": run["id"]}}
+    # 감독 배경음악(12/11): 큐가 준비돼 있으면 씬 위치에 넣는다. 아직 없으면 설계·제작을 맡기고 최대 8분 기다렸다가, 그래도 없으면 음악 없이 조립(나중에 편집실에서 넣기)
+    cues = rpc("agent_bgm_cues", p_token=TOKEN, p_episode=ep["id"]) or []
+    if not cues and not es.get("bgm_req"):
+        busy = any(t2["kind"] in ("bgm_plan", "bgm_make") for t2 in st.get("tasks") or [])
+        if not busy:
+            rpc("agent_add_task", p_token=TOKEN, p={"kind": "bgm_plan", "episode_id": ep["id"], "payload": {"then_make": True}})
+        es["bgm_req"] = time.time()
+        return False, None
+    if es.get("bgm_req") and time.time() - es["bgm_req"] < 8 * 60 and (not cues or any(c.get("status") in ("planned", "making") for c in cues)):
+        return False, None
+    music = bgm_blocks(cues, clips, {c["id"]: int(c.get("scene_no") or 0) for c in cuts})
+    tl = {"clips": clips, "music": music, "subs": subs, "vo": vo, "settings": {"auto_key": key, "auto_run": run["id"]}}
     rpc("agent_auto_timeline", p_token=TOKEN, p_run=run["id"], p_episode=ep["id"], p_timeline=tl, p_render=False)
     return True, f"{ep['number']}화 타임라인 조립 · 생성 {len(clips)}개 · {sum(c['out'] - c['in'] for c in clips):.0f}초" + (f" · 멈춘 끝 {trims}곳 잘라냄" if trims else "") + (f" · 대표가 자른 {kept}곳 유지" if kept else "") + (f" · 내레이션 {len(vo)}줄" if vo else "")
 
@@ -9950,7 +10093,7 @@ def fail_hint(e):
 
 
 QUIET_FAIL = {"coord_review", "bible_prompt", "photo_describe", "bible_place", "photo_design", "prep_cut"}
-TASK_NAME = {"auto_run": "자동 실행", "gpt_cast": "GPT 인물 자동생성", "balance_check": "잔액 조회", "cut_review": "컷 감수(감정·영상)", "coord_review": "코디네이터 감수", "upscale": "1080p 업그레이드", "bgm": "배경음악 만들기", "bible_suggest": "작가실 추천(스타일·음악)", "api_check": "실제 연결 점검", "bible_prompt": "코디네이터: 영어 프롬프트", "bible_extract": "대본에서 필요 항목 찾기", "photo_describe": "사진 보고 묘사 쓰기", "bible_place": "넣을 화·씬 추천", "photo_design": "사진 디자인", "photo_set": "얼굴 학습·기준 사진", "prep_cut": "컷 준비(사진·목소리)", "narration": "내레이션 만들기", "song_analyze": "노래 가사 시각 받아 적기", "assemble": "편집본 조립", "edit_command": "말로 편집", "voice_cast": "시리즈 목소리 설계", "voice_design": "목소리 후보 만들기", "voice_save": "목소리 저장", "writers_room": "작가실 정리", "director": "감독 컷 설계", "generate": "영상 생성", "store": "윈도우 보관", "video_review": "영상 감수"}
+TASK_NAME = {"auto_run": "자동 실행", "gpt_cast": "GPT 인물 자동생성", "balance_check": "잔액 조회", "cut_review": "컷 감수(감정·영상)", "coord_review": "코디네이터 감수", "upscale": "1080p 업그레이드", "bgm": "배경음악 만들기", "bgm_plan": "감독 배경음악 설계", "bgm_make": "배경음악 큐 만들기", "bible_suggest": "작가실 추천(스타일·음악)", "api_check": "실제 연결 점검", "bible_prompt": "코디네이터: 영어 프롬프트", "bible_extract": "대본에서 필요 항목 찾기", "photo_describe": "사진 보고 묘사 쓰기", "bible_place": "넣을 화·씬 추천", "photo_design": "사진 디자인", "photo_set": "얼굴 학습·기준 사진", "prep_cut": "컷 준비(사진·목소리)", "narration": "내레이션 만들기", "song_analyze": "노래 가사 시각 받아 적기", "assemble": "편집본 조립", "edit_command": "말로 편집", "voice_cast": "시리즈 목소리 설계", "voice_design": "목소리 후보 만들기", "voice_save": "목소리 저장", "writers_room": "작가실 정리", "director": "감독 컷 설계", "generate": "영상 생성", "store": "윈도우 보관", "video_review": "영상 감수"}
 
 
 # ------------------------------------------------------------------ 본체
@@ -10597,7 +10740,7 @@ async function updateRemakeDot(rows) {
 // 지금 하는 일(대표 지시 12/10): 모든 탭 맨 위에 고른 시리즈에서 돌아가는 일·기다리는 일·방금 끝난 일. 15초마다 새로 고침.
 // ------------------------------------------------------------------
 const WB_TAB = { writers_room: 'scripts', script_review: 'production', director: 'production', generate: 'production', store: 'production', video_review: 'production',
-  prep_cut: 'production', cut_review: 'production', assemble: 'edit', edit_command: 'edit', bgm: 'edit', upscale: 'edit', narration: 'edit',
+  prep_cut: 'production', cut_review: 'production', assemble: 'edit', edit_command: 'edit', bgm: 'edit', bgm_plan: 'edit', bgm_make: 'edit', upscale: 'edit', narration: 'edit',
   bible_extract: 'bible', bible_prompt: 'bible', bible_suggest: 'bible', bible_place: 'bible', gpt_cast: 'bible', photo_design: 'bible', photo_set: 'bible',
   photo_describe: 'bible', coord_review: 'bible', voice_cast: 'bible', voice_design: 'bible', voice_save: 'bible' };
 const WB_SKIP = ['auto_run', 'ping', 'balance_check', 'api_check'];
@@ -14816,7 +14959,7 @@ const CUT_STATUS = {
   designed: ['설계됨 · 승인 대기', 'accent'], approved: ['승인 · 생성 대기', 'warn'], generating: ['생성 중', 'warn'],
   reviewing: ['감수 중', 'warn'], passed: ['통과', 'good'], failed: ['불합격·실패', 'bad'], hold: ['보류', ''], cancelled: ['취소', ''],
 };
-const TASK_LABEL = { gpt_cast: 'GPT 인물 자동생성', balance_check: '잔액 조회', cut_review: '컷 감수(감정·영상)', coord_review: '코디네이터 감수', bible_prompt: '코디네이터: 영어 프롬프트', bible_suggest: '작가실 추천(스타일·음악)', api_check: '실제 연결 점검', upscale: '1080p 업그레이드', bible_extract: '대본에서 필요 항목 찾기', photo_describe: '코디네이터: 사진 보고 묘사·프롬프트', bible_place: '넣을 화·씬 추천',photo_design: '사진 디자인', photo_set: '얼굴 학습', prep_cut: '사진·목소리 준비', assemble: '편집본 조립', edit_command: '말로 편집', voice_cast: '시리즈 목소리 설계', voice_design: '목소리 후보', voice_save: '목소리 저장', writers_room: '작가실 다듬기', director: '감독 컷 설계', generate: '영상 생성', store: '집 PC 보관', video_review: '영상 감수', bgm: '배경음악' };
+const TASK_LABEL = { bgm_plan: '감독 배경음악 설계', bgm_make: '배경음악 큐 만들기', gpt_cast: 'GPT 인물 자동생성', balance_check: '잔액 조회', cut_review: '컷 감수(감정·영상)', coord_review: '코디네이터 감수', bible_prompt: '코디네이터: 영어 프롬프트', bible_suggest: '작가실 추천(스타일·음악)', api_check: '실제 연결 점검', upscale: '1080p 업그레이드', bible_extract: '대본에서 필요 항목 찾기', photo_describe: '코디네이터: 사진 보고 묘사·프롬프트', bible_place: '넣을 화·씬 추천',photo_design: '사진 디자인', photo_set: '얼굴 학습', prep_cut: '사진·목소리 준비', assemble: '편집본 조립', edit_command: '말로 편집', voice_cast: '시리즈 목소리 설계', voice_design: '목소리 후보', voice_save: '목소리 저장', writers_room: '작가실 다듬기', director: '감독 컷 설계', generate: '영상 생성', store: '집 PC 보관', video_review: '영상 감수', bgm: '배경음악' };
 const PROD_STEPS = [['원고', '대본 탭에서 넣기'], ['작가실', '감정선 다듬은 대본'], ['컷 설계', '컷 나누기·대사 미리 듣기·장면 사진'], ['생성 승인', '대표가 컷별로'], ['영상·감수', 'Seedance + 영상감수'], ['씬 보관', '집 PC · OneDrive']];
 const usdKrw = (usd, rate) => usd == null ? '-' : won(usd * (rate || 1340));
 
@@ -17405,6 +17548,7 @@ function edRender() {
       <button class="btn small danger" id="eDelSel" title="고른 컷·덮기·내레이션·음악·자막을 타임라인에서 뺍니다(영상 파일은 남음, ⌘Z로 되돌리기) (Delete)">🗑 빼기</button>
       <button class="btn small" id="eAddSub">+ 자막</button>
       <label class="btn small" style="margin:0">+ 음악 <input type="file" id="eMusic" accept="audio/*" hidden></label>
+      <button class="btn small primary" id="eCue" title="감독이 대본을 보고 씬마다 어울리고 앞뒤가 이어지며 고조되는 배경음악을 설계·제작해 두었다가, 씬 위치에 맞춰 음악 줄에 넣습니다">🎼 감독 음악</button>
       <button class="btn small" id="eTone" title="바이블의 배경음악 항목 중 이 화에 맞는 톤을 보여 주고 Suno용 프롬프트를 복사합니다">🎵 이 화 음악 톤</button>
       <button class="btn small" id="eReSub">자막 대사로 다시 만들기</button>
       <button class="btn small" id="eFlow" title="영상감수자·감정감수자가 타임라인을 이어 보며 대본과 맞춰 보고, 구도·컷 연결·감정 흐름이 어색한 곳과 감독에게 보낼 보완 요청·다시 쓴 프롬프트를 정리합니다">🔍 흐름 감수</button>
@@ -17597,6 +17741,65 @@ function edVoBlock(x) {
   const sel = ED.sel?.type === 'vo' && ED.sel.id === x.v.id;
   const g = Math.round((x.v.gain ?? 1) * 100);
   return `<div class="ed-vo${sel ? ' sel' : ''}" data-vo="${x.v.id}" title="${esc(x.v.text)} — 오른쪽 클릭(길게 누르기): 소리 크기" style="left:${x.start * ED.pps}px;width:${Math.max(4, x.dur * ED.pps - 2)}px;opacity:${0.5 + Math.min(1, x.v.gain ?? 1) * 0.5}"><span>🗣 ${g !== 100 ? `<b>${g}%</b> ` : ''}${esc(x.v.text)}</span></div>`;
+}
+// 음악 큐 → 음악 블록(씬 시작 위치, 넘김 방식대로 페이드) — 에이전트 bgm_blocks와 같은 규칙
+function edCueBlocks(cues) {
+  const L = edLayout(), span = {};
+  for (const x of L.clips) { const sn = cutOf(x.c).scene_no; if (sn == null) continue; const a = span[sn]; span[sn] = a ? [Math.min(a[0], x.start), Math.max(a[1], x.start + x.dur)] : [x.start, x.start + x.dur]; }
+  const ready = cues.filter(c => c.status === 'ready' && c.path), out = [];
+  ready.forEach((c, i) => {
+    const ss = Object.entries(span).filter(([s]) => +s >= c.scene_from && +s <= c.scene_to).map(([, v]) => v); if (!ss.length) return;
+    const a = Math.min(...ss.map(v => v[0])), b = Math.max(...ss.map(v => v[1]));
+    const tr = (c.transition || 'crossfade').toLowerCase(), nx = i + 1 < ready.length ? (ready[i + 1].transition || 'crossfade').toLowerCase() : '';
+    const start = Math.max(0, a - (tr === 'crossfade' && i ? 1 : 0)), src = +c.seconds || 30;
+    const len = Math.min(src, Math.max(1, (b - start) + (nx === 'crossfade' ? 1 : 0.3)), L.total - start); if (len < 1) return;
+    out.push({ id: rid('m'), path: c.path, name: (c.title || `큐 ${c.cue_no}`).slice(0, 30), start: r3(start), in: 0, out: r3(len), src_len: r3(src), gain: +c.gain || 0.35,
+      fade_in: tr === 'hit' ? 0.15 : tr === 'silence' ? 2 : 1.5, fade_out: nx === 'hit' ? 0.4 : 2, cue_id: c.id });
+  });
+  return out;
+}
+async function edCueBox(box) {
+  const cues = await q(S.sb.from('bgm_cues').select('*').eq('episode_id', ED.ep.id).order('cue_no')).catch(() => []);
+  const busy = await q(S.sb.from('pipeline_tasks').select('kind,status,progress').eq('episode_id', ED.ep.id).in('kind', ['bgm_plan', 'bgm_make']).in('status', ['queued', 'running'])).catch(() => []);
+  const ST = { planned: '설계됨', making: '만드는 중', ready: '준비됨', failed: '실패', skip: '건너뜀' };
+  const placed = (ED.tl.music || []).filter(m => m.cue_id).length;
+  const nReady = cues.filter(c => c.status === 'ready').length, needMake = cues.filter(c => ['planned', 'failed'].includes(c.status));
+  const secs = needMake.reduce((s, c) => s + (+c.seconds || 30), 0);
+  box.innerHTML = `<div class="tonebox"><div class="row" style="gap:8px"><b>🎼 감독 배경음악</b>
+      <span class="quiet">감독이 대본을 보고 씬마다 어울리게, 앞뒤 씬이 이어지고 고조되게 설계한 음악 큐입니다${cues[0]?.palette ? ` · 화 공통: ${esc(cues[0].palette)}` : ''}</span></div>
+    ${busy.length ? `<div class="row" style="gap:6px;margin-top:6px"><span class="spin"></span><span class="quiet">${esc(busy.map(t => t.progress || TASK_LABEL[t.kind]).join(' · '))}</span><button class="btn small" id="cueRe2">새로 보기</button></div>` : ''}
+    ${cues.length ? `<div style="margin-top:8px;display:flex;flex-direction:column;gap:6px">${cues.map(c => `<div class="row" style="gap:8px;align-items:flex-start">
+        <b style="min-width:110px">${c.cue_no}. S#${c.scene_from}${c.scene_to !== c.scene_from ? '~' + c.scene_to : ''}</b>
+        <div style="flex:1"><b>${esc(c.title || '')}</b> <span class="quiet">· ${esc(c.transition || '')} · 세기 ${'▮'.repeat(Math.max(1, Math.min(10, c.intensity || 5)))}${'▯'.repeat(10 - Math.max(1, Math.min(10, c.intensity || 5)))} · ${c.seconds || ''}초</span>
+          <div class="quiet" style="font-size:12.5px">${esc(c.mood || '')}</div>${c.error ? `<div style="color:var(--bad);font-size:12px">${esc(c.error)}</div>` : ''}</div>
+        ${pill(ST[c.status] || c.status, c.status === 'ready' ? 'good' : c.status === 'failed' ? 'bad' : '')}
+        ${c.path ? `<button class="btn small" data-cueplay="${esc(c.path)}">▶ 듣기</button>` : ''}</div>`).join('')}</div>` : '<div class="quiet" style="margin-top:6px">아직 설계된 음악이 없습니다. 감독에게 맡기면 대본을 읽고 씬별 큐를 짜서 곡까지 만듭니다(Claude 수백 원 + 음악 1분 약 ₩200).</div>'}
+    <div class="row" style="gap:6px;margin-top:8px">
+      ${nReady ? `<button class="btn small primary" id="cuePut">${placed ? '감독 음악 다시 넣기(씬 위치에 맞춰)' : `타임라인에 넣기 — 큐 ${nReady}곡을 씬 위치에`}</button>` : ''}
+      ${needMake.length && cues.length ? `<button class="btn small" id="cueMake">곡 만들기 ${needMake.length}개 · 약 ${won(secs * 0.0025 * (S.prodRate || 1340))}</button>` : ''}
+      <button class="btn small ${cues.length ? '' : 'primary'}" id="cuePlan">${cues.length ? '감독에게 다시 설계 맡기' : '감독에게 음악 설계 맡기(곡까지)'}</button>
+      <input id="cueHint" placeholder="감독에게 바라는 점(선택): 예) 마지막 반전에서 크게 터지게, 결혼식은 우아하지만 차갑게" style="flex:1;min-width:240px">
+    </div></div>`;
+  const re = () => edCueBox(box);
+  box.querySelector('#cueRe2')?.addEventListener('click', re);
+  box.querySelectorAll('[data-cueplay]').forEach(b => b.onclick = guard(async () => {
+    const { data } = await S.sb.storage.from('takes').createSignedUrl(b.dataset.cueplay, 3600);
+    if (ED.cueAudio) ED.cueAudio.pause(); if (b.dataset.on) { b.dataset.on = ''; b.textContent = '▶ 듣기'; return; }
+    ED.cueAudio = new Audio(data.signedUrl); ED.cueAudio.play(); box.querySelectorAll('[data-cueplay]').forEach(x => { x.dataset.on = ''; x.textContent = '▶ 듣기'; });
+    b.dataset.on = '1'; b.textContent = '■ 멈춤'; ED.cueAudio.onended = () => { b.dataset.on = ''; b.textContent = '▶ 듣기'; };
+  }));
+  { const b = box.querySelector('#cuePlan'); if (b) b.onclick = guard(async () => {
+    if (busy.length) return toast('감독이 이미 음악을 설계·제작하는 중입니다');
+    if (cues.length && !confirm('지금 큐를 지우고 감독이 새로 설계합니다(만든 곡 파일은 남음). 곡도 다시 만듭니다.')) return;
+    await q(S.sb.from('pipeline_tasks').insert({ kind: 'bgm_plan', episode_id: ED.ep.id, payload: { then_make: true, hint: box.querySelector('#cueHint').value.trim() || undefined } }));
+    toast('감독에게 맡겼습니다. 설계(1~2분) 뒤 곡을 만들고 알림이 옵니다'); re(); }); }
+  { const b = box.querySelector('#cueMake'); if (b) b.onclick = guard(async () => {
+    await q(S.sb.from('pipeline_tasks').insert({ kind: 'bgm_make', episode_id: ED.ep.id, payload: {} })); toast('곡 만들기를 맡겼습니다'); re(); }); }
+  { const b = box.querySelector('#cuePut'); if (b) b.onclick = guard(async () => {
+    const blocks = edCueBlocks(cues);
+    if (!blocks.length) return toast('타임라인에서 큐의 씬을 찾지 못했습니다(이 화 컷이 타임라인에 있는지 확인)');
+    edChange(tl => { tl.music = (tl.music || []).filter(m => !m.cue_id).concat(blocks); });
+    toast(`감독 음악 ${blocks.length}곡을 씬 위치에 넣었습니다(직접 넣은 음악은 그대로). 블록을 끌어 옮기거나 크기·페이드를 고칠 수 있습니다`); re(); }); }
 }
 function edMusicBlock(m) {
   const dur = Math.max(0.5, (+m.out || 0) - (+m.in || 0));
@@ -17864,6 +18067,11 @@ function edBind() {
       const r = mine[+b.dataset.suno]; const t = `${r.v.prompt_en || r.v.description}. Instrumental, no vocals, cinematic drama underscore, loopable.`;
       navigator.clipboard.writeText(t).then(() => toast('복사했습니다. Suno에 붙여 넣으세요'), () => toast(t));
     });
+  });
+  // 감독 배경음악(대표 지시 12/11): 씬별 큐 보기 · 설계 맡기 · 곡 만들기 · 씬 위치에 넣기
+  $('#eCue').onclick = guard(async () => {
+    const box = $('#eToneBox'); if (box.dataset.cue === '1' && box.innerHTML) { box.innerHTML = ''; box.dataset.cue = ''; return; }
+    box.dataset.cue = '1'; await edCueBox(box);
   });
   $('#eRebuild').onclick = guard(() => edImport());
   $('#eMusic').onchange = guard(async e => {
