@@ -10,7 +10,7 @@ Supabase(중앙 기록 창고)만 바라보고 일합니다.
   새 버전이 시작에 계속 실패하면 이전 버전으로 되돌립니다.
 표준 라이브러리만 씁니다. 설정은 같은 폴더의 config.json(설치할 때 자동 생성)에 있습니다.
 """
-VERSION = "1.63.2"
+VERSION = "1.64.0"
 
 import base64
 import glob
@@ -7876,9 +7876,16 @@ def auto_s4_timeline(run, ep, st, es, ctx):
     if es.get("bgm_req") and time.time() - es["bgm_req"] < 8 * 60 and (not cues or any(c.get("status") in ("planned", "making") for c in cues)):
         return False, None
     music = bgm_blocks(cues, clips, {c["id"]: int(c.get("scene_no") or 0) for c in cuts})
-    tl = {"clips": clips, "music": music, "subs": subs, "vo": vo, "settings": {"auto_key": key, "auto_run": run["id"]}}
+    intros = []
+    try:   # 소개자막(12/15): 인물 첫 등장·시점 전환 — 실패해도 조립은 계속(편집실에서 다시 맡길 수 있음)
+        progress(f"{ep['number']}화 소개자막 자리 잡는 중")
+        byc = {c["id"]: c for c in cuts}
+        intros = intro_plan_items(ep["id"], [{"clip_id": cl["id"], "dur": cl["out"] - cl["in"], **{k: byc[cl["cut_id"]].get(k) for k in ("code", "scene_no", "dialogue", "summary")}} for cl in clips])
+    except Exception as ex:
+        log(f"소개자막 자리 잡기 실패(조립은 계속): {ex}")
+    tl = {"clips": clips, "music": music, "subs": subs, "vo": vo, "intros": intros, "settings": {"auto_key": key, "auto_run": run["id"]}}
     rpc("agent_auto_timeline", p_token=TOKEN, p_run=run["id"], p_episode=ep["id"], p_timeline=tl, p_render=False)
-    return True, f"{ep['number']}화 타임라인 조립 · 생성 {len(clips)}개 · {sum(c['out'] - c['in'] for c in clips):.0f}초" + (f" · 멈춘 끝 {trims}곳 잘라냄" if trims else "") + (f" · 대표가 자른 {kept}곳 유지" if kept else "") + (f" · 내레이션 {len(vo)}줄" if vo else "")
+    return True, f"{ep['number']}화 타임라인 조립 · 생성 {len(clips)}개 · {sum(c['out'] - c['in'] for c in clips):.0f}초" + (f" · 멈춘 끝 {trims}곳 잘라냄" if trims else "") + (f" · 대표가 자른 {kept}곳 유지" if kept else "") + (f" · 내레이션 {len(vo)}줄" if vo else "") + (f" · 소개자막 {len(intros)}개" if intros else "")
 
 
 def auto_s5_render(run, ep, st, es, ctx):
@@ -8709,6 +8716,127 @@ def write_subs(subs, srt, vtt):
             f.write(f"{ts(s['start'], True)} --> {ts(s['end'], True)}\n{s['text']}\n\n")
 
 
+INTRO_SYSTEM = """너는 한국 드라마 편집 감독이다. 영상 위에 새길 '소개자막'을 정한다. 대사 자막과는 따로 나오는 글자다.
+두 종류만 쓴다.
+1) person(인물 소개): 이름 있는 주요 인물이 이 화에서 처음 화면에 나올 때 한 번. title = 소속·직함·관계(예: "태강그룹 회장", "서아의 비서", "고3"), name = 이름(예: "박서아").
+   - [인물] 목록에 소개 문구(intro)가 있으면 title은 그 문구를 글자 그대로 쓴다.
+   - 없으면 대본에서 확인되는 소속·직함·관계만 짧게(12자 안쪽). 대본에 근거가 없으면 지어내지 말고 title은 빈 문자열(이름만).
+   - 엑스트라·이름 없는 인물(행인, 직원1 등)은 넣지 않는다. 한 인물은 한 번만.
+   - 그 인물이 실제로 보이는 첫 클립(clip 요약·대사 기준)에 넣는다.
+2) time(시점·장소): 대본 씬 머리나 지문에 시간 이동이 분명히 적힌 곳만 — 회상·과거("3년 전", "2009년 여름"), 다시 현재로("현재"), "같은 시각", "다음 날 아침" 같은 것. 장소가 함께 중요하면 붙인다(예: "같은 시각, 태강그룹 회장실"). 그냥 장면이 바뀌는 곳에는 넣지 않는다. 짧게(16자 안쪽).
+at = 그 클립 시작에서 몇 초 뒤에 띄울지(보통 person 0.4~1.0, time 0.2~0.5). len = 보이는 시간(person 2.8~3.5, time 2.2~3.0).
+같은 클립에 time과 person이 같이 오면 time을 먼저(at 작게), person은 time이 끝난 뒤로.
+답 형식: <json>{"items": [{"kind": "person", "clip_id": "", "name": "", "title": "", "at": 0.6, "len": 3.2, "why": "첫 등장"}, {"kind": "time", "clip_id": "", "text": "3년 전", "at": 0.2, "len": 2.6, "why": "S#4 회상"}]}</json>"""
+
+
+def intro_plan_items(ep_id, clips_info, hint=None):
+    """소개자막(인물 소개·시점 자막) 자리 잡기. clips_info: [{clip_id, code, scene_no, dur, dialogue, summary}] (타임라인 순서)."""
+    ctx = rpc("agent_context", p_token=TOKEN, p_episode=ep_id) or {}
+    text = ((ctx.get("script") or {}).get("content") or "").strip()
+    ser = (ctx.get("series") or {}).get("id")
+    chars = (rpc("agent_intro_chars", p_token=TOKEN, p_series=ser) or []) if ser else []
+    if not clips_info:
+        return []
+    table = [{"clip_id": c["clip_id"], "code": c.get("code"), "scene": c.get("scene_no"), "sec": round(float(c.get("dur") or 0), 1),
+              "summary": (c.get("summary") or "")[:160], "dialogue": (c.get("dialogue") or "")[:200]} for c in clips_info]
+    user = (f"[대표 지시 — 최우선]\n{hint}\n\n" if hint else "") \
+        + "[인물 — intro가 있으면 title로 그대로]\n" + json.dumps([{k: x.get(k) for k in ("name", "summary", "intro", "same_as")} for x in chars], ensure_ascii=False) \
+        + "\n\n[타임라인 클립(순서대로)]\n" + json.dumps(table, ensure_ascii=False) \
+        + "\n\n[확정 대본]\n" + (text[:50000] or "(대본 없음 — 클립 요약·대사로 판단)")
+    out, _ = claude("claude-opus-5-5", INTRO_SYSTEM, user, max_tokens=4000, stage="director", episode_id=ep_id, note="소개자막 자리 잡기")
+    j = safe_json(out) or {}
+    if "items" not in j:
+        raise RuntimeError(f"소개자막 답을 형식대로 받지 못했습니다(다시 시도하면 대부분 해결): {out[:150]}")
+    dur = {c["clip_id"]: float(c.get("dur") or 0) for c in clips_info}
+    intro_of = {(x.get("name") or "").strip(): (x.get("intro") or "").strip() for x in chars}
+    items, seen = [], set()
+    for it in j.get("items") or []:
+        cid, kind = it.get("clip_id"), it.get("kind")
+        if cid not in dur or kind not in ("person", "time"):
+            continue
+        d = dur[cid]
+        at = max(0.0, min(float(it.get("at") or 0.5), max(0.0, d - 1.2)))
+        ln = max(1.2, min(float(it.get("len") or 3), 4.5))
+        x = {"id": "i" + uuid.uuid4().hex[:7], "clip_id": cid, "kind": kind, "at": round(at, 2), "len": round(ln, 2)}
+        if kind == "person":
+            name = (it.get("name") or "").strip()
+            if not name or name in seen:
+                continue
+            seen.add(name)
+            x["name"] = name[:20]
+            x["title"] = (intro_of.get(name) or (it.get("title") or "").strip())[:30]
+        else:
+            tx = (it.get("text") or "").strip()
+            if not tx:
+                continue
+            x["text"] = tx[:30]
+        items.append(x)
+    return items
+
+
+def tl_intros(tl, clips, total):
+    """소개자막의 절대 시간(주 화면 클립에 붙어 함께 움직인다)."""
+    pos = {c["id"]: c for c in clips}
+    out = []
+    for i in tl.get("intros") or []:
+        c = pos.get(i.get("clip_id"))
+        if not c:
+            continue
+        st = c["start"] + max(0.0, float(i.get("at") or 0))
+        en = min(total, st + max(0.5, float(i.get("len") or 3)))
+        if en - st < 0.5:
+            continue
+        if i.get("kind") == "time":
+            if (i.get("text") or "").strip():
+                out.append({"kind": "time", "start": st, "end": en, "text": i["text"].strip()})
+        elif (i.get("name") or "").strip():
+            out.append({"kind": "person", "start": st, "end": en, "name": i["name"].strip(), "title": (i.get("title") or "").strip()})
+    return sorted(out, key=lambda x: x["start"])
+
+
+def write_intros_ass(items, path, W, H):
+    """소개자막 → ASS(위치·크기를 대사 자막과 다르게). 인물: 왼쪽 아래(대사 자막보다 위) 2줄, 시점: 위 가운데."""
+    font = "Apple SD Gothic Neo" if PLATFORM == "mac" else ("Malgun Gothic" if PLATFORM == "windows" else "Noto Sans CJK KR")
+    m = min(W, H)
+    big, small, tsz = max(16, int(m * 0.062)), max(11, int(m * 0.036)), max(14, int(m * 0.048))
+    ml, mv, mt = int(W * 0.06), int(H * (0.36 if H > W else 0.22)), int(H * 0.07)   # 세로 화면은 대사 자막이 커서 더 위로
+    esc_ = lambda t: t.replace("\\", "").replace("{", "(").replace("}", ")").replace("\n", " ")
+    with open(path, "w", encoding="utf-8") as f:
+        f.write(f"[Script Info]\nScriptType: v4.00+\nPlayResX: {W}\nPlayResY: {H}\nWrapStyle: 2\nScaledBorderAndShadow: yes\n\n"
+                "[V4+ Styles]\nFormat: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding\n"
+                f"Style: Person,{font},{big},&H00FFFFFF,&H00FFFFFF,&H00000000,&H64000000,1,0,0,0,100,100,0,0,1,{max(1, m // 300)},{max(1, m // 400)},1,{ml},{ml},{mv},1\n"
+                f"Style: Time,{font},{tsz},&H00FFFFFF,&H00FFFFFF,&H00000000,&H64000000,1,0,0,0,100,100,1,0,1,{max(1, m // 300)},{max(1, m // 400)},8,{ml},{ml},{mt},1\n\n"
+                "[Events]\nFormat: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text\n")
+        for x in items:
+            a, b = ts(x["start"]).replace(",", ".")[1:-1], ts(x["end"]).replace(",", ".")[1:-1]
+            if x["kind"] == "time":
+                f.write(f"Dialogue: 0,{a},{b},Time,,0,0,0,,{{\\fad(300,300)}}{esc_(x['text'])}\n")
+            else:
+                top = f"{{\\fs{small}\\b0}}{esc_(x['title'])}\\N{{\\fs{big}\\b1}}" if x.get("title") else ""
+                f.write(f"Dialogue: 0,{a},{b},Person,,0,0,0,,{{\\fad(300,300)}}{top}{esc_(x['name'])}\n")
+
+
+@task("intro_plan")
+def t_intro_plan(t):
+    p = t.get("payload") or {}
+    ed = rpc("agent_get_edit", p_token=TOKEN, p_project=p["project_id"]) or {}
+    proj = ed.get("project") or {}
+    tl = proj.get("timeline") or {}
+    takes = ed.get("takes") or {}
+    clips, total, _ = tl_layout({**tl, "clips": [c for c in tl.get("clips") or [] if c.get("take_id") in takes]})
+    if not clips:
+        raise RuntimeError("타임라인에 컷이 없습니다 — 영상을 먼저 타임라인에 넣어 주세요")
+    info = [{"clip_id": c["id"], "dur": c["dur"], **{k: (takes.get(c["take_id"]) or {}).get(k) for k in ("code", "scene_no", "dialogue", "summary")}} for c in clips]
+    progress("감독이 대본을 읽고 소개자막(인물 첫 등장·시점) 자리를 잡는 중")
+    items = intro_plan_items((ed.get("episode") or {}).get("id") or t.get("episode_id"), info, p.get("hint"))
+    keep = [i for i in tl.get("intros") or [] if i.get("manual")]   # 대표가 직접 넣은 소개자막은 남긴다
+    tl["intros"] = keep + items
+    rpc("agent_save_edit", p_token=TOKEN, p_project=p["project_id"], p_timeline=tl)
+    pn = [i for i in items if i["kind"] == "person"]
+    tn = [i for i in items if i["kind"] == "time"]
+    return f"소개자막 {len(items)}개 — 인물 {len(pn)}(" + ", ".join(f"{i.get('title') + ' ' if i.get('title') else ''}{i['name']}" for i in pn)[:200] + f") · 시점 {len(tn)}" + (f"(" + ", ".join(i["text"] for i in tn)[:120] + ")" if tn else "")
+
+
 def video_size(src):
     r = subprocess.run([ffmpeg(), "-hide_banner", "-i", src], capture_output=True, text=True, timeout=60)
     m = re.search(r"Video:.*?(\d{2,5})x(\d{2,5})", r.stderr or "")
@@ -8946,11 +9074,17 @@ def t_assemble(t):
             fc.append(f"[{k}:a]asetpts=PTS-STARTPTS,aresample=48000,aformat=channel_layouts=stereo,volume={g:.2f},adelay={ms}|{ms},apad=whole_dur={total:.3f}[vo{j}]")
             alab.append(f"[vo{j}]")
         sub_ok = bool(subs) and bool((tl.get("settings") or {}).get("burn_subs"))
+        intros = tl_intros(tl, clips, total) if (tl.get("settings") or {}).get("burn_intros") is not False else []
+        vsrc = "vcat"
+        if intros:   # 소개자막(12/15): 대사 자막과 따로, 위치·크기가 다른 글자로 늘 화면에 새긴다
+            write_intros_ass(intros, os.path.join(work, "intros.ass"), W, H)
+            fc.append("[vcat]subtitles=intros.ass[vint]")
+            vsrc = "vint"
         if sub_ok:
             write_subs(subs, os.path.join(work, "subs.srt"), os.path.join(work, "subs.vtt"))
-            fc.append(f"[vcat]subtitles=subs.srt:force_style='FontSize={14 if kind == 'preview' else 18},Outline=2,MarginV=40'[vout]")
+            fc.append(f"[{vsrc}]subtitles=subs.srt:force_style='FontSize={14 if kind == 'preview' else 18},Outline=2,MarginV=40'[vout]")
         else:
-            fc.append("[vcat]null[vout]")
+            fc.append(f"[{vsrc}]null[vout]")
         def mixdown(labels, name):
             if not labels:
                 fc.append(f"anullsrc=r=48000:cl=stereo,atrim=end={total:.3f}[{name}]")
@@ -8994,11 +9128,12 @@ def t_assemble(t):
         upd(progress=f"{'미리보기' if kind == 'preview' else '완성본'} 조립 중 ({len(clips)}컷 · {total:.1f}초)")
         progress(f"ffmpeg 조립 {len(clips)}컷 {total:.1f}초")
         rr = subprocess.run(cmd, capture_output=True, text=True, timeout=3600, cwd=work)
-        if rr.returncode != 0 and sub_ok:
+        if rr.returncode != 0 and (sub_ok or intros):
             log(f"자막 굽기 실패, 자막 없이 다시: {(rr.stderr or '')[-200:]}")
-            cmd[cmd.index("-filter_complex") + 1] = cmd[cmd.index("-filter_complex") + 1].replace(
-                [x for x in fc if x.startswith("[vcat]subtitles")][0], "[vcat]null[vout]")
+            cmd[cmd.index("-filter_complex") + 1] = ";".join(re.sub(r"^(\[\w+\])subtitles=.*?(\[\w+\])$", r"\1null\2", x) for x in fc)
             rr = subprocess.run(cmd, capture_output=True, text=True, timeout=3600, cwd=work)
+            if rr.returncode == 0:
+                notify("자막을 새기지 못했습니다", "글꼴 문제로 대사·소개자막 없이 만들었습니다. 에이전트 기록을 확인해 주세요")
         if rr.returncode != 0:
             raise RuntimeError(f"조립 실패: {(rr.stderr or '')[-400:]}")
         files = {"seconds": total, "clips": len(clips), "audio_clips": len(alab) - len(vos), "covers": nc, "narration": len(vos)}   # 소리가 있는 컷 수(0이면 결과물에 대사 소리 없음)
@@ -9398,7 +9533,7 @@ def fail_hint(e):
 
 
 QUIET_FAIL = {"coord_review", "bible_prompt", "photo_describe", "bible_place", "photo_design", "prep_cut"}
-TASK_NAME = {"auto_run": "자동 실행", "gpt_cast": "GPT 인물 자동생성", "balance_check": "잔액 조회", "cut_review": "컷 감수(감정·영상)", "coord_review": "코디네이터 감수", "upscale": "1080p 업그레이드", "bgm": "배경음악 만들기", "bgm_plan": "감독 배경음악 설계", "bgm_make": "배경음악 큐 만들기", "bible_suggest": "작가실 추천(스타일·음악)", "api_check": "실제 연결 점검", "bible_prompt": "코디네이터: 영어 프롬프트", "bible_extract": "대본에서 필요 항목 찾기", "photo_describe": "사진 보고 묘사 쓰기", "bible_place": "넣을 화·씬 추천", "photo_design": "사진 디자인", "photo_set": "얼굴 학습·기준 사진", "prep_cut": "컷 준비(사진·목소리)", "narration": "내레이션 만들기", "song_analyze": "노래 가사 시각 받아 적기", "assemble": "편집본 조립", "edit_command": "말로 편집", "voice_cast": "시리즈 목소리 설계", "voice_design": "목소리 후보 만들기", "voice_save": "목소리 저장", "writers_room": "작가실 정리", "director": "감독 컷 설계", "generate": "영상 생성", "store": "윈도우 보관", "video_review": "영상 감수"}
+TASK_NAME = {"auto_run": "자동 실행", "gpt_cast": "GPT 인물 자동생성", "balance_check": "잔액 조회", "cut_review": "컷 감수(감정·영상)", "coord_review": "코디네이터 감수", "upscale": "1080p 업그레이드", "bgm": "배경음악 만들기", "bgm_plan": "감독 배경음악 설계", "bgm_make": "배경음악 큐 만들기", "intro_plan": "소개자막 자리 잡기", "bible_suggest": "작가실 추천(스타일·음악)", "api_check": "실제 연결 점검", "bible_prompt": "코디네이터: 영어 프롬프트", "bible_extract": "대본에서 필요 항목 찾기", "photo_describe": "사진 보고 묘사 쓰기", "bible_place": "넣을 화·씬 추천", "photo_design": "사진 디자인", "photo_set": "얼굴 학습·기준 사진", "prep_cut": "컷 준비(사진·목소리)", "narration": "내레이션 만들기", "song_analyze": "노래 가사 시각 받아 적기", "assemble": "편집본 조립", "edit_command": "말로 편집", "voice_cast": "시리즈 목소리 설계", "voice_design": "목소리 후보 만들기", "voice_save": "목소리 저장", "writers_room": "작가실 정리", "director": "감독 컷 설계", "generate": "영상 생성", "store": "윈도우 보관", "video_review": "영상 감수"}
 
 
 # ------------------------------------------------------------------ 본체
