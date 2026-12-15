@@ -10,7 +10,7 @@ Supabase(중앙 기록 창고)만 바라보고 일합니다.
   새 버전이 시작에 계속 실패하면 이전 버전으로 되돌립니다.
 표준 라이브러리만 씁니다. 설정은 같은 폴더의 config.json(설치할 때 자동 생성)에 있습니다.
 """
-VERSION = "1.64.0"
+VERSION = "1.65.0"
 
 import base64
 import glob
@@ -928,8 +928,9 @@ def bible_text(ctx, limit=60):
                     + (f" / ★이 화에서는 '{b.get('variant')}' 모습으로 나온다(같은 사람): {b.get('change_note') or ''} — 묘사·사진·얼굴은 이 모습을 따른다" if b.get("variant") else "")
                     + (f" / 변화: {b.get('change_note')}" if b.get("change_note") and not b.get("variant") else "")
                     + (f" / 나오는 화: {', '.join(map(str, b.get('apply_eps')))}화" if b.get("apply_eps") else "")
-                    + (f" (필수 아님: 사진 없이 묘사로 · 앞서 만든 장면 사진 {len(b.get('refs') or [])}장을 참고)" if b.get("essential") is False else "")
-                    + (" (사진 있음)" if b.get("images") else ""))
+                    + (" (사진 있음)" if b.get("images") else
+                       f" (사진 있음: 앞서 연출된 장면 사진 {len(b.get('refs'))}장 — references에 넣으면 앞 화와 같은 공간으로 이어짐)" if b.get("refs")
+                       else " (사진 없음: 묘사로)" if b.get("category") in ("location", "background", "prop") else ""))
     return "\n".join(rows) or "(바이블이 비어 있음)"
 
 
@@ -4746,6 +4747,11 @@ def _generate(t):
     else:
         log("영상이 커서 미리보기 올리기를 건너뜀(로컬·윈도우에는 저장됨)")
     rpc("agent_save_take", p_token=TOKEN, p={"id": take_id, "files": {**pub, PLATFORM: files}})
+    if is_ms(cut):   # 대표 결정(12/15): 연출된 장소·배경은 장면 사진을 바이블에 쌓아 다음 화에서도 같은 공간으로
+        try:
+            ms_place_refs(ctx, cut, tmp_raw, base)
+        except Exception as ex:
+            log(f"장소 장면 사진 저장 실패: {ex}")
     # 제작에서 만든 목소리를 바이블에 저장(대표 결정): 한 사람만 말하는 컷의 대사 소리를 그 인물 카드에(처음 생긴 것만, 대표가 바꾼 것은 덮지 않음)
     if pub.get("voice_preview"):
         spk = {re.sub(r"\s*\(.*?\)\s*", "", (ln.get("speaker") or "")).strip() for ln in (cut.get("voice_lines") or parse_dialogue(cut.get("dialogue")))}
@@ -5379,10 +5385,12 @@ def t_gpt_cast(t):
         return "지금 만드는 인물이 끝나면 다음으로 넘어갑니다"
     if r.get("done"):
         left = r.get("left") or 0
-        notify("GPT 인물 자동생성 완료" if not left else f"GPT 인물 자동생성 끝 — {left}명은 사진이 없습니다",
+        notify("GPT 인물·소품 자동생성 완료" if not left else f"GPT 자동생성 끝 — {left}개는 사진이 없습니다",
                "바이블 탭에서 확인해 주세요. 마음에 안 드는 인물은 한 줄 보완 후 다시 만들 수 있습니다" if not left else "실패했거나 원래 인물이 없어 건너뛴 인물입니다. 바이블 탭에서 확인해 주세요",
                "info" if not left else "warning")
         return f"자동생성 끝(사진 없는 인물 {left}명)"
+    if r.get("category") and r["category"] != "character":
+        return f"{r.get('name')} {'소품' if r['category'] == 'prop' else '장소'} 사진(GPT) 만들기 시작"
     return f"{r.get('name')} {'코어(원래 인물)' if r.get('root') else '단계'} 시트 만들기 시작"
 
 
@@ -5463,6 +5471,22 @@ def _photo_generate(d, name):
             text += f" Reference photos 1-{len(own)} are this stage's previously approved look; keep them."
         progress(f"{name} GPT로 인물 3칸 시트 1장을 만드는 중 ({'코어(원래 인물)' if is_root else '단계 · 코어 사진 참고'} · 참고 사진 {len(refs)}장)")
         return ["local:" + gpt_image(text, refs, "1536x1024")], model
+    if d["category"] != "character" and (d.get("model") or "gpt") == "gpt":   # 대표 결정(12/15): 소품·장소·배경도 GPT 이미지 1장
+        own = []
+        for pth in (d.get("images") or [])[:2]:
+            try:
+                own.append(storage_signed_url("bible", pth, 7200))
+            except Exception as ex:
+                log(f"{name}: 지금 바이블 사진 주소 실패: {ex}")
+        look = {"prop": ("Photorealistic product reference photograph of this single object for a live-action Korean drama: the object alone, centered, whole object visible, "
+                         "true-to-life materials, wear and scale, soft even studio light, plain neutral light-grey background, no people, no hands, no text, no logos, no watermark."),
+                "background": ("Photorealistic wide background plate for a live-action Korean drama, real cinema camera, natural light and atmosphere, "
+                               "empty of people, no text, no signs with readable letters, no watermark.")}.get(
+            d["category"], "Photorealistic establishing photograph of this location for a live-action Korean drama, real cinema camera, natural light, wide view that shows the space clearly, empty of people, no readable text, no watermark.")
+        det = (d.get("details") or "").strip()
+        text = look + " SUBJECT: " + d["prompt"] + (" DETAILS: " + det[:500] if det else "") + (" Keep the look of the reference photos." if own else "")
+        progress(f"{name} GPT로 {'소품' if d['category'] == 'prop' else '장소'} 기준 사진 1장을 만드는 중")
+        return ["local:" + gpt_image(text, own, "1024x1024" if d["category"] == "prop" else "1536x1024")], "gpt-image-2.6-sunburst"
     if d["category"] == "character" and cm == "soul2" and not kin_refs:
         progress(f"{name} 실사 인물 사진 후보를 만드는 중 (Soul 2)")
         urls = soul_images(d["prompt"] + " " + PHOTO_LOOK, n=4, aspect="3:4")
@@ -6640,7 +6664,7 @@ def photo_auto_continue(d, items, best):
         pick = [prev[n - 1] for n in best if isinstance(n, int) and 0 < n <= len(prev) and prev[n - 1].get("path") in okp]
         pick += [x for x in prev if x.get("path") in okp and x not in pick]   # 추천 순서 먼저, 나머지 문제없는 사진으로 채움
         pick = [{"path": x["path"], "bucket": x.get("bucket") or "takes"} for x in pick][:4]
-        gptd = (d.get("model") or "") == "gpt" and d.get("category") == "character"
+        gptd = (d.get("model") or "") == "gpt"   # 인물 시트·소품·장소 모두 GPT 1장
         if gptd:   # GPT 시트는 1장: 확인에서 문제가 있어도(자동 다시 만들기 1번 뒤) 적용하고 대표가 가볍게 손본다 — 다음 단계가 멈추지 않게
             one = (prev or [{}])[0]
             if not one.get("path"):
@@ -6743,6 +6767,7 @@ MS_DIRECTOR_SYS = """너는 한국 실사 숏폼 드라마의 제작감독이다
 [인물·참고 자료]
 - references: 바이블 이름 그대로, 순서 = 나오는 인물(그 시점 모습 단계 이름, 예 '린 A1') → 중요 소품 → 장소. 최대 8개. 화면에 나오는 사람만.
   인물은 반드시 넣는다. 소품·장소는 바이블에 '(사진 있음)'인 것만 넣고, 사진 없는 소품·장소는 location·props 글로 묘사한다.
+  화면에 나오는 바이블 소품(사진 있음)은 꼭 references에 넣어 그 사진의 모양 그대로 쓴다(대표 결정 12/15). 장소도 사진(또는 앞 화 장면 사진)이 있으면 넣어 같은 공간으로 잇는다.
 - 대사 speaker는 references에 넣은 그 인물의 이름 그대로(예: references에 '린 H'면 speaker도 '린 H').
   화면에 안 나오는 목소리(전화·방송·문밖 등)는 off_screen: true(그 사람은 references에 넣지 않고 cast에 label·voice만).
 - cast: references의 인물마다 {"label": 영어 대문자 호칭(같은 사람은 단계가 달라도 같은 호칭), "face": 바이블 영어 묘사에서 변하지 않는 얼굴·머리·체형만(나이·국적 인상·얼굴형·눈썹 모양·눈·코·입·점·머리 모양·키·체형) 60단어 이내 — 장면 지시(얼굴을 안 보인다 등)는 넣지 않고 rules_extra에,
@@ -6761,6 +6786,45 @@ MS_DIRECTOR_SYS = """너는 한국 실사 숏폼 드라마의 제작감독이다
  "shots": [{"sec": 2, "size": "Wide", "angle": "eye level", "move": "static", "lens": "35mm", "action": "", "expression": "", "props": "",
             "dialogue": [{"speaker": "바이블 이름", "emotion": "영어 감정 + 높낮이", "line": "대사 원문", "off_screen": false}], "narration": [], "sound": ""}],
  "hold_end": 1, "narration_slot": "", "checkpoint": ""}]}</json>"""
+
+
+def ms_place_refs(ctx, cut, video, base):
+    """새 방식 생성 하나가 끝나면, 거기 나온 장소·배경(바이블에 사진 없는 것)의 장면 사진을 한 장 뽑아 그 항목의 참고 사진으로 쌓는다(최근 6장).
+    다음 생성·다음 화의 감독이 그 사진을 참고로 넣어 같은 공간이 이어진다."""
+    stg = cut.get("staging") if isinstance(cut.get("staging"), dict) else {}
+    where = " ".join(str(x or "") for x in (cut.get("scene_heading"), stg.get("location"), stg.get("title")))
+    names = list(stg.get("references") or cut.get("reference_names") or [])
+    epn = int((ctx.get("episode") or {}).get("number") or 0) or None
+    targets = []
+    for b in ctx.get("bible") or []:
+        if b.get("category") not in ("location", "background") or b.get("images") or not b.get("entry_id"):
+            continue
+        if not (b["name"] in names or (len(b["name"]) >= 2 and b["name"] in where)):
+            continue
+        if any(r.get("cut") == cut.get("code") for r in b.get("refs") or []) or sum(1 for r in b.get("refs") or [] if r.get("ep") == epn) >= 2:
+            continue   # 같은 생성은 한 번, 한 화에서 한 항목에 2장까지(다른 화 사진이 밀려나지 않게)
+        targets.append(b)
+    if not targets:
+        return
+    shots = stg.get("shots") or []
+    dur = media_secs(video) or float(cut.get("seconds") or 8)
+    tot = sum(float(x.get("sec") or 0) for x in shots) or dur
+    k, t0, at = dur / tot, 0.0, None
+    for x in shots:   # 넓은 샷(공간이 잘 보이는 샷)의 가운데, 없으면 첫 샷 가운데
+        ln = float(x.get("sec") or 0) * k
+        if at is None and re.search(r"wide|long|establish|full|넓|전경|풀", str(x.get("size") or "") + " " + str(x.get("camera") or ""), re.I):
+            at = t0 + ln / 2
+        t0 += ln
+    if at is None:
+        at = (float(shots[0].get("sec") or 2) * k / 2) if shots else 1.0
+    jpg = os.path.join(HOME, "work", f"place_{uuid.uuid4().hex[:6]}.jpg")
+    ff("-ss", f"{max(0.2, min(at, dur - 0.3)):.2f}", "-i", video, "-frames:v", "1", "-q:v", "2", jpg)
+    path = storage_upload(base + "_place.jpg", jpg, "image/jpeg")
+    os.remove(jpg)
+    for b in targets:
+        rpc("agent_bible_add_ref", p_token=TOKEN, p_entry=b["entry_id"], p_path=path, p_cut=cut.get("code"), p_ep=epn)
+        b["refs"] = [{"path": path, "cut": cut.get("code"), "ep": epn}] + (b.get("refs") or [])[:5]
+        log(f"'{b['name']}' 장면 사진을 바이블에 쌓음: {cut.get('code')} ({at:.1f}초)")
 
 
 def is_ms(cut):
@@ -7575,7 +7639,18 @@ def auto_s1_bible(run, ep, st, es, ctx):
         es["chars_ok"] = True
     missing = [b for b in auto_needed_chars(ctx) if not (b.get("images") or []) and (b.get("photo_source") or "auto") != "upload"]
     if not missing:
-        return True, f"{ep['number']}화 인물 시트 준비됨"
+        # 대표 결정(12/15): 소품(과 대표가 사진을 켠 장소·배경)도 GPT 사진을 만든 뒤 연출로 — 감독이 그 사진을 참고로 넣는다. 15분 넘게 안 되면 묘사로 이어 간다
+        content = (ctx.get("script") or {}).get("content") or ""
+        props = [b for b in ctx.get("bible") or [] if b.get("category") in ("prop", "location", "background") and b.get("essential")
+                 and not b.get("images") and b.get("entry_id") and len(b.get("name") or "") >= 2 and b["name"] in content]
+        if props and not es.get("props_at"):
+            rpc("agent_add_task", p_token=TOKEN, p={"kind": "gpt_cast", "payload": {"series_id": sid, "since": datetime.utcnow().isoformat() + "Z"}})
+            es["props_at"] = time.time()
+            rpc("agent_auto_update", p_token=TOKEN, p_id=run["id"], p={"log": f"{ep['number']}화 소품·장소 사진 {len(props)}개를 GPT로 만드는 중(" + ", ".join(b["name"] for b in props[:6]) + ")"})
+            return False, None
+        if props and time.time() - es["props_at"] < 15 * 60:
+            return False, None
+        return True, f"{ep['number']}화 인물 시트 준비됨" + (f" · 소품·장소 사진 {len(props)}개는 못 만들어 묘사로" if props else "")
     names = ", ".join(b["name"] for b in missing[:6])
     if len(missing) < es.get("miss_n", 10 ** 6) and es.get("cast_at"):
         es["cast_at"] = time.time()   # 사진이 한 명씩 들어오는 중이면 기다리는 시간을 다시 잰다(인물이 많을 때 중복 사슬 방지)
