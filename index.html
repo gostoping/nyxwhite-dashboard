@@ -485,7 +485,8 @@
   .ed-cmenu .cm-row input[type=number] { width: 64px; } .ed-cmenu hr { border: 0; border-top: 1px solid var(--line); margin: 6px 0; }
   .ed-subb { background: var(--panel); border: 1px solid var(--line); color: var(--ink); }
   .ed-introb { background: rgba(126,87,194,.12); border: 1px solid #7e57c2; color: var(--ink); } .ed-introb.time { background: rgba(0,137,123,.12); border-color: #00897b; }
-  .ed-intro { position: absolute; color: #fff; text-shadow: 0 0 4px #000, 0 0 2px #000; pointer-events: none; transition: opacity .3s; white-space: nowrap; }
+  .ed-screen .ed-sub { z-index: 4; }
+  .ed-intro { position: absolute; z-index: 5; color: #fff; text-shadow: 0 0 4px #000, 0 0 2px #000; pointer-events: none; transition: opacity .3s; white-space: nowrap; }
   .ed-intro.person { left: 6%; bottom: 22%; } .ed-intro.person .t { font-size: 11px; font-weight: 500; } .ed-intro.person .n { font-size: 21px; font-weight: 700; line-height: 1.15; }
   .ed-intro.time { top: 7%; left: 0; right: 0; text-align: center; font-size: 16px; font-weight: 700; }
   .ed-track > div.ed-prompt { background: rgba(43,89,195,.07); border: 1px dashed var(--accent); color: var(--ink); cursor: pointer; }
