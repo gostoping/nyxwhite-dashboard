@@ -10,7 +10,7 @@ Supabase(중앙 기록 창고)만 바라보고 일합니다.
   새 버전이 시작에 계속 실패하면 이전 버전으로 되돌립니다.
 표준 라이브러리만 씁니다. 설정은 같은 폴더의 config.json(설치할 때 자동 생성)에 있습니다.
 """
-VERSION = "1.66.0"
+VERSION = "1.66.1"
 
 import base64
 import glob
@@ -224,7 +224,8 @@ def estimate_usd(provider, model, qty):
     """사용량(qty)과 단가표로 달러 비용을 계산한다. 단가가 없으면 None."""
     total, known = 0.0, False
     pairs = [("seconds", "per_second", 1), ("images", "per_image", 1), ("calls", "per_call", 1),
-             ("input_tokens", "per_1m_input_tokens", 1e-6), ("output_tokens", "per_1m_output_tokens", 1e-6)]
+             ("input_tokens", "per_1m_input_tokens", 1e-6), ("output_tokens", "per_1m_output_tokens", 1e-6),
+             ("characters", "per_1k_characters", 1e-3)]   # 12/16: ElevenLabs 대사 읽기는 글자 수로
     for key, unit, scale in pairs:
         if qty.get(key):
             u = price(provider, model, unit)
@@ -5302,7 +5303,7 @@ def oa_key():
     return k
 
 
-def gpt_image(prompt, refs=None, size="1536x1024", quality="high", model=None):
+def gpt_image(prompt, refs=None, size="1536x1024", quality="high", model=None, note="GPT Image 인물 시트"):
     """GPT Image(OpenAI)로 사진 한 장 → 이 컴퓨터의 PNG 경로. refs(주소·파일 경로)가 있으면 그 사진의 사람을 그대로 이어 그린다(edits)."""
     model = model or "gpt-image-2.6-sunburst"   # GPT Image 2.6 기본 모델(빠른 것은 -flare)
     key = oa_key()
@@ -5362,7 +5363,7 @@ def gpt_image(prompt, refs=None, size="1536x1024", quality="high", model=None):
             f.write(base64.b64decode(b64))
         u = d.get("usage") or {}
         log_cost("image", "openai", model, {"input_tokens": u.get("input_tokens"), "output_tokens": u.get("output_tokens"), "images": 1, "size": size, "quality": quality},
-                 outcome="success", note="GPT Image 인물 시트")
+                 outcome="success", note=note)
         return out
     finally:
         for lp in local_refs:
@@ -5516,7 +5517,8 @@ def _photo_generate(d, name):
         det = (d.get("details") or "").strip()
         text = look + " SUBJECT: " + d["prompt"] + (" DETAILS: " + det[:500] if det else "") + (" Keep the look of the reference photos." if own else "")
         progress(f"{name} GPT로 {'소품' if d['category'] == 'prop' else '장소'} 기준 사진 1장을 만드는 중")
-        return ["local:" + gpt_image(text, own, "1024x1024" if d["category"] == "prop" else "1536x1024")], "gpt-image-2.6-sunburst"
+        return ["local:" + gpt_image(text, own, "1024x1024" if d["category"] == "prop" else "1536x1024",
+                                     note=f"GPT Image {'소품' if d['category'] == 'prop' else '장소'} 사진 · {name}")], "gpt-image-2.6-sunburst"
     if d["category"] == "character" and cm == "soul2" and not kin_refs:
         progress(f"{name} 실사 인물 사진 후보를 만드는 중 (Soul 2)")
         urls = soul_images(d["prompt"] + " " + PHOTO_LOOK, n=4, aspect="3:4")

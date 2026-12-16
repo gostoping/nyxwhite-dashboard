@@ -755,7 +755,7 @@ Supabase(중앙 기록 창고)만 바라보고 일합니다.
   새 버전이 시작에 계속 실패하면 이전 버전으로 되돌립니다.
 표준 라이브러리만 씁니다. 설정은 같은 폴더의 config.json(설치할 때 자동 생성)에 있습니다.
 """
-VERSION = "1.66.0"
+VERSION = "1.66.1"
 
 import base64
 import glob
@@ -969,7 +969,8 @@ def estimate_usd(provider, model, qty):
     """사용량(qty)과 단가표로 달러 비용을 계산한다. 단가가 없으면 None."""
     total, known = 0.0, False
     pairs = [("seconds", "per_second", 1), ("images", "per_image", 1), ("calls", "per_call", 1),
-             ("input_tokens", "per_1m_input_tokens", 1e-6), ("output_tokens", "per_1m_output_tokens", 1e-6)]
+             ("input_tokens", "per_1m_input_tokens", 1e-6), ("output_tokens", "per_1m_output_tokens", 1e-6),
+             ("characters", "per_1k_characters", 1e-3)]   # 12/16: ElevenLabs 대사 읽기는 글자 수로
     for key, unit, scale in pairs:
         if qty.get(key):
             u = price(provider, model, unit)
@@ -6047,7 +6048,7 @@ def oa_key():
     return k
 
 
-def gpt_image(prompt, refs=None, size="1536x1024", quality="high", model=None):
+def gpt_image(prompt, refs=None, size="1536x1024", quality="high", model=None, note="GPT Image 인물 시트"):
     """GPT Image(OpenAI)로 사진 한 장 → 이 컴퓨터의 PNG 경로. refs(주소·파일 경로)가 있으면 그 사진의 사람을 그대로 이어 그린다(edits)."""
     model = model or "gpt-image-2.6-sunburst"   # GPT Image 2.6 기본 모델(빠른 것은 -flare)
     key = oa_key()
@@ -6107,7 +6108,7 @@ def gpt_image(prompt, refs=None, size="1536x1024", quality="high", model=None):
             f.write(base64.b64decode(b64))
         u = d.get("usage") or {}
         log_cost("image", "openai", model, {"input_tokens": u.get("input_tokens"), "output_tokens": u.get("output_tokens"), "images": 1, "size": size, "quality": quality},
-                 outcome="success", note="GPT Image 인물 시트")
+                 outcome="success", note=note)
         return out
     finally:
         for lp in local_refs:
@@ -6261,7 +6262,8 @@ def _photo_generate(d, name):
         det = (d.get("details") or "").strip()
         text = look + " SUBJECT: " + d["prompt"] + (" DETAILS: " + det[:500] if det else "") + (" Keep the look of the reference photos." if own else "")
         progress(f"{name} GPT로 {'소품' if d['category'] == 'prop' else '장소'} 기준 사진 1장을 만드는 중")
-        return ["local:" + gpt_image(text, own, "1024x1024" if d["category"] == "prop" else "1536x1024")], "gpt-image-2.6-sunburst"
+        return ["local:" + gpt_image(text, own, "1024x1024" if d["category"] == "prop" else "1536x1024",
+                                     note=f"GPT Image {'소품' if d['category'] == 'prop' else '장소'} 사진 · {name}")], "gpt-image-2.6-sunburst"
     if d["category"] == "character" and cm == "soul2" and not kin_refs:
         progress(f"{name} 실사 인물 사진 후보를 만드는 중 (Soul 2)")
         urls = soul_images(d["prompt"] + " " + PHOTO_LOOK, n=4, aspect="3:4")
@@ -11712,7 +11714,7 @@ function svgSystem() {
   ${T(200, 427, '할 일 가져가기 · 결과 보고', { fs: 12, c: 'var(--quiet)' })}
   <rect x="20" y="444" width="172" height="96" rx="10" fill="none" stroke="var(--quiet)" stroke-dasharray="5 4"/>
   ${T(106, 468, 'Windows 에이전트 (집)', { fs: 13.5, b: 1 })}${T(106, 488, '제작 본부: AI 직원 5명', { fs: 12 })}
-  ${T(106, 506, '영상 생성: Kling·힉스필드', { fs: 11.5, c: 'var(--quiet)' })}${T(106, 528, '준비 중', { fs: 11.5, c: 'var(--warn)' })}
+  ${T(106, 506, '영상 생성: 힉스필드(Seedance·Happy Wan·Kling)', { fs: 11, c: 'var(--quiet)' })}${T(106, 528, '연결됨', { fs: 11.5, c: 'var(--good)' })}
   <rect x="208" y="444" width="172" height="96" rx="10" fill="none" stroke="var(--quiet)" stroke-dasharray="5 4"/>
   ${T(294, 468, '맥북 에이전트 (회사)', { fs: 13.5, b: 1 })}${T(294, 488, '후반 작업실', { fs: 12 })}
   ${T(294, 506, '정리·자막·음량·업스케일', { fs: 11.5, c: 'var(--quiet)' })}${T(294, 528, '준비 중', { fs: 11.5, c: 'var(--warn)' })}
@@ -11728,7 +11730,7 @@ function svgSystem() {
 function svgPipeline() {
   const steps = [
     ['대본 확정', '대표', '대표'], ['컷 카드·프롬프트 작성', '감독 (바이블 레퍼런스 팩 사용)', '감독'], ['프롬프트 감수', '감정감수자', '감정감수자'],
-    ['키프레임 이미지 생성', '감독 지시로 자동', '감독'], ['키프레임 검사', '영상감수자', '영상감수자'], ['영상 생성', 'Kling·힉스필드 (등급별 해상도)', '외부'],
+    ['키프레임 이미지 생성', '감독 지시로 자동', '감독'], ['키프레임 검사', '영상감수자', '영상감수자'], ['영상 생성', '힉스필드: Seedance 2.5 · Happy Wan · Kling 4.0 (설정에서 고름)', '외부'],
     ['영상 검사 (동시 진행)', '영상감수자 + 최종감수자', '최종감수자'], ['채점·판정', '평가자', '평가자'], ['휴대폰 승인', '대표', '대표'], ['편집·완성', '맥북이 준비 → 대표가 쌤컷에서 편집', '외부'],
   ];
   const y = i => 8 + i * 54, yc = i => y(i) + 20;
@@ -11763,12 +11765,12 @@ async function viewGuide(main) {
 
   ${sec('start', '처음 익히기 10단계', `<ol class="gsteps">
     ${st(1, '에이전트 켜기', '닉스맥(작업)·서버윈도우(보관)가 "온라인"이어야 일이 진행됩니다. 꺼져 있으면 홈 "대표 확인 필요"에 빨간 줄이 뜹니다.', 'agents')}
-    ${st(2, '열쇠 넣기', 'Anthropic(작가실·감독)·OpenAI(인물 사진)·영상 서비스(Seedance)·ElevenLabs(목소리) 키는 대표가 직접 설정에 넣습니다. 잔액이 모자라면 그 일이 실패하고 원인이 뜹니다.', 'settings')}
+    ${st(2, '열쇠 넣기', 'Anthropic(작가실·감독)·OpenAI(인물 사진)·영상 서비스(Higgsfield)·ElevenLabs(목소리) 키는 대표가 직접 설정에 넣습니다. 잔액이 모자라면 그 일이 실패하고 원인이 뜹니다.', 'settings')}
     ${st(3, '대본 넣기', '대본 탭 왼쪽 아래 "+ 원고 올리기". 파일 하나에 여러 화를 넣으면 "EP.01 — 제목" 줄로 화별로 나뉩니다. 넣은 원고는 아직 초안입니다.', 'scripts')}
     ${st(4, '대본 확정', '작가실이 장소별 씬으로 나누고 감정선을 다듬은 대본을 만듭니다. 대본 탭 "확정 → 제작으로"를 눌러야 제작에 쓰입니다. 줄거리를 바꾸는 "흐름 변경 제안"은 그 씬 줄에서 "그대로 / 바꾸기"로 정합니다.', 'scripts')}
     ${st(5, '바이블 인물 만들기', '"🧬 GPT 인물 자동생성 (코어 → 단계)". 사진 없는 인물마다 사진 1장(정면 전신·뒷모습·얼굴 3칸 시트)을 만듭니다. 원래 인물(코어)을 먼저, 그 사람의 모습 단계(A1·A2·T1…)는 코어를 참고해 순서대로 만들어 살이 찌거나 변해도 같은 사람으로 보입니다. "동일인 계보"에서 한눈에 확인합니다.', 'bible')}
     ${st(6, '생성 리스트 만들기', '감독이 씬마다 "생성"(영상 한 번, 4~25초)과 그 안의 "샷"(2~8개)을 짭니다. 확정하면 자동으로 시작되고, 제작 탭 "생성 리스트 만들기"로 다시 할 수 있습니다.', 'production')}
-    ${st(7, '영상 만들기', '제작 탭 "승인 대기 n개 생성"(전체) 또는 생성마다 "생성 ₩…". 누르기 전에는 돈이 나가지 않습니다. Seedance 2.5가 바이블 시트·소품·장소 사진과 승인된 목소리를 참고해 만듭니다.', 'production')}
+    ${st(7, '영상 만들기', '제작 탭 "승인 대기 n개 생성"(전체) 또는 생성마다 "생성 ₩…". 누르기 전에는 돈이 나가지 않습니다. 설정에서 고른 영상 모델(기본 Seedance 2.5 · Happy Wan · Kling 4.0)이 바이블 시트·소품·장소 사진과 승인된 목소리를 참고해 만듭니다(Kling은 목소리 제외).', 'production')}
     ${st(8, '고치기', '마음에 안 드는 생성은 오른쪽 자세히 칸 "✏ 보완"에 한 줄 적으면 감독이 그 생성만 다시 설계합니다(대사·길이 유지). 다시 만들면 새 테이크가 생깁니다.', 'production')}
     ${st(9, '타임라인·결과물', '편집 탭에서 생성들을 잇고, 멈춘 끝은 "멈춘 끝 자동 찾기"로 자르고, 자막·음악을 다듬은 뒤 "📥 지금 타임라인을 결과물로". 결과물이 타임라인과 같으면 "타임라인과 같음 ✓".', 'edit')}
     ${st(10, '배포', '편집 탭 결과물 아래 "OK · 배포로 넘기기" → 1080p로 키울지 고르기 → 배포 탭 "배포 준비"에서 제목·예약 시각·공개 주소.', 'release')}
@@ -14815,7 +14817,7 @@ async function agSummary() {
   // 새 방식(생성 리스트)으로 다시 시작한 뒤의 비용만: 그 화의 첫 생성이 설계된 때부터
   const msStart = epId ? (await q(S.sb.from('production_cuts').select('created_at').eq('episode_id', epId).eq('staging->>method', 'multishot').order('created_at').limit(1)).catch(() => []))[0]?.created_at : null;
   const mine = ev.filter(e => e.episode_id === epId && (!msStart || e.occurred_at >= new Date(new Date(msStart) - 3 * 3600e3).toISOString()));
-  const grp = [['영상 생성 (Seedance)', e => e.stage === 'video'], ['감독 · 작가실 · 코디네이터 (Claude)', e => /anthropic|claude/i.test(e.provider || '')],
+  const grp = [['영상 생성 (Higgsfield 영상 모델)', e => e.stage === 'video'], ['감독 · 작가실 · 코디네이터 (Claude)', e => /anthropic|claude/i.test(e.provider || '')],
     ['인물 시트 (GPT Image)', e => /openai/i.test(e.provider || '')], ['목소리 · 음악 (ElevenLabs)', e => /eleven/i.test(e.provider || '')]];
   const used = new Set();
   const rows = grp.map(([l, f]) => { const xs = mine.filter(e => !used.has(e) && f(e)); xs.forEach(e => used.add(e)); return [l, xs.reduce((a, e) => a + krw(e), 0)]; });
@@ -14828,7 +14830,7 @@ async function agSummary() {
   const done = (await q(S.sb.from('pipeline_tasks').select('result,finished_at').eq('kind', 'balance_check').eq('status', 'done').order('finished_at', { ascending: false }).limit(1)).catch(() => []))[0];
   let r = {}; try { r = JSON.parse(done?.result || '{}'); } catch (e) {}
   const last = re => ev.find(e => re.test(e.provider || ''));
-  const svc = [['영상 (Seedance)', /higgs|fal|seedance|byteplus/i, 'https://higgsfield.ai'], ['Claude API', /anthropic|claude/i, 'https://console.anthropic.com/settings/billing'],
+  const svc = [['영상·사진 (Higgsfield)', /higgs|fal|seedance|byteplus/i, 'https://higgsfield.ai'], ['Claude API', /anthropic|claude/i, 'https://console.anthropic.com/settings/billing'],
     ['OpenAI (GPT Image)', /openai/i, 'https://platform.openai.com/settings/organization/billing'], ['ElevenLabs', /eleven/i, 'https://elevenlabs.io/app/subscription']];
   const el = r.elevenlabs || {};
   const bal = $('#agBal'); if (bal) bal.innerHTML = `<b style="font-size:16px">잔액 · 연결</b>
@@ -14922,7 +14924,7 @@ const STAGE = { script_revision: '대본 수정·변경 요약', cut_card: '컷 
   edit: '편집(쌤컷)', directive: '지시 처리', localization: '현지화(자막·더빙·립싱크)', fixed: '고정비(구독 등)', other: '기타' };
 const OUTCOME = { success: ['순수 제작비', 'good'], failed: ['실패(누수)', 'bad'], pending: ['진행 중', 'accent'], hold: ['보류', 'warn'] };
 const CAUSE = { director: '감독(프롬프트)', tool: '영상 도구 한계', script: '대본', standard: '기준', other: '기타' };
-const UNIT = { per_second: '초당', per_1m_input_tokens: '입력 100만 토큰당', per_1m_output_tokens: '출력 100만 토큰당', per_image: '이미지 1장당', per_call: '1회당', per_month: '월' };
+const UNIT = { per_second: '초당', per_1m_input_tokens: '입력 100만 토큰당', per_1m_output_tokens: '출력 100만 토큰당', per_image: '이미지 1장당', per_call: '1회당', per_month: '월', per_1k_characters: '1,000자당' };
 const won = n => n == null || isNaN(n) ? '-' : Math.round(n).toLocaleString('ko-KR') + '원';
 const usdf = n => n == null || isNaN(n) ? '-' : '$' + Number(n).toFixed(2);
 const sum = (rows, f = r => r.krw) => rows.reduce((a, r) => a + (Number(f(r)) || 0), 0);
@@ -15043,6 +15045,10 @@ async function viewCosts(main) {
     q(S.sb.from('price_book').select('*').order('provider').order('model')),
   ]).then(([a, b, c]) => [a, b, c.filter(p => p.provider !== 'local')]);
   const fx = Number(settings?.krw_per_usd || 1340); S.fx = fx;
+  // 사전 견적 기본값: 제작 설정에서 고른 영상 모델·해상도의 실제 결제 단가(새 방식 = 참고이미지→영상)
+  const genSet = (await q(S.sb.from('app_settings').select('value').eq('key', 'generation').maybeSingle()).catch(() => null))?.value || {};
+  const vm0 = genSet.video_model || 'seedance-2.5', res0 = vm0 === 'kling-4.0' && (genSet.resolution || '480p') === '480p' ? '720p' : (genSet.resolution || '480p');
+  const vidPrices = prices.filter(p => p.provider === 'higgsfield' && p.unit === 'per_second');
   S.costEp = S.costEp || 'all'; S.costOut = S.costOut || 'all'; S.costPage = S.costPage || 0;
   if (S.costEp !== 'all' && !eps.some(e => e.id === S.costEp)) S.costEp = 'all';
   let qy = S.sb.from('cost_events').select('*').order('occurred_at', { ascending: false }).limit(5000);
@@ -15112,8 +15118,8 @@ async function viewCosts(main) {
     <div class="row" style="align-items:flex-end">
       <div style="width:110px"><label>컷 수</label><input id="eCuts" inputmode="numeric" value="40"></div>
       <div style="width:120px"><label>컷 평균 길이(초)</label><input id="eSec" inputmode="decimal" value="10"></div>
-      <div style="flex:1;min-width:170px"><label>영상 모델</label><select id="eModel">${prices.filter(p => p.unit === 'per_second').map(p =>
-        `<option value="${p.usd ?? 0}">${esc(p.label || p.model)} (${p.usd != null ? '$' + p.usd : '단가 미입력'}/초)</option>`).join('')}</select></div>
+      <div style="flex:1;min-width:170px"><label>영상 모델</label><select id="eModel">${vidPrices.map(p =>
+        `<option value="${p.usd ?? 0}" ${p.model === `${vm0}-ref-${res0}` ? 'selected' : ''}>${esc(p.label || p.model)}${p.model === `${vm0}-ref-${res0}` ? ' · 지금 설정' : ''} (${p.usd != null ? '$' + p.usd : '단가 미입력'}/초)</option>`).join('')}</select></div>
       <div style="width:150px"><label>컷당 영상 생성 횟수</label><input id="eTries" inputmode="decimal" value="${realTries ? realTries.toFixed(2) : '1.3'}"></div>
       <div style="width:150px"><label>키프레임 1장($)</label><input id="eKf" inputmode="decimal" value="0"></div>
       <div style="width:170px"><label>AI 직원 비용/컷(원)</label><input id="eAi" inputmode="numeric" value="${aiPerCut ? Math.round(aiPerCut) : 0}"></div>
@@ -16363,7 +16369,7 @@ function msLists(ep, sceneNos, scenes, takes, urls, rate) {
   return `<div class="card mslists">
     <div class="row"><h3 style="margin:0">${ep.number}화 생성 리스트 · 샷 리스트</h3><span class="quiet">생성 ${gens.length}개 · 샷 ${nShots}개 · ${fmtMS(tot)}</span>
       <span class="seg" style="margin-left:8px"><button data-mstab="gen" class="${tab === 'gen' ? 'on' : ''}">생성 리스트</button><button data-mstab="shot" class="${tab === 'shot' ? 'on' : ''}">샷 리스트</button></span>
-      <span class="quiet" style="margin-left:auto;font-size:12.5px">생성 1개 = Seedance 한 번(첫 프레임 없이 인물 시트·장소·소품 사진 + 승인 목소리 참고) · 고치려면 ✏️ 보완(감독이 v2로 다시 설계)</span></div>
+      <span class="quiet" style="margin-left:auto;font-size:12.5px">생성 1개 = 영상 모델 한 번(설정에서 고름 · 첫 프레임 없이 인물 시트·장소·소품 사진 + 승인 목소리 참고) · 고치려면 ✏️ 보완(감독이 v2로 다시 설계)</span></div>
     <div class="mstab" data-mspane="gen" style="${tab === 'gen' ? '' : 'display:none'};overflow:auto;margin-top:8px"><table class="mstable msgen">
       <tr><th>생성 ID</th><th>씬</th><th>길이(초)</th><th>영문 프롬프트</th><th>레퍼런스 업로드 순서</th><th>첫 프레임</th><th>연결 방식</th><th>내레이션 자리(후반)</th><th>체크포인트</th><th>상태</th><th>영상</th></tr>${genRows}</table></div>
     <div class="mstab" data-mspane="shot" style="${tab === 'shot' ? '' : 'display:none'};overflow:auto;margin-top:8px"><table class="mstable">
@@ -17255,8 +17261,13 @@ async function renderProdSettings() {
   const box = $('#prodSetBox'); if (!box) return;
   const rows = await q(S.sb.from('app_settings').select('key,value').in('key', ['generation', 'storage']));
   const G = rows.find(r => r.key === 'generation')?.value || {}, ST = rows.find(r => r.key === 'storage')?.value || {};
-  const prices = await q(S.sb.from('price_book').select('model,usd').eq('provider', 'higgsfield').like('model', 'seedance-2.5-%'));
+  const prices = await q(S.sb.from('price_book').select('model,usd').eq('provider', 'higgsfield').eq('unit', 'per_second'));
+  const fxRate = Number((await S.sb.from('cost_settings').select('krw_per_usd').eq('id', 1).maybeSingle()).data?.krw_per_usd || 1340);
   const p = m => prices.find(x => x.model === m)?.usd;
+  // 12/16: 고른 영상 모델의 실제 결제 경로(새 방식 = 참고이미지→영상) 단가로 '10초 생성 약 ₩' 표시(예전엔 늘 Seedance 사진→영상 단가·환율 1340 고정)
+  const vidOf = () => $('#gVid')?.value || G.video_model || 'seedance-2.5';
+  const resFor = (vm, r) => vm === 'kling-4.0' && r === '480p' ? '720p' : r;
+  const ten = (vm, r) => { const u = p(`${vm}-ref-${resFor(vm, r)}`); return u ? won(u * 10 * fxRate) : '단가 없음'; };
   const opt = (v, cur, t) => `<option value="${v}" ${v === cur ? 'selected' : ''}>${t}</option>`;
   // 소리 도구: API 키가 등록된(연결된) 도구 중에서 고른다
   const meta = await q(S.sb.from('app_secret_meta').select('name')).catch(() => []);
@@ -17293,8 +17304,8 @@ async function renderProdSettings() {
       <tr><td>영상 생성</td><td><b>${esc(nm('video', G.video_model || 'seedance-2.5'))}</b></td><td>${toolSel('gVid', 'video', G.video_model || 'seedance-2.5')}</td></tr>
       <tr><td>화면 방향</td><td><b>${esc(ASPECTS.find(x => x[0] === (G.aspect_ratio || '9:16'))?.[1] || G.aspect_ratio)}</b></td>
         <td><select id="gAsp" style="width:auto">${ASPECTS.map(([a, l]) => opt(a, G.aspect_ratio || '9:16', l)).join('')}</select></td></tr>
-      <tr><td>해상도(처음 생성)<br><span class="quiet" style="font-size:12px">권장 480p · 배포 때 1080p 업그레이드</span></td><td><b>${esc(G.resolution || '480p')}</b> · 10초 컷 약 ${won((p('seedance-2.5-i2v-' + (G.resolution || '480p')) || p('seedance-2.5-ref-' + (G.resolution || '480p')) || 0) * 10 * 1340)}</td>
-        <td><select id="gRes" style="width:auto">${['480p', '720p', '1080p'].map(r => opt(r, G.resolution || '480p', `${r}${r === '480p' ? ' (권장)' : ''} · 10초 컷 약 ${won((p('seedance-2.5-i2v-' + r) || p('seedance-2.5-ref-' + r) || 0) * 10 * 1340)}`)).join('')}</select></td></tr>
+      <tr><td>해상도(처음 생성)<br><span class="quiet" style="font-size:12px">권장 480p · 배포 때 1080p 업그레이드</span></td><td><b>${esc(G.resolution || '480p')}</b> · 10초 생성 약 ${ten(G.video_model || 'seedance-2.5', G.resolution || '480p')}</td>
+        <td><select id="gRes" style="width:auto">${['480p', '720p', '1080p'].map(r => opt(r, G.resolution || '480p', `${r}${r === '480p' ? ' (권장)' : ''} · 10초 생성 약 ${ten(G.video_model || 'seedance-2.5', r)}`)).join('')}</select></td></tr>
       <tr><td>인물 사진(후보·기준 사진)</td><td><b>${esc({ gpt: 'GPT Image(OpenAI) · 3칸 인물 시트', seedream: 'Seedream 5.0 Pro(고른 사진을 참고로)', soul2: 'Soul 2 + Soul ID 학습', nano: '나노바나나 프로(꺼져 있으면 Seedream 5.0 Pro)', kling: 'Kling Image 4.0', grok: 'Grok Imagine' }[G.char_photo_model || 'seedream'])}</b></td><td><select id="gChar" style="width:auto">
         ${[['gpt', 'GPT Image (OpenAI) · 얼굴·체형 3칸 시트 (정면 전신·뒷모습·얼굴)' + (has('openai_api_key') ? '' : ' — API 키를 먼저 넣으세요')], ['seedream', 'Seedream 5.0 Pro (얼굴 학습 없이 빠름)'], ['nano', '나노바나나 프로 (지금 Higgsfield에서 꺼져 있음)'], ['soul2', 'Soul 2 + Soul ID 얼굴 학습'], ['kling', 'Kling Image 4.0'], ['grok', 'Grok Imagine']].map(([v, l]) => `<option value="${v}" ${(G.char_photo_model || 'seedream') === v ? 'selected' : ''}>${l}</option>`).join('')}</select></td></tr>
       <tr><td>장면 사진(컷의 첫·끝 장면)</td><td><b>${esc(imgCur === 'custom' ? G.image_model : nm('image', imgCur))}</b></td><td>${toolSel('gImgSel', 'image', imgCur)}
@@ -17324,7 +17335,7 @@ async function renderProdSettings() {
     <p class="quiet" style="margin:2px 0 0">켜져 있는 에이전트가 Claude · 장면 사진 모델 경로(Nano Banana Pro) · Soul 2 사진 1장 · 장면 사진 1장 · ElevenLabs 대사 읽기·받아쓰기를 진짜로 한 번씩 불러 봅니다. 결과는 알림으로 옵니다.</p>
     <label>집 윈도우 PC 보관 폴더 (OneDrive 안이면 자동 백업)</label><input id="gWin" value="${esc(ST.windows_folder || '%OneDrive%\\NYX')}">
     <label>맥 작업 폴더</label><input id="gMac" value="${esc(ST.mac_folder || '~/Movies/NYX')}">
-    <p class="quiet">처음에는 480p로 뽑아 확인하고, 통과한 컷만 맥에서 고화질로 올리는 것을 권합니다. 같은 15초 컷이 720p는 480p의 약 2.2배, 1080p는 약 5.5배입니다.</p>
+    <p class="quiet">처음에는 480p로 뽑아 확인하고, 통과한 컷만 맥에서 고화질로 올리는 것을 권합니다. 같은 길이라도 Seedance 2.5는 720p가 480p의 약 2.2배, 1080p는 약 5.5배이고, Happy Wan은 약 2배·4배입니다(위 해상도 칸에 고른 모델의 10초 금액).</p>
     <button class="btn primary" id="gSave">제작 설정 저장</button>`;
   $('#gSave').onclick = guard(async () => {
     await q(S.sb.from('app_settings').upsert([
@@ -17332,14 +17343,16 @@ async function renderProdSettings() {
         claude_writer: $('#gCw').value, claude_director: $('#gCd').value, claude_detailer: $('#gCdt')?.value || G.claude_detailer || 'claude-sonnet-5-5', claude_reviewer: $('#gCr').value, auto_video_review: !!$('#gAvr')?.checked, claude_judge: $('#gCj')?.value || G.claude_judge || 'claude-sonnet-5-5', claude_fixer: $('#gCf')?.value || G.claude_fixer || 'claude-sonnet-5-5', max_auto_retries: Number($('#gRetry').value), auto_review: $('#gAutoRv').value === 'auto', dialogue_tool: $('#gDlg').value, music_tool: $('#gMus').value, video_model: $('#gVid').value,
         resolution: $('#gVid').value === 'kling-4.0' && $('#gRes').value === '480p' ? '720p' : $('#gRes').value }, updated_at: new Date().toISOString() },
       { key: 'storage', value: { ...ST, windows_folder: $('#gWin').value.trim(), mac_folder: $('#gMac').value.trim(), server: 'windows' }, updated_at: new Date().toISOString() }]));
-    toast('제작 설정을 저장했습니다 (새로 설계하는 컷부터 적용)');
+    const nre = await S.sb.rpc('nyx_recalc_cut_est').then(r => r.data).catch(() => null);
+    toast('제작 설정을 저장했습니다' + (nre ? ` · 아직 안 만든 생성 ${nre}개의 예상 비용을 새 모델 단가로 다시 계산` : ''));
   });
   const warn = () => { const w = $('#gToolWarn'); if (!w) return;
     const v = $('#gVid').value;
     w.innerHTML = (v === 'kling-4.0' ? '<div class="msg warn" style="margin:6px 0 0">Kling 4.0은 바이블에 승인한 목소리(참고 소리)를 받지 않아, 대사 목소리를 모델이 새로 만듭니다(인물 목소리가 컷마다 달라질 수 있음).'
         + ($('#gRes').value === '480p' ? ' 720p부터라 저장하면 720p로 바뀝니다.' : '') + '</div>' : '')
       + (v === 'happy-wan' ? '<div class="msg" style="margin:6px 0 0">Happy Wan: 한 번에 최대 45초까지 만들 수 있고, 승인 목소리를 참고 소리로 넣습니다.</div>' : ''); };
-  ['#gVid', '#gDlg', '#gRes'].forEach(s => { const el = $(s); if (el) el.onchange = warn; }); warn();
+  const reRes = () => { const sel = $('#gRes'); if (!sel) return; [...sel.options].forEach(o => { o.textContent = `${o.value}${o.value === '480p' ? ' (권장)' : ''} · 10초 생성 약 ${ten(vidOf(), o.value)}`; }); };
+  ['#gVid', '#gDlg', '#gRes'].forEach(s => { const el = $(s); if (el) el.onchange = () => { warn(); reRes(); }; }); warn();
   $('#gImgSel').onchange = () => { $('#gImg').hidden = $('#gImgSel').value !== 'custom'; };
   $('#gMus').onchange = () => { $('#gMm').hidden = $('#gMus').value !== 'elevenlabs'; }; $('#gMus').onchange();
   $('#gCheck').onclick = guard(async () => {
@@ -19753,7 +19766,7 @@ const HELP = {
   production: ['제작 사용법', `<p>위에서 화를 고르면 그 화의 <b>생성 리스트</b>(생성 1개 = 영상 한 번, 4~25초)와 <b>샷 리스트</b>(생성 안의 2~8샷)가 나옵니다.</p>
 <ul><li><b>⚡ 이 화 자동으로</b> — 부터/까지 카드와 예산을 정하면 이 화만 알아서 이어 갑니다.</li>
 <li><b>감독 설계</b> — 확정 대본의 씬마다 생성·샷을 짭니다. 프롬프트는 정해진 틀로 코드가 조립하고, 참고 자료는 바이블 시트·소품·장소 사진, 소리 참고는 인물 목소리입니다.</li>
-<li><b>생성 승인</b> — 예상 비용을 보고 누르면 Seedance 2.5로 만듭니다. 승인 전에는 돈이 나가지 않습니다.</li>
+<li><b>생성 승인</b> — 예상 비용을 보고 누르면 설정에서 고른 영상 모델(기본 Seedance 2.5)로 만듭니다. 승인 전에는 돈이 나가지 않습니다.</li>
 <li><b>✏️ 보완</b> — 고칠 점을 한 줄 적으면 그 생성만 다시 설계합니다(대사·길이는 유지). 다시 만들면 새 테이크.</li>
 <li><b>복사</b> — 생성 리스트·샷 리스트 표는 복사 버튼으로 그대로 옮길 수 있습니다.</li>
 <li>실패는 빨간 상자에 원인과 할 일이 쉬운 말로 나옵니다. 이 화 실제 비용은 아래 '이 화 실제 비용'.</li></ul>`],
@@ -19836,7 +19849,7 @@ const HELP = {
 <ul>
 <li><b>순수 제작비 / 누수</b> — 최종 결과에 쓰인 돈 / 불합격·실패로 버려진 돈.<span class="ex">예: 1화 제작비 3.2만 원 · 누수 0.9만 원(22%) → 줄어드는지 지켜보기</span></li>
 <li><b>견적서</b> — 화별 단계별 비용을 인쇄·PDF로.<span class="ex">예: 1화 견적서 → 최종 견적서로 확정</span></li>
-<li><b>사전 견적</b> — 컷 수·길이·재시도로 예상.<span class="ex">예: 20컷 × 6초 × 재시도 1회 ≈ 5만 원</span></li>
+<li><b>사전 견적</b> — 컷 수·길이·재시도로 예상. 영상 모델은 제작 설정에서 고른 모델·해상도 단가가 기본으로 골라져 있습니다.<span class="ex">예: 20컷 × 6초 × 재시도 1회 ≈ 5만 원</span></li>
 <li><b>단가표·환율</b> — 공식 가격이 바뀌면 고치기.<span class="ex">예: Nano Banana Pro 장당 단가 수정</span></li>
 <li><b>비용 직접 입력</b> — 외부 지출.<span class="ex">예: Suno 월 구독 $10</span></li>
 </ul>`],
@@ -19855,7 +19868,7 @@ const HELP = {
   <b>Seedance 2.5</b>(기본, 최대 30초, 승인 목소리 참고) · <b>Happy Wan</b>(알리바바, 최대 45초, 승인 목소리 참고, 480p부터) · <b>Kling 4.0</b>(최대 30초, 720p부터 — 승인 목소리를 받지 않아 목소리를 모델이 새로 만듦).
   셋 다 바이블 사진(인물 시트·소품·장소)을 참고 사진으로 넣고, 같은 Higgsfield API 키·잔액을 씁니다.<span class="ex">예: 영상 생성 → Happy Wan → 저장 → 다음 생성부터 Happy Wan</span></li>
 <li><b>모델·도구 표</b>(제작 칸) — 분야마다 <b>지금 고정된 것</b>(왼쪽)과 <b>바꾸기</b>(오른쪽). 영상 생성·장면 사진·대사 목소리·배경음악·작가실·감독·감수자 모델을 고릅니다. Higgsfield 영상 모델은 전체 목록이 보이고, 입력 형식을 확인해 연결한 것만 고를 수 있습니다("연결 준비 중"은 회색).<span class="ex">예: 영상 Seedance 2.5 · 장면 사진 Nano Banana Pro · 대사 ElevenLabs · 배경음악 ElevenLabs Music(music_v1) · 감독 Opus 5.5</span></li>
-<li><b>영상 모델 · 대사 도구 · 배경음악 도구</b>(제작 칸) — <b>API 키가 등록된 것 중에서</b> 고릅니다(키 없는 도구는 회색). 영상 모델은 Higgsfield 안의 Seedance 2.5 / Kling 4.0.<span class="ex">예: 영상 Seedance 2.5 · 대사 Higgsfield(영상과 함께 만든 목소리) · 배경음악 ElevenLabs Music</span><span class="ex">예: 영상 Kling 4.0 · 대사 ElevenLabs(Kling은 소리가 없어 바이블 목소리로 입힘) · 배경음악 직접 올리기(Suno)</span></li>
+<li><b>영상 모델 · 대사 도구 · 배경음악 도구</b>(제작 칸) — <b>API 키가 등록된 것 중에서</b> 고릅니다(키 없는 도구는 회색). 영상 모델은 Higgsfield 안의 Seedance 2.5 / Happy Wan / Kling 4.0(셋 다 소리까지 만듦). 해상도 칸의 '10초 생성 약 ₩'은 고른 모델의 단가로 바뀝니다.<span class="ex">예: 영상 Seedance 2.5 · 대사 Higgsfield(영상과 함께 만든 목소리) · 배경음악 ElevenLabs Music</span><span class="ex">예: 영상 Happy Wan 480p → 10초 생성 약 ₩670(Seedance 480p 약 ₩2,760) — 저장하면 아직 안 만든 생성의 예상 비용도 새 단가로</span></li>
 <li><b>실제 연결 점검</b>(제작 칸) — 진짜 호출을 한 번씩(약 100~300원) 해서 결과를 알려 줍니다. 집에서 에이전트를 켠 뒤 처음 한 번.<span class="ex">예: "OK 장면 사진 모델 경로: Seedream 5.0 Pro (bytedance/seedream/v5.0/pro)"</span></li>
 <li><b>작가실</b> — 다듬은 대본 자동 확정. PPL 수정본은 켜져 있어도 항상 대표 확정.<span class="ex">예: 켬 → 다듬은 대본이 오면 바로 감독까지</span></li>
 <li><b>배포</b> — 묶음 크기·알림 수·시간.<span class="ex">예: 3화 묶음 · 알림 1번 · 18:00</span></li>
