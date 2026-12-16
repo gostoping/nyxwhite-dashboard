@@ -755,7 +755,7 @@ Supabase(중앙 기록 창고)만 바라보고 일합니다.
   새 버전이 시작에 계속 실패하면 이전 버전으로 되돌립니다.
 표준 라이브러리만 씁니다. 설정은 같은 폴더의 config.json(설치할 때 자동 생성)에 있습니다.
 """
-VERSION = "1.66.1"
+VERSION = "1.67.0"
 
 import base64
 import glob
@@ -3847,6 +3847,39 @@ def storage_upload(path, local, ctype):
     except urllib.error.HTTPError as e:
         raise RuntimeError(f"저장소 올리기 실패 {e.code}: {e.read()[:200]!r}") from None
     return path
+
+
+PART_MB = 45   # 저장소 한 파일 한도 50MB(12/16 확인) — 큰 파일은 45MB씩 나눠 올리고 대시보드가 받을 때 다시 붙인다
+
+
+def storage_upload_parts(path, local, ctype):
+    """큰 파일을 45MB 조각으로 나눠 올린다 → {"name","size","type","parts":[경로…]}. 작은 파일은 조각 1개."""
+    size, parts, i = os.path.getsize(local), [], 0
+    with open(local, "rb") as f:
+        while True:
+            data = f.read(PART_MB * 1024 * 1024)
+            if not data and parts:
+                break
+            i += 1
+            pp = f"{path}.part{i:03d}"
+            rpc("agent_storage_grant", p_token=TOKEN, p_bucket="takes", p_path=pp, p_mode="write")
+            req = urllib.request.Request(f"{URL}/storage/v1/object/takes/{pp}", data=data, method="POST",
+                                         headers=sb_headers({"Content-Type": "application/octet-stream", "x-upsert": "true", "cache-control": "3600"}))
+            for attempt in range(3):
+                try:
+                    with urllib.request.urlopen(req, timeout=600) as r:
+                        r.read()
+                    break
+                except urllib.error.HTTPError as e:
+                    raise RuntimeError(f"저장소 올리기 실패 {e.code}: {e.read()[:200]!r}") from None
+                except Exception:
+                    if attempt == 2:
+                        raise
+                    time.sleep(5)
+            parts.append(pp)
+            if not data:
+                break
+    return {"name": os.path.basename(local), "size": size, "type": ctype, "parts": parts}
 
 
 def storage_signed_url(bucket, path, seconds=3600):
@@ -9787,8 +9820,8 @@ def even(n):
     return n - (n % 2)
 
 
-def premiere_xml(path, name, clips, srcs, musics, W, H, total, src_dir):
-    """프리미어 프로·다빈치에서 여는 타임라인(FCP7 XML). 영상 V1, 대사 A1·A2, 음악 A3·A4. 소스는 같은 폴더의 '소스'에 복사."""
+def premiere_xml(path, name, clips, srcs, musics, W, H, total, src_dir, vos=None):
+    """프리미어 프로·다빈치에서 여는 타임라인(FCP7 XML). 영상 V1, 대사 A1·A2, 음악 A3·A4, 내레이션 A5·A6. 소스는 같은 폴더의 '소스'에 복사."""
     import urllib.parse
     from xml.sax.saxutils import escape as x
     fps = 30
@@ -9848,12 +9881,27 @@ def premiere_xml(path, name, clips, srcs, musics, W, H, total, src_dir):
                        f"<sourcetrack><mediatype>audio</mediatype><trackindex>{trk}</trackindex></sourcetrack>"
                        f'<filter><effect><name>Audio Levels</name><effectid>audiolevels</effectid><effecttype>audiolevels</effecttype><mediatype>audio</mediatype>'
                        f'<parameter><parameterid>level</parameterid><name>Level</name><value>{g:.3f}</value></parameter></effect></filter></clipitem>')
+    n1, n2 = [], []
+    for j, (v, local) in enumerate(vos or [], 1):
+        dst = os.path.join(src_dir, f"narration_{j}{os.path.splitext(local)[1] or '.mp3'}")
+        if not os.path.exists(dst):
+            shutil.copyfile(local, dst)
+        ln = fr(media_secs(dst) or v.get("len") or 3)
+        st = fr(v.get("start") or 0)
+        g = float(v.get("gain") if v.get("gain") is not None else 1)
+        fid = f"vo-{j}"
+        for trk_i, lst in ((1, n1), (2, n2)):
+            lst.append(f'<clipitem id="n{trk_i}_{j}"><name>내레이션 {j}</name><duration>{ln}</duration><rate><timebase>{fps}</timebase><ntsc>FALSE</ntsc></rate>'
+                       f"<start>{st}</start><end>{st + ln}</end><in>0</in><out>{ln}</out>{file_el(fid, dst, ln, video=False)}"
+                       f"<sourcetrack><mediatype>audio</mediatype><trackindex>{trk_i}</trackindex></sourcetrack>"
+                       f'<filter><effect><name>Audio Levels</name><effectid>audiolevels</effectid><effecttype>audiolevels</effecttype><mediatype>audio</mediatype>'
+                       f'<parameter><parameterid>level</parameterid><name>Level</name><value>{g:.3f}</value></parameter></effect></filter></clipitem>')
     trk = lambda items: "<track>" + "".join(items) + "</track>"
     xml = (f'<?xml version="1.0" encoding="UTF-8"?>\n<!DOCTYPE xmeml>\n<xmeml version="4"><sequence id="seq1"><name>{x(name)}</name>'
            f"<duration>{fr(total)}</duration><rate><timebase>{fps}</timebase><ntsc>FALSE</ntsc></rate>"
            f"<media><video><format><samplecharacteristics><width>{W}</width><height>{H}</height><pixelaspectratio>square</pixelaspectratio>"
            f"<rate><timebase>{fps}</timebase><ntsc>FALSE</ntsc></rate></samplecharacteristics></format>{trk(vitems)}</video>"
-           f"<audio>{trk(a1)}{trk(a2)}{trk(m1) if m1 else ''}{trk(m2) if m2 else ''}</audio></media></sequence></xmeml>")
+           f"<audio>{trk(a1)}{trk(a2)}{trk(m1) if m1 else ''}{trk(m2) if m2 else ''}{trk(n1) if n1 else ''}{trk(n2) if n2 else ''}</audio></media></sequence></xmeml>")
     with open(path, "w", encoding="utf-8") as f:
         f.write(xml)
 
@@ -9975,7 +10023,7 @@ def t_assemble(t):
             fc.append(f"[{prev}][cv{j}]overlay=eof_action=pass:enable='between(t,{st:.3f},{st + du:.3f})'[{out}]")
             prev = out
         # 내레이션: 따로 만든 목소리를 대사·현장음 줄에 섞는다
-        vo_args = []
+        vo_args, volab, vo_locals = [], [], []
         for j, v in enumerate(vos):
             local = os.path.join(HOME, "work", "vo", os.path.basename(v["path"]))
             if not os.path.exists(local):
@@ -9985,13 +10033,18 @@ def t_assemble(t):
             g = max(0.0, min(3.0, float(v.get("gain") if v.get("gain") is not None else 1)))
             ms = int(float(v["start"]) * 1000)
             fc.append(f"[{k}:a]asetpts=PTS-STARTPTS,aresample=48000,aformat=channel_layouts=stereo,volume={g:.2f},adelay={ms}|{ms},apad=whole_dur={total:.3f}[vo{j}]")
-            alab.append(f"[vo{j}]")
+            volab.append(f"[vo{j}]")
+            vo_locals.append((v, local))
         sub_ok = bool(subs) and bool((tl.get("settings") or {}).get("burn_subs"))
-        intros = tl_intros(tl, clips, total) if (tl.get("settings") or {}).get("burn_intros") is not False else []
+        intros_all = tl_intros(tl, clips, total)
+        intros = intros_all if (tl.get("settings") or {}).get("burn_intros") is not False else []
         vsrc = "vcat"
+        if kind == "final":   # 12/16 편집용 내보내기: 자막·소개자막을 새기지 않은 깨끗한 영상도 따로
+            fc.append("[vcat]split=2[vclean][vcatx]")
+            vsrc = "vcatx"
         if intros:   # 소개자막(12/15): 대사 자막과 따로, 위치·크기가 다른 글자로 늘 화면에 새긴다
             write_intros_ass(intros, os.path.join(work, "intros.ass"), W, H)
-            fc.append("[vcat]subtitles=intros.ass[vint]")
+            fc.append(f"[{vsrc}]subtitles=intros.ass[vint]")
             vsrc = "vint"
         if sub_ok:
             write_subs(subs, os.path.join(work, "subs.srt"), os.path.join(work, "subs.vtt"))
@@ -10003,7 +10056,15 @@ def t_assemble(t):
                 fc.append(f"anullsrc=r=48000:cl=stereo,atrim=end={total:.3f}[{name}]")
             else:
                 fc.append("".join(labels) + f"amix=inputs={len(labels)}:normalize=0:dropout_transition=0,apad=whole_dur={total:.3f},atrim=end={total:.3f}[{name}]")
-        mixdown(alab, "dlg")
+        if kind == "final":   # 대사·현장음과 내레이션을 따로 받을 수 있게 나눠 둔다(합친 소리는 완성본에)
+            mixdown(alab, "cl")
+            if volab:
+                mixdown(volab, "vo")
+                fc += ["[cl]asplit=2[cl1][clx]", "[vo]asplit=2[vo1][vox]", f"[cl1][vo1]amix=inputs=2:normalize=0,atrim=end={total:.3f}[dlg]"]
+            else:
+                fc.append("[cl]asplit=2[dlg][clx]")
+        else:
+            mixdown(alab + volab, "dlg")
         mlab = []
         for j, (m, local) in enumerate(musics):
             k = n + nc + j
@@ -10023,7 +10084,7 @@ def t_assemble(t):
             mlab.append(f"[m{j}]")
         mixdown(mlab, "mus")
         args += vo_args
-        fc.append("[dlg]asplit=2[dlg1][dlg2]")
+        fc.append("[dlg]anull[dlg1]" if kind == "final" else "[dlg]asplit=2[dlg1][dlg2]")
         fc.append("[mus]asplit=2[mus1][mus2]")
         fc.append("[dlg1][mus1]amix=inputs=2:normalize=0,atrim=end=%.3f[mix]" % total)
         e = ed.get("episode") or {}
@@ -10033,8 +10094,11 @@ def t_assemble(t):
                "-map", "[vout]", "-map", "[mix]", "-c:v", "libx264", "-preset", "veryfast", "-crf", "28" if kind == "preview" else "17",
                "-pix_fmt", "yuv420p", "-c:a", "aac", "-b:a", "128k" if kind == "preview" else "256k", "-movflags", "+faststart", out_mp4]
         if kind == "final":
-            cmd += ["-map", "[dlg2]", "-c:a", "pcm_s16le", os.path.join(work, f"{tag}_대사·현장음.wav"),
+            cmd += ["-map", "[vclean]", "-an", "-c:v", "libx264", "-preset", "veryfast", "-crf", "17", "-pix_fmt", "yuv420p", os.path.join(work, f"{tag}_영상만(자막없음·무음).mp4"),
+                    "-map", "[clx]", "-c:a", "pcm_s16le", os.path.join(work, f"{tag}_대사·현장음.wav"),
                     "-map", "[mus2]", "-c:a", "pcm_s16le", os.path.join(work, f"{tag}_배경음악.wav")]
+            if volab:
+                cmd += ["-map", "[vox]", "-c:a", "pcm_s16le", os.path.join(work, f"{tag}_내레이션.wav")]
         else:
             cmd += ["-map", "[dlg2]", "-c:a", "aac", "-b:a", "96k", os.path.join(work, "stem_voice.m4a"),
                     "-map", "[mus2]", "-c:a", "aac", "-b:a", "96k", os.path.join(work, "stem_music.m4a")]
@@ -10049,7 +10113,7 @@ def t_assemble(t):
                 notify("자막을 새기지 못했습니다", "글꼴 문제로 대사·소개자막 없이 만들었습니다. 에이전트 기록을 확인해 주세요")
         if rr.returncode != 0:
             raise RuntimeError(f"조립 실패: {(rr.stderr or '')[-400:]}")
-        files = {"seconds": total, "clips": len(clips), "audio_clips": len(alab) - len(vos), "covers": nc, "narration": len(vos)}   # 소리가 있는 컷 수(0이면 결과물에 대사 소리 없음)
+        files = {"seconds": total, "clips": len(clips), "audio_clips": len(alab), "covers": nc, "narration": len(vos)}   # 소리가 있는 컷 수(0이면 결과물에 대사 소리 없음)
         srt, vtt = os.path.join(work, f"{tag}_ko.srt"), os.path.join(work, f"{tag}_ko.vtt")
         if subs:
             write_subs(subs, srt, vtt)
@@ -10064,16 +10128,22 @@ def t_assemble(t):
             os.makedirs(d, exist_ok=True)
             final = os.path.join(d, f"{tag}_완성.mp4")
             shutil.move(out_mp4, final)
-            ff("-i", final, "-an", "-c:v", "copy", os.path.join(d, f"{tag}_영상만(무음).mp4"))
-            for nm in (f"{tag}_대사·현장음.wav", f"{tag}_배경음악.wav"):
-                shutil.move(os.path.join(work, nm), os.path.join(d, nm))
+            for nm in (f"{tag}_영상만(자막없음·무음).mp4", f"{tag}_대사·현장음.wav", f"{tag}_배경음악.wav", f"{tag}_내레이션.wav"):
+                if os.path.exists(os.path.join(work, nm)):
+                    shutil.move(os.path.join(work, nm), os.path.join(d, nm))
             if subs:
-                shutil.copyfile(srt, os.path.join(d, f"{tag}_ko.srt"))
+                shutil.copyfile(srt, os.path.join(d, f"{tag}_대사자막.srt"))
+            if intros_all:   # 소개자막: 위치·크기까지 담은 .ass(다빈치·VLC)와 글자만 담은 .srt(프리미어·캡컷)
+                write_intros_ass(intros_all, os.path.join(d, f"{tag}_소개자막.ass"), W, H)
+                with open(os.path.join(d, f"{tag}_소개자막.srt"), "w", encoding="utf-8") as f:
+                    for k, x in enumerate(intros_all, 1):
+                        txt = x["text"] if x["kind"] == "time" else (f"{x['title']}\n{x['name']}" if x.get("title") else x["name"])
+                        f.write(f"{k}\n{ts(x['start'])} --> {ts(x['end'])}\n{txt}\n\n")
             for c in clips:
                 c["code"] = c.get("code") or (takes.get(c["take_id"]) or {}).get("code")
             try:
                 premiere_xml(os.path.join(d, f"{tag}_프리미어·다빈치.xml"), f"{tag} {e.get('title') or ''}".strip(),
-                             clips, srcs, musics, even(W), even(H), total, os.path.join(d, "소스"))
+                             clips, srcs, musics, even(W), even(H), total, os.path.join(d, "소스"), vos=vo_locals)
                 files["xml"] = True
             except Exception as ex:
                 log(f"프리미어 XML 실패(완성본은 정상): {ex}")
@@ -10081,6 +10151,12 @@ def t_assemble(t):
                 json.dump({"episode": e, "rev": r.get("rev"), "seconds": total, "timeline": tl}, f, ensure_ascii=False, indent=2)
             files["folder"] = d
             files["platform"] = PLATFORM
+            try:
+                upd(progress="편집용 묶음(zip) 만드는 중")
+                files["dl"] = export_package(d, tag, e, clips, srcs, total, base, final, upd)
+            except Exception as ex:
+                log(f"편집용 묶음 실패(완성본 폴더는 정상): {ex}")
+                files["dl_error"] = str(ex)[:300]
             small = os.path.join(work, "small.mp4")
             s = 640 / max(W, H)
             ff("-i", final, "-vf", f"scale={even(W * s)}:{even(H * s)}", "-c:v", "libx264", "-preset", "veryfast", "-crf", "28",
@@ -10100,6 +10176,73 @@ def t_assemble(t):
     except Exception as ex:
         upd(status="failed", error=str(ex)[:1500])
         raise
+
+
+EXPORT_README = """{tag} 편집용 묶음 — NYX WHITE DIRECTOR
+만든 때: {when} · 길이 {secs:.1f}초 · 컷 {n}개
+
+[완성본]
+  {tag}_완성.mp4 ............ 타임라인 그대로 완성된 영상(소리·자막{burn} 포함)
+
+[영상]
+  {tag}_영상만(자막없음·무음).mp4 ... 자막·소개자막을 새기지 않은 깨끗한 영상(전체 길이)
+  컷별/ ...................... 타임라인 순서대로, 타임라인에서 자른 그대로의 컷 파일(소리 포함)
+                                파일 이름 앞 숫자 = 순서, 뒤 = 타임라인 시작 시각
+  소스/ ...................... 컷 원본(자르기 전 전체) — 아래 XML이 이 파일들을 씁니다
+
+[소리] (모두 영상과 같은 길이 · 0초부터 맞춰 깔면 됩니다)
+  {tag}_대사·현장음.wav ...... 컷에 들어 있던 대사·현장음
+  {tag}_내레이션.wav ......... 내레이션(있을 때만)
+  {tag}_배경음악.wav ......... 배경음악(크기·페이드 적용된 그대로)
+
+[자막]
+  {tag}_대사자막.srt ......... 대사 자막(있을 때)
+  {tag}_소개자막.srt / .ass ... 인물 소개·시점 자막(.ass는 위치·크기 포함)
+
+[타임라인 그대로 열기]
+  {tag}_프리미어·다빈치.xml .. Premiere Pro: 파일 > 가져오기 / DaVinci Resolve: 파일 > 가져오기 > 타임라인
+                                영상(V1) · 대사(A1·A2) · 배경음악(A3·A4) · 내레이션(A5·A6)이 타임라인 위치 그대로 놓입니다.
+                                '미디어 오프라인'이 뜨면 압축을 푼 폴더의 '소스' 폴더를 지정해 다시 연결하세요(한 번에 모두 연결됨).
+  캡컷·브루 등 XML을 못 여는 프로그램: '영상만(자막없음·무음)' + 소리 3개를 0초에 맞춰 깔고, 자막 .srt를 불러오면 같은 결과입니다.
+
+  편집정보.json ............... 타임라인 원본 데이터(다시 불러오기·보관용)
+"""
+
+
+def export_package(d, tag, e, clips, srcs, total, base, final, upd):
+    """완성본 폴더 → 대시보드에서 받을 수 있는 두 가지: 완성본 파일, 전체 편집용 zip(트랙별 파일·컷별·XML·자막)."""
+    import zipfile
+    cut_dir = os.path.join(d, "컷별")
+    os.makedirs(cut_dir, exist_ok=True)
+    for i, (c, src) in enumerate(zip(clips, srcs), 1):
+        st = c["start"]
+        nm = f"{i:02d}_{(c.get('code') or 'clip').replace('/', '_')}_{int(st // 60):02d}m{st % 60:04.1f}s.mp4"
+        out = os.path.join(cut_dir, nm)
+        if not os.path.exists(out):
+            a, b = float(c["in"]), float(c["out"])
+            ff("-ss", f"{a:.3f}", "-i", src, "-t", f"{max(0.04, b - a):.3f}", "-c:v", "libx264", "-preset", "veryfast", "-crf", "17",
+               "-pix_fmt", "yuv420p", "-c:a", "aac", "-b:a", "256k", out)
+    burn = ""
+    with open(os.path.join(d, "읽어보기.txt"), "w", encoding="utf-8") as f:
+        f.write(EXPORT_README.format(tag=tag, when=f"{datetime.now():%Y-%m-%d %H:%M}", secs=total, n=len(clips), burn=burn))
+    zpath = os.path.join(HOME, "work", f"{tag}_전체_편집용_{uuid.uuid4().hex[:6]}.zip")   # OneDrive 폴더가 아닌 작업 폴더에(동기화 부담 없게)
+    root = f"{tag}_편집용"
+    with zipfile.ZipFile(zpath, "w", zipfile.ZIP_STORED, allowZip64=True) as z:
+        for dirpath, _, fnames in os.walk(d):
+            for fn in sorted(fnames):
+                full = os.path.join(dirpath, fn)
+                rel = os.path.relpath(full, d).replace("\\", "/")
+                z.write(full, f"{root}/{rel}", compress_type=zipfile.ZIP_DEFLATED if fn.endswith((".txt", ".json", ".xml", ".srt", ".ass")) else zipfile.ZIP_STORED)
+    upd(progress=f"받기용으로 올리는 중(완성본 {os.path.getsize(final) / 1048576:.0f}MB · 전체 {os.path.getsize(zpath) / 1048576:.0f}MB)")
+    out = {"final": storage_upload_parts(base + "_final.mp4", final, "video/mp4"),
+           "zip": storage_upload_parts(base + "_all.zip", zpath, "application/zip")}
+    out["final"]["name"] = f"{tag}_완성.mp4"
+    out["zip"]["name"] = f"{tag}_전체_편집용.zip"
+    try:
+        os.remove(zpath)
+    except OSError:
+        pass
+    return out
 
 
 EDIT_OPS = """사용할 수 있는 명령(ops):
@@ -19415,6 +19558,33 @@ document.addEventListener('pointerdown', e => {
   addEventListener('pointermove', mv, true); addEventListener('pointerup', done, true); addEventListener('pointercancel', done, true);
 }, true);
 document.addEventListener('keydown', e => { if (e.key === 'Escape') document.querySelector('.ed-cmenu')?.remove(); });
+// 12/16 완성본 받기: 저장소 한 파일 한도(50MB) 때문에 에이전트가 45MB 조각으로 올린 것을 받아 브라우저에서 한 파일로 다시 붙인다
+const mb = n => n >= 1073741824 ? (n / 1073741824).toFixed(1) + 'GB' : Math.max(1, Math.round(n / 1048576)) + 'MB';
+function edDlButtons(r, small) {
+  const dl = r.files?.dl;
+  if (!dl) return small ? '' : `<div class="quiet" style="margin-top:6px">${r.files?.dl_error ? '받기 묶음을 만들지 못했습니다: ' + esc(r.files.dl_error) : '이 완성본은 받기 기능 전에 만들어져, 다시 "완성본 내보내기"를 하면 여기서 받을 수 있습니다.'}</div>`;
+  const btn = (k, label, cls) => dl[k] ? `<button class="btn small ${cls}" data-dl="${k}" data-rid="${esc(r.id)}" title="${esc(dl[k].name)} · ${mb(dl[k].size)}${dl[k].parts.length > 1 ? ` · 조각 ${dl[k].parts.length}개를 받아 한 파일로 합칩니다` : ''}">${label} <span class="quiet">${mb(dl[k].size)}</span></button>` : '';
+  return `<div class="row" style="gap:6px;margin-top:${small ? 4 : 8}px">${btn('final', '⬇ 완성본 파일', small ? '' : 'primary')}${btn('zip', '⬇ 전체 받기(zip · 편집용)', '')}</div>`;
+}
+async function dlParts(spec, btn) {
+  const old = btn.innerHTML; btn.disabled = true;
+  try {
+    const blobs = []; let got = 0;
+    for (const [i, p] of spec.parts.entries()) {
+      const { data, error } = await S.sb.storage.from('takes').createSignedUrl(p, 3600);
+      if (error || !data?.signedUrl) throw new Error('받기 주소를 만들지 못했습니다: ' + (error?.message || p));
+      const res = await fetch(data.signedUrl); if (!res.ok) throw new Error(`조각 ${i + 1}/${spec.parts.length} 받기 실패 (${res.status})`);
+      const b = await res.blob(); blobs.push(b); got += b.size;
+      btn.textContent = `받는 중 ${Math.min(100, Math.round(got / (spec.size || got) * 100))}%`;
+    }
+    if (spec.size && got !== spec.size) throw new Error(`받은 크기(${got})가 원래 크기(${spec.size})와 다릅니다 — 다시 시도해 주세요`);
+    const url = URL.createObjectURL(new Blob(blobs, { type: spec.type || 'application/octet-stream' }));
+    const a = document.createElement('a'); a.href = url; a.download = spec.name; document.body.appendChild(a); a.click();
+    setTimeout(() => { URL.revokeObjectURL(url); a.remove(); }, 120000);
+    toast(`${spec.name} 받기 시작 (${mb(spec.size || got)})`);
+  } finally { btn.disabled = false; btn.innerHTML = old; }
+}
+
 async function edRenderOut() {
   const box = $('#eOut'); if (!box || !ED.proj) { if (box) box.innerHTML = '<b>결과물</b><p class="quiet">편집하면 자동 저장되고, 여기서 미리보기·완성본을 만듭니다.</p>'; return; }
   const renders = await q(S.sb.from('edit_renders').select('id,kind,rev,status,progress,files,error,created_at,finished_at').eq('project_id', ED.proj.id).order('created_at', { ascending: false }).limit(8));
@@ -19432,7 +19602,8 @@ async function edRenderOut() {
       <button class="btn primary" id="eRPrev" style="margin-left:auto" title="지금 타임라인(영상·대사·덮기·내레이션·음악·페이드·자막)을 그대로 결과물로 만듭니다. 작은 화질, 1분 안팎">📥 지금 타임라인을 결과물로 가져오기</button>
       <button class="btn" id="eRFinal">완성본 내보내기</button></div>
     <p class="quiet" style="margin:6px 0"><b>📥 지금 타임라인을 결과물로 가져오기</b>: 위 타임라인을 바꾼 뒤 누르면 그대로 결과물이 됩니다. 결과물은 <b>지금 타임라인에 놓인 그대로</b>(영상·대사·덮기·내레이션 줄·음악·자막) 만듭니다. 보관함에만 있고 줄에 놓지 않은 내레이션은 들어가지 않습니다.<br>대사 위치·음악 페이드·자막까지 실제 완성본과 똑같이, 작은 화질로 1분 안팎에 만듭니다.
-      완성본: 원본 화질로 ${hasWin ? '<b>집 PC</b>' : '켜져 있는 컴퓨터'}가 만들어 <code>00_편집본</code> 폴더에 <b>완성 영상 · 영상만(무음) · 대사·현장음 · 배경음악 · 자막(.srt) · 프리미어/다빈치용 타임라인(.xml)</b>을 저장합니다.</p>
+      완성본: 원본 화질로 ${hasWin ? '<b>집 PC</b>' : '켜져 있는 컴퓨터'}가 만들어 <code>00_편집본</code> 폴더에 저장하고, 여기서 바로 받을 수 있습니다 —
+      <b>⬇ 완성본 파일</b>(영상 하나) · <b>⬇ 전체 받기(zip)</b>: 완성 영상 · 자막 없는 영상 · 컷별 파일 · 대사·현장음/내레이션/배경음악(따로) · 대사자막/소개자막 · 프리미어·다빈치에서 타임라인 그대로 여는 .xml · 읽어보기.</p>
     ${latest ? `<div class="ed-result"><div><div class="ed-rwrap"><video id="eRVid" controls playsinline preload="metadata" src="${esc(urls[latest.files.preview] || '')}" data-vtt="${esc(latest.files.vtt && urls[latest.files.vtt] || '')}"></video><div id="eRSub" class="ed-sub" style="display:none"></div></div>
       ${latest.files.audio_clips === 0 ? `<div class="msg warn" style="margin:6px 0 0">이 결과물에는 대사 소리가 없습니다: 넣은 컷 영상들에 소리가 없었습니다(생성 때 소리 없이 만들어졌을 수 있음).</div>` : ''}
       <div class="quiet" id="eRNoAud" style="display:none;color:var(--bad)"></div>
@@ -19440,12 +19611,13 @@ async function edRenderOut() {
       ${latest.files.voice ? `<div class="seg" id="eRMode" style="margin-top:6px">${[['full', '전체'], ['voice', '대사만'], ['music', '음악만']].map(([k, l]) => `<button data-mode="${k}" class="${(ED.mode || 'full') === k ? 'on' : ''}">${l}</button>`).join('')}</div>` : ''}</div>
       <div><b>${latest.kind === 'final' ? '완성본' : '미리보기'} · 버전 ${latest.rev || '-'}</b>${ED.proj?.rev && +latest.rev === +ED.proj.rev ? ' ' + pill('타임라인과 같음 ✓', 'good') : ''}
       ${ED.proj?.rev && latest.rev && +latest.rev !== +ED.proj.rev ? `<div class="msg warn" style="margin:4px 0">이 결과물은 버전 ${latest.rev} 타임라인입니다. 지금 타임라인은 버전 ${ED.proj.rev} — <button class="btn small primary" data-rprev="1">📥 지금 타임라인으로 다시 가져오기</button></div>` : `<div class="quiet" style="color:var(--good)">✓ 지금 타임라인과 같은 결과물입니다</div>`}<div class="quiet">${fmt(latest.finished_at)} · ${latest.files.clips}컷 · ${fmtT(latest.files.seconds)}</div>
-      ${latest.files.folder ? `<div class="path-box">${esc(latest.files.folder)}</div>` : ''}</div></div>` : ''}
+      ${latest.files.folder ? `<div class="path-box">${esc(latest.files.folder)}</div>` : ''}
+      ${latest.kind === 'final' ? edDlButtons(latest) : ''}</div></div>` : ''}
     ${renders.length ? `<table style="margin-top:8px">${renders.map(r => `<tr><td>${pill(r.kind === 'final' ? '완성본' : '미리보기', r.kind === 'final' ? 'accent' : '')}</td>
       <td>${r.status === 'done' ? pill('완료', 'good') : r.status === 'failed' ? pill('실패', 'bad') : `<span class="spin"></span>${esc(r.progress || '대기 중')}`}
         ${r.error ? `<div class="quiet" style="color:var(--bad)">${esc(r.error.slice(0, 200))}</div>` : ''}</td>
       <td class="quiet">버전 ${r.rev || '-'} · ${fmt(r.created_at)}</td>
-      <td>${r.files?.preview && urls[r.files.preview] ? `<a href="${esc(urls[r.files.preview])}" target="_blank">열기</a>` : ''}</td>
+      <td>${r.files?.preview && urls[r.files.preview] ? `<a href="${esc(urls[r.files.preview])}" target="_blank">열기</a>` : ''}${r.kind === 'final' && r.status === 'done' ? edDlButtons(r, true) : ''}</td>
       <td>${r.kind === 'final' && r.status === 'done' ? (rel?.render_id === r.id ? pill('배포 중인 완성본', 'good') : `<button class="btn small primary" data-rel="${esc(r.id)}">OK · 배포로 넘기기</button>`) : ''}</td></tr>`).join('')}</table>` : ''}`;
   // OK → "1080p로 업그레이드할까요?" → 예: 집 PC가 1080p 배포본을 만든 뒤 배포 탭에 / 아니요: 지금 해상도 그대로 배포 탭에
   box.querySelectorAll('[data-rel]').forEach(b => b.onclick = () => {
@@ -19466,6 +19638,10 @@ async function edRenderOut() {
     $('#upYes').onclick = go2(true); $('#upNo').onclick = go2(false); $('#upX').onclick = () => hold.remove();
   });
   const gr = box.querySelector('[data-gorel]'); if (gr) gr.onclick = e => { e.preventDefault(); go('release'); };
+  box.querySelectorAll('[data-dl]').forEach(b => b.onclick = guard(async () => {
+    const r = renders.find(x => x.id === b.dataset.rid); const spec = r?.files?.dl?.[b.dataset.dl]; if (!spec) return;
+    await dlParts(spec, b);
+  }));
   const make = kind => guard(async () => {
     await edSave();
     if (!ED.tl.clips.length) return toast('타임라인이 비어 있습니다');
@@ -19776,7 +19952,13 @@ const HELP = {
 <li>영상 칸의 <b>가는 세로선 = 샷 경계</b>. 대사 자막이 어느 샷에 붙었는지도 오른쪽에 나옵니다.</li>
 <li><b>멈춘 끝 자동 찾기</b> — 끝 8초를 보고 1.3초 이상 멈췄으면 마지막 움직임 0.5초 뒤에서 자릅니다. 자동 실행도 같은 기준.</li>
 <li><b>📥 지금 타임라인을 결과물로</b> — 미리보기(1분 안팎, 비용 없음). 결과물이 타임라인과 같으면 "타임라인과 같음 ✓".</li>
-<li>완성본 내보내기 → <b>OK · 배포로 넘기기</b>(1080p로 키울지 선택).</li></ul>`],
+<li>완성본 내보내기 → <b>OK · 배포로 넘기기</b>(1080p로 키울지 선택).</li>
+<li><b>받기</b>(완성본이 다 되면 결과물 칸에) — <b>⬇ 완성본 파일</b>: 완성 영상 하나. <b>⬇ 전체 받기(zip · 편집용)</b>: 다른 편집 프로그램에서 한 번 더 작업할 수 있게 타임라인을 줄별로 나눈 묶음입니다.
+  <ul><li>영상: 완성본 · 자막 없는 영상(무음) · <b>컷별/</b>(타임라인 순서·자른 그대로) · <b>소스/</b>(자르기 전 원본)</li>
+  <li>소리(모두 0초부터 같은 길이): 대사·현장음 · 내레이션 · 배경음악 .wav</li>
+  <li>자막: 대사자막 .srt · 소개자막 .srt/.ass</li>
+  <li><b>프리미어·다빈치 .xml</b>: 가져오면 영상·대사·배경음악·내레이션이 타임라인 위치 그대로 놓입니다('미디어 오프라인'이면 '소스' 폴더로 다시 연결). 캡컷처럼 XML을 못 여는 프로그램은 자막 없는 영상 + 소리 3개를 0초에 깔고 .srt를 불러오면 됩니다. 묶음 안 '읽어보기.txt'에 정리돼 있습니다.</li></ul>
+  큰 파일은 45MB 조각으로 보관했다가 받을 때 한 파일로 합쳐 줍니다(창을 닫지 말고 기다리세요).<span class="ex">예: ⬇ 전체 받기 620MB → '받는 중 37%' → EP01_전체_편집용.zip</span></li></ul>`],
 
   release: ['배포 사용법', `<ul><li><b>완성본</b> 표 — 화·제목·길이·상태·묶음(기본 3화씩·알림 1번). OK 전인 화는 "편집에서 OK".</li>
 <li><b>배포 준비</b>(오른쪽) — 표에서 화를 누르면: 결과물 보기, 제목·설명·상태·예약 시각, 1080p 업그레이드, 공개 주소 넣기, 저장.</li>
