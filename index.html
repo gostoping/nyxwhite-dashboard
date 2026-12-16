@@ -755,7 +755,7 @@ Supabase(중앙 기록 창고)만 바라보고 일합니다.
   새 버전이 시작에 계속 실패하면 이전 버전으로 되돌립니다.
 표준 라이브러리만 씁니다. 설정은 같은 폴더의 config.json(설치할 때 자동 생성)에 있습니다.
 """
-VERSION = "1.68.1"
+VERSION = "1.68.2"
 
 import base64
 import glob
@@ -4355,30 +4355,37 @@ def el_isolate(path):
 
 
 def split_voice_sfx(src, work, label=""):
-    """컷 소리 → (대사.wav, 효과음·현장음.wav). 대사 = ElevenLabs Voice Isolator, 효과음 = 원래 소리 − 대사. 소리가 없으면 None."""
+    """컷 소리 → (대사.wav, 효과음·현장음.wav). 소리가 없으면 None.
+    대사 = ElevenLabs Voice Isolator(말소리만 다시 만들어 줌 — 원본과 파형이 달라 빼기는 안 됨, 12/16 확인: 최적 배율 0.085·남는 소리 그대로).
+    효과음·현장음 = 원래 소리에서 대사가 나오는 동안만 크게 줄인 것(사이드체인). 대사 없는 구간의 효과음은 그대로."""
     if not has_audio(src):
         return None
     key = hashlib.sha1((os.path.abspath(src) + str(os.path.getsize(src))).encode()).hexdigest()[:12]
     work = os.path.join(HOME, "work", "iso_cache")   # 같은 원본은 다시 나누지 않는다(다시 내보내도 비용 없음)
     os.makedirs(work, exist_ok=True)
-    out_v, out_s = os.path.join(work, f"iso_{key}_v.wav"), os.path.join(work, f"iso_{key}_s.wav")
+    out_v, out_s = os.path.join(work, f"iso_{key}_v.wav"), os.path.join(work, f"iso_{key}_s3.wav")
     if os.path.exists(out_v) and os.path.exists(out_s):
         return out_v, out_s
     orig = os.path.join(work, f"iso_{key}_o.wav")
     ff("-i", src, "-vn", "-ac", "2", "-ar", "48000", "-c:a", "pcm_s16le", orig)
     dur = media_secs(orig) or 1
-    raw = os.path.join(work, f"iso_{key}_raw")
-    with open(raw, "wb") as f:
-        f.write(el_isolate(orig))
-    log_cost("audio", "elevenlabs", "audio-isolation", {"seconds": round(dur, 2)}, outcome="success", note=f"대사·효과음 나누기 {label}")
-    ff("-i", raw, "-ac", "2", "-ar", "48000", "-af", f"apad,atrim=end={dur:.3f}", "-c:a", "pcm_s16le", out_v)
-    # 효과음 = 원래 소리 − 대사: 대사를 위상 반전(volume=-1)해 더한다. (12/16: amix weights '1 -1'은 빼지 않고 더해서 대사가 그대로 남았음)
-    ff("-i", orig, "-i", out_v, "-filter_complex", "[1:a]volume=-1[iv];[0:a][iv]amix=inputs=2:normalize=0", "-c:a", "pcm_s16le", out_s)
-    for x in (orig, raw):
+    if not os.path.exists(out_v):
+        raw = os.path.join(work, f"iso_{key}_raw")
+        with open(raw, "wb") as f:
+            f.write(el_isolate(orig))
+        log_cost("audio", "elevenlabs", "audio-isolation", {"seconds": round(dur, 2)}, outcome="success", note=f"대사·효과음 나누기 {label}")
+        ff("-i", raw, "-ac", "2", "-ar", "48000", "-af", f"apad,atrim=end={dur:.3f}", "-c:a", "pcm_s16le", out_v)
         try:
-            os.remove(x)
+            os.remove(raw)
         except OSError:
             pass
+    ff("-i", orig, "-i", out_v, "-filter_complex",
+       "[1:a]aformat=channel_layouts=stereo,volume=2[sc];[0:a][sc]sidechaincompress=threshold=0.015:ratio=20:attack=10:release=250:makeup=1[o]",
+       "-map", "[o]", "-c:a", "pcm_s16le", out_s)
+    try:
+        os.remove(orig)
+    except OSError:
+        pass
     return out_v, out_s
 
 
@@ -10385,7 +10392,7 @@ EXPORT_README = """{tag} 편집용 묶음 — NYX WHITE DIRECTOR
 [소스 — 종류별·씬별로 나눈 원본]
   소스/영상/S01, S02 … ...... 컷 영상(소리 없음, 자르기 전 원본)
   소스/대사/S01 … ............ 컷마다 대사만 뽑은 소리(ElevenLabs Voice Isolator)
-  소스/효과음/S01 … .......... 컷마다 대사를 뺀 나머지(효과음·현장음)
+  소스/효과음/S01 … .......... 컷마다 효과음·현장음(대사가 나오는 동안은 크게 줄임 — 대사 없는 구간은 원래 그대로)
   소스/음악/ ................. 배경음악 원본
   소스/내레이션/ ............. 내레이션 원본
   ※ 대사·효과음 나누기가 안 된 컷은 '대사' 폴더에 '소리(대사+현장음)'로 들어 있습니다.
@@ -20152,7 +20159,7 @@ const HELP = {
 <li><b>받기</b>(완성본이 다 되면 결과물 칸에) — <b>⬇ 완성본 파일</b>: 완성 영상 하나. <b>⬇ 전체 받기(zip · 편집용)</b>: 다른 편집 프로그램에서 한 번 더 작업할 수 있게 타임라인을 줄별로 나눈 묶음입니다.
   <ul><li>영상: 완성본 · 자막 없는 영상(무음) · <b>컷별/</b>(타임라인 순서·자른 그대로)</li>
   <li>전체 줄 소리(모두 0초부터 같은 길이): 대사·현장음 · 내레이션 · 배경음악 .wav</li>
-  <li><b>소스/</b> — 종류별·씬별: <b>영상/S01…</b>(소리 없는 컷) · <b>대사/S01…</b>(컷마다 대사만) · <b>효과음/S01…</b>(컷마다 대사를 뺀 효과음·현장음) · <b>음악/</b> · <b>내레이션/</b>. 대사·효과음은 ElevenLabs Voice Isolator로 나눕니다(분당 약 $0.12 · 6분 화 약 ₩950, 비용 장부에 기록).</li>
+  <li><b>소스/</b> — 종류별·씬별: <b>영상/S01…</b>(소리 없는 컷) · <b>대사/S01…</b>(컷마다 대사만) · <b>효과음/S01…</b>(컷마다 효과음·현장음 — 대사가 나오는 동안은 크게 줄임, 대사 없는 구간은 원래 그대로) · <b>음악/</b> · <b>내레이션/</b>. 대사·효과음은 ElevenLabs Voice Isolator로 나눕니다(분당 약 $0.12 · 6분 화 약 ₩950, 비용 장부에 기록).</li>
   <li>자막: 대사자막 .srt · 소개자막 .srt/.ass</li>
   <li><b>편집 프로젝트(.xml · 프리미어 프로·다빈치)</b>: 빈(폴더)이 영상·대사·효과음(씬별)·음악·내레이션으로 나뉘고, 시퀀스는 <b>전체 + 씬마다 하나</b>. 줄은 V1 영상 · A1·A2 대사 · A3·A4 효과음·현장음 · A5·A6 배경음악 · A7·A8 내레이션(크기·위치 그대로). '미디어 오프라인'이면 '소스' 폴더로 다시 연결. 캡컷처럼 XML을 못 여는 프로그램은 자막 없는 영상 + 소리들을 0초에 깔고 .srt를 불러오면 됩니다. 묶음 안 '읽어보기.txt'에 정리돼 있습니다.</li></ul>
   큰 파일은 45MB 조각으로 보관했다가 받을 때 한 파일로 합쳐 줍니다(창을 닫지 말고 기다리세요).<span class="ex">예: ⬇ 전체 받기 620MB → '받는 중 37%' → EP01_전체_편집용.zip</span></li></ul>`],

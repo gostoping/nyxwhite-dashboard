@@ -10,7 +10,7 @@ Supabase(중앙 기록 창고)만 바라보고 일합니다.
   새 버전이 시작에 계속 실패하면 이전 버전으로 되돌립니다.
 표준 라이브러리만 씁니다. 설정은 같은 폴더의 config.json(설치할 때 자동 생성)에 있습니다.
 """
-VERSION = "1.68.1"
+VERSION = "1.68.2"
 
 import base64
 import glob
@@ -3610,30 +3610,37 @@ def el_isolate(path):
 
 
 def split_voice_sfx(src, work, label=""):
-    """컷 소리 → (대사.wav, 효과음·현장음.wav). 대사 = ElevenLabs Voice Isolator, 효과음 = 원래 소리 − 대사. 소리가 없으면 None."""
+    """컷 소리 → (대사.wav, 효과음·현장음.wav). 소리가 없으면 None.
+    대사 = ElevenLabs Voice Isolator(말소리만 다시 만들어 줌 — 원본과 파형이 달라 빼기는 안 됨, 12/16 확인: 최적 배율 0.085·남는 소리 그대로).
+    효과음·현장음 = 원래 소리에서 대사가 나오는 동안만 크게 줄인 것(사이드체인). 대사 없는 구간의 효과음은 그대로."""
     if not has_audio(src):
         return None
     key = hashlib.sha1((os.path.abspath(src) + str(os.path.getsize(src))).encode()).hexdigest()[:12]
     work = os.path.join(HOME, "work", "iso_cache")   # 같은 원본은 다시 나누지 않는다(다시 내보내도 비용 없음)
     os.makedirs(work, exist_ok=True)
-    out_v, out_s = os.path.join(work, f"iso_{key}_v.wav"), os.path.join(work, f"iso_{key}_s.wav")
+    out_v, out_s = os.path.join(work, f"iso_{key}_v.wav"), os.path.join(work, f"iso_{key}_s3.wav")
     if os.path.exists(out_v) and os.path.exists(out_s):
         return out_v, out_s
     orig = os.path.join(work, f"iso_{key}_o.wav")
     ff("-i", src, "-vn", "-ac", "2", "-ar", "48000", "-c:a", "pcm_s16le", orig)
     dur = media_secs(orig) or 1
-    raw = os.path.join(work, f"iso_{key}_raw")
-    with open(raw, "wb") as f:
-        f.write(el_isolate(orig))
-    log_cost("audio", "elevenlabs", "audio-isolation", {"seconds": round(dur, 2)}, outcome="success", note=f"대사·효과음 나누기 {label}")
-    ff("-i", raw, "-ac", "2", "-ar", "48000", "-af", f"apad,atrim=end={dur:.3f}", "-c:a", "pcm_s16le", out_v)
-    # 효과음 = 원래 소리 − 대사: 대사를 위상 반전(volume=-1)해 더한다. (12/16: amix weights '1 -1'은 빼지 않고 더해서 대사가 그대로 남았음)
-    ff("-i", orig, "-i", out_v, "-filter_complex", "[1:a]volume=-1[iv];[0:a][iv]amix=inputs=2:normalize=0", "-c:a", "pcm_s16le", out_s)
-    for x in (orig, raw):
+    if not os.path.exists(out_v):
+        raw = os.path.join(work, f"iso_{key}_raw")
+        with open(raw, "wb") as f:
+            f.write(el_isolate(orig))
+        log_cost("audio", "elevenlabs", "audio-isolation", {"seconds": round(dur, 2)}, outcome="success", note=f"대사·효과음 나누기 {label}")
+        ff("-i", raw, "-ac", "2", "-ar", "48000", "-af", f"apad,atrim=end={dur:.3f}", "-c:a", "pcm_s16le", out_v)
         try:
-            os.remove(x)
+            os.remove(raw)
         except OSError:
             pass
+    ff("-i", orig, "-i", out_v, "-filter_complex",
+       "[1:a]aformat=channel_layouts=stereo,volume=2[sc];[0:a][sc]sidechaincompress=threshold=0.015:ratio=20:attack=10:release=250:makeup=1[o]",
+       "-map", "[o]", "-c:a", "pcm_s16le", out_s)
+    try:
+        os.remove(orig)
+    except OSError:
+        pass
     return out_v, out_s
 
 
@@ -9640,7 +9647,7 @@ EXPORT_README = """{tag} 편집용 묶음 — NYX WHITE DIRECTOR
 [소스 — 종류별·씬별로 나눈 원본]
   소스/영상/S01, S02 … ...... 컷 영상(소리 없음, 자르기 전 원본)
   소스/대사/S01 … ............ 컷마다 대사만 뽑은 소리(ElevenLabs Voice Isolator)
-  소스/효과음/S01 … .......... 컷마다 대사를 뺀 나머지(효과음·현장음)
+  소스/효과음/S01 … .......... 컷마다 효과음·현장음(대사가 나오는 동안은 크게 줄임 — 대사 없는 구간은 원래 그대로)
   소스/음악/ ................. 배경음악 원본
   소스/내레이션/ ............. 내레이션 원본
   ※ 대사·효과음 나누기가 안 된 컷은 '대사' 폴더에 '소리(대사+현장음)'로 들어 있습니다.
