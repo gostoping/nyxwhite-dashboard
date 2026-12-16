@@ -755,7 +755,7 @@ Supabase(중앙 기록 창고)만 바라보고 일합니다.
   새 버전이 시작에 계속 실패하면 이전 버전으로 되돌립니다.
 표준 라이브러리만 씁니다. 설정은 같은 폴더의 config.json(설치할 때 자동 생성)에 있습니다.
 """
-VERSION = "1.65.0"
+VERSION = "1.65.1"
 
 import base64
 import glob
@@ -7040,6 +7040,21 @@ def t_balance_check(t):
 def t_api_check(t):
     """설정 → 실제 연결 점검: 진짜 호출을 아주 작게 한 번씩(합계 약 100~300원) 해서 경로·권한·응답 형식을 확인한다."""
     p = t.get("payload") or {}
+    if p.get("probe") or p.get("get"):   # 경로·입력 칸 알아보기(빈 요청은 생성 전에 거절돼 비용 없음): 422 응답이 받는 칸을 알려 준다
+        rep = []
+        for path in p.get("get") or []:
+            try:
+                code, data = http_json(path if path.startswith("http") else f"https://api.higgsfield.ai/{path.strip('/')}", {**hf_auth_headers(), "Accept": "application/json"}, timeout=40)
+                rep.append(f"GET {path} → {code}: {json.dumps(data, ensure_ascii=False)[:int(p.get('max') or 1500)]}")
+            except Exception as ex:
+                rep.append(f"GET {path} → 오류 {ex}")
+        for path in p.get("probe") or []:
+            try:
+                code, data = hf_probe(path.strip("/"))
+                rep.append(f"POST {path} → {code}: {json.dumps(data, ensure_ascii=False)[:int(p.get('max') or 1500)]}")
+            except Exception as ex:
+                rep.append(f"POST {path} → 오류 {ex}")
+        return "\n".join(rep)
     out = []
     def step(name, fn):
         progress(f"점검 중: {name}")
