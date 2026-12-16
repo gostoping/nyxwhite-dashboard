@@ -10,7 +10,7 @@ Supabase(중앙 기록 창고)만 바라보고 일합니다.
   새 버전이 시작에 계속 실패하면 이전 버전으로 되돌립니다.
 표준 라이브러리만 씁니다. 설정은 같은 폴더의 config.json(설치할 때 자동 생성)에 있습니다.
 """
-VERSION = "1.65.2"
+VERSION = "1.66.0"
 
 import base64
 import glob
@@ -3744,11 +3744,38 @@ def stt_words(path, model="scribe_v1"):
 GROK_IMAGE = "xai/grok-imagine-image-2.0"
 # 영상 모델(Higgsfield 안에서 고름). 경로·입력값은 Higgsfield 공개 문서 기준(2026-11)
 VIDEO_MODELS = {
-    "seedance-2.5": {"key": "seedance-2.5", "name": "Seedance 2.5", "base": "bytedance/seedance-2.5", "audio": True,
+    "seedance-2.5": {"key": "seedance-2.5", "name": "Seedance 2.5", "base": "bytedance/seedance-2.5", "audio": True, "ms": True, "voices": True, "max": 30,
                      "res": ["480p", "720p", "1080p"], "routes": {"i2v": "image-to-video", "ref": "reference-to-video", "t2v": "text-to-video"}},
-    "kling-4.0": {"key": "kling-4.0", "name": "Kling 4.0", "base": "kling-video/v4.0", "audio": False,
-                  "res": ["720p", "1080p"], "routes": {"i2v": "image-to-video", "t2v": "text-to-video"}},
+    # 12/16 힉스필드 API로 확인: kling-video/v4.0/reference-to-video(최대 30초, image_urls와 elements 칸 — 사진을 주면 elements는 빈 목록)
+    "kling-4.0": {"key": "kling-4.0", "name": "Kling 4.0", "base": "kling-video/v4.0", "audio": True, "ms": True, "voices": False, "max": 30, "tag": "@",
+                  "res": ["720p", "1080p"], "routes": {"i2v": "image-to-video", "ref": "reference-to-video", "t2v": "text-to-video"}},
+    # 12/16 확인: alibaba/happy-wan/reference-to-video(최대 45초, Seedance와 같은 image_urls·audio_urls 칸)
+    "happy-wan": {"key": "happy-wan", "name": "Happy Wan", "base": "alibaba/happy-wan", "audio": True, "ms": True, "voices": True, "max": 45,
+                  "res": ["480p", "720p", "1080p"], "routes": {"ref": "reference-to-video", "t2v": "text-to-video"}},
 }
+
+
+def ms_model(gen):
+    """새 방식(멀티샷)에 쓸 영상 모델: 설정에서 고른 것(멀티샷을 지원하는 것만), 아니면 Seedance 2.5."""
+    vm = VIDEO_MODELS.get((gen or {}).get("video_model") or "seedance-2.5")
+    return vm if vm and vm.get("ms") else VIDEO_MODELS["seedance-2.5"]
+
+
+def ms_adapt(vm, body):
+    """Seedance 기준으로 만든 멀티샷 요청을 고른 모델의 입력 형식에 맞춘다."""
+    b = dict(body)
+    b["duration"] = max(3, min(vm.get("max", 30), int(b.get("duration") or 8)))
+    if b.get("resolution") not in vm["res"]:
+        b["resolution"] = vm["res"][0]
+    if not vm.get("voices"):   # 승인 목소리(참고 소리)를 못 받는 모델: Audio 줄을 빼고 모델이 목소리를 만든다
+        b.pop("audio_urls", None)
+        b["prompt"] = "\n".join(ln for ln in (b.get("prompt") or "").split("\n") if not re.match(r"\s*Audio \d+ =", ln))
+        b["prompt"] = re.sub(r"(?:\s*Every \S+ line must use exactly this voice[^.]*\.)", "", b["prompt"])
+    if vm.get("tag") == "@":   # Kling은 참고 사진을 @Image1처럼 부른다
+        b["prompt"] = re.sub(r"\bImage (\d+)\b", r"@Image\1", b.get("prompt") or "")
+    if vm["key"] == "kling-4.0" and b.get("image_urls"):
+        b["elements"] = []
+    return b
 SOUL2 = "higgsfield-ai/soul/v2/standard"
 # 사진 모델 (Higgsfield 공개 API 기준, 2026-11 내 키로 확인)
 # - Seedream 5.0 Pro: 기본. 참고 사진이 있으면 /edit(image_urls 1~10장), 없으면 /text-to-image
@@ -4526,7 +4553,7 @@ def _generate(t):
     res = cut.get("resolution") or gen.get("resolution", "480p")
     song_note = ""
     if is_ms(cut):   # 새 방식: 첫 프레임 없이 참고 사진(인물 시트·소품·장소)+참고 소리(승인 목소리)로 한 번에 여러 샷
-        vm = VIDEO_MODELS["seedance-2.5"]
+        vm = ms_model(gen)   # 12/16: 설정에서 고른 모델(Seedance 2.5 · Kling 4.0 · Happy Wan)
         if res not in vm["res"]:
             res = vm["res"][0]
         first_url, last_url = None, None
@@ -4535,10 +4562,13 @@ def _generate(t):
             body, refs = {"prompt": cut.get("prompt") or "", "duration": int(cut["seconds"])}, []
         else:
             body, refs = ms_body(t, ctx, cut, gen, res)
+            body = ms_adapt(vm, body)
+            res = body["resolution"]
             if not body.get("image_urls"):   # 인물·장소·소품 사진이 하나도 없는 컷(예: 밤하늘·추락): 참고→영상은 사진이 꼭 있어야 해서 글→영상으로(12/11 무한 실패)
                 kind, route = "t2v", vm["routes"]["t2v"]
-                body.pop("image_urls", None); body.pop("audio_urls", None)
-                body["output_format"] = "mp4"
+                body.pop("image_urls", None); body.pop("audio_urls", None); body.pop("elements", None)
+                if vm["key"] == "seedance-2.5":
+                    body["output_format"] = "mp4"
                 progress(f"{cut['code']} 참고 사진 없음 — 글로만 만듭니다(text-to-video)")
         song_note = f" · 샷 {len((cut.get('staging') or {}).get('shots') or [])}개"
     else:
@@ -6295,7 +6325,7 @@ def t_balance_check(t):
 def t_api_check(t):
     """설정 → 실제 연결 점검: 진짜 호출을 아주 작게 한 번씩(합계 약 100~300원) 해서 경로·권한·응답 형식을 확인한다."""
     p = t.get("payload") or {}
-    if p.get("probe") or p.get("get") or p.get("probe_body"):   # 경로·입력 칸 알아보기(빈 요청은 생성 전에 거절돼 비용 없음): 422 응답이 받는 칸을 알려 준다
+    if p.get("probe") or p.get("get") or p.get("probe_body") or p.get("test_gen"):   # 경로·입력 칸 알아보기(빈 요청은 생성 전에 거절돼 비용 없음): 422 응답이 받는 칸을 알려 준다
         rep = []
         for path in p.get("get") or []:
             try:
@@ -6321,6 +6351,40 @@ def t_api_check(t):
                 rep.append(f"POST {path} {json.dumps({k: v for k, v in body.items() if k != 'prompt'}, ensure_ascii=False)[:200]} → {code}: {json.dumps(data, ensure_ascii=False)[:int(p.get('max') or 1500)]}")
             except Exception as ex:
                 rep.append(f"POST {path} → 오류 {ex}")
+        tg = p.get("test_gen")
+        if tg:   # 고른 모델로 아주 짧은 시험 생성 1번(실제 비용: 4초 한 번)
+            vm = VIDEO_MODELS[tg["model"]]
+            img = storage_signed_url("bible", tg["image_path"], 7200)
+            body = {"prompt": "Image 1 = " + tg.get("what", "the object") + ".\nA slow cinematic push-in on the object from Image 1 resting on a wooden table, soft daylight, quiet room tone.",
+                    "duration": int(tg.get("seconds") or 4), "resolution": tg.get("res") or vm["res"][0], "generate_audio": True, "aspect_ratio": "9:16", "image_urls": [img]}
+            if tg.get("audio_path"):
+                body["audio_urls"] = [storage_signed_url("takes", tg["audio_path"], 7200)]
+            body = ms_adapt(vm, body)
+            for k in tg.get("drop") or []:
+                body.pop(k, None)
+            code, data = http_json(f"https://api.higgsfield.ai/{vm['base']}/{vm['routes']['ref']}", {**hf_auth_headers(), "Content-Type": "application/json", "Accept": "application/json"},
+                                   "POST", body, timeout=120)
+            rep.append(f"시험 생성 {vm['name']} {json.dumps({k: v for k, v in body.items() if 'url' not in k}, ensure_ascii=False)[:300]} → {code}: {json.dumps(data, ensure_ascii=False)[:400]}")
+            rid = isinstance(data, dict) and (data.get("request_id") or data.get("id"))
+            if code in (200, 201, 202) and rid:
+                cid = log_cost("video", "higgsfield", f"{vm['key']}-ref-{body['resolution']}", {"seconds": body["duration"]}, outcome="pending", note=f"{vm['name']} 연결 시험")
+                stu = data.get("status_url") or f"https://api.higgsfield.ai/requests/{rid}/status"
+                st, end = {}, time.time() + 15 * 60
+                while time.time() < end:
+                    time.sleep(10)
+                    _, st = http_json(stu, {**hf_auth_headers(), "Accept": "application/json"}, timeout=60)
+                    if (st or {}).get("status") in ("completed", "failed", "nsfw", "canceled"):
+                        break
+                url = (st or {}).get("status") == "completed" and find_video_url(st)
+                set_cost_outcome([cid], "done" if url else "failed", "연결 시험", "tool")
+                if url:
+                    tmp = os.path.join(HOME, "work", f"tg_{rid[:8]}.mp4")
+                    fetch_to(url, tmp)
+                    path = storage_upload(f"api_check/{vm['key']}_{rid[:8]}.mp4", tmp, "video/mp4")
+                    rep.append(f"완료 → takes:{path} · 길이 {media_secs(tmp)}초 · 소리 {'있음' if has_audio(tmp) else '없음'}")
+                    os.remove(tmp)
+                else:
+                    rep.append(f"끝남: {json.dumps(st, ensure_ascii=False)[:300]}")
         return "\n".join(rep)
     out = []
     def step(name, fn):
