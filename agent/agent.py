@@ -10,7 +10,7 @@ Supabase(중앙 기록 창고)만 바라보고 일합니다.
   새 버전이 시작에 계속 실패하면 이전 버전으로 되돌립니다.
 표준 라이브러리만 씁니다. 설정은 같은 폴더의 config.json(설치할 때 자동 생성)에 있습니다.
 """
-VERSION = "1.67.1"
+VERSION = "1.68.0"
 
 import base64
 import glob
@@ -3592,6 +3592,178 @@ def el_sts(path, voice_id, model="eleven_multilingual_sts_v2"):
             return r.read()
     except urllib.error.HTTPError as e:
         raise RuntimeError(f"목소리 바꾸기 실패 {e.code}: {e.read()[:200]!r}") from None
+
+
+def el_isolate(path):
+    """ElevenLabs Voice Isolator: 소리 파일에서 말소리만 남긴다(배경·효과음 제거) → 소리 바이트."""
+    boundary = "----nyx" + uuid.uuid4().hex
+    with open(path, "rb") as f:
+        data = f.read()
+    body = (f'--{boundary}\r\nContent-Disposition: form-data; name="audio"; filename="a.wav"\r\nContent-Type: audio/wav\r\n\r\n').encode() + data + f"\r\n--{boundary}--\r\n".encode()
+    req = urllib.request.Request("https://api.elevenlabs.io/v1/audio-isolation", data=body, method="POST",
+                                 headers={"xi-api-key": el_key(), "Content-Type": f"multipart/form-data; boundary={boundary}"})
+    try:
+        with urllib.request.urlopen(req, timeout=600) as r:
+            return r.read()
+    except urllib.error.HTTPError as e:
+        raise RuntimeError(f"대사 분리 실패 {e.code}: {e.read()[:200]!r}") from None
+
+
+def split_voice_sfx(src, work, label=""):
+    """컷 소리 → (대사.wav, 효과음·현장음.wav). 대사 = ElevenLabs Voice Isolator, 효과음 = 원래 소리 − 대사. 소리가 없으면 None."""
+    if not has_audio(src):
+        return None
+    key = hashlib.sha1(os.path.abspath(src).encode()).hexdigest()[:10]
+    out_v, out_s = os.path.join(work, f"iso_{key}_v.wav"), os.path.join(work, f"iso_{key}_s.wav")
+    if os.path.exists(out_v) and os.path.exists(out_s):
+        return out_v, out_s
+    orig = os.path.join(work, f"iso_{key}_o.wav")
+    ff("-i", src, "-vn", "-ac", "2", "-ar", "48000", "-c:a", "pcm_s16le", orig)
+    dur = media_secs(orig) or 1
+    raw = os.path.join(work, f"iso_{key}_raw")
+    with open(raw, "wb") as f:
+        f.write(el_isolate(orig))
+    log_cost("audio", "elevenlabs", "audio-isolation", {"seconds": round(dur, 2)}, outcome="success", note=f"대사·효과음 나누기 {label}")
+    ff("-i", raw, "-ac", "2", "-ar", "48000", "-af", f"apad,atrim=end={dur:.3f}", "-c:a", "pcm_s16le", out_v)
+    ff("-i", orig, "-i", out_v, "-filter_complex", "[0:a][1:a]amix=inputs=2:weights=1 -1:normalize=0", "-c:a", "pcm_s16le", out_s)
+    for x in (orig, raw):
+        try:
+            os.remove(x)
+        except OSError:
+            pass
+    return out_v, out_s
+
+
+def edit_xml(path, name, clips, srcs, musics, vos, W, H, total, root, iso):
+    """편집 프로젝트 XML(FCP7 xmeml — 프리미어 프로·다빈치). 12/16 대표 지시: 소스를 종류별·씬별로 나눈다.
+    빈(폴더): 영상/대사/효과음(씬별) · 음악 · 내레이션. 시퀀스: 전체 + 씬마다 하나.
+    줄: V1 영상 · A1·A2 대사 · A3·A4 효과음·현장음 · A5·A6 배경음악 · A7·A8 내레이션. 파일은 root/소스/종류/씬/ 에 복사."""
+    import urllib.parse
+    from xml.sax.saxutils import escape as x
+    fps = 30
+    fr = lambda s_: int(round(float(s_) * fps))
+    rate = f"<rate><timebase>{fps}</timebase><ntsc>FALSE</ntsc></rate>"
+    def url(p_):
+        p_ = os.path.abspath(p_).replace("\\", "/")
+        if not p_.startswith("/"):
+            p_ = "/" + p_
+        return "file://localhost" + urllib.parse.quote(p_, safe="/:")
+    files, defined = {}, set()
+    def fdef(fid):
+        nm, p_, durf, video = files[fid]
+        if fid in defined:
+            return f'<file id="{fid}"/>'
+        defined.add(fid)
+        vid = f"<video><samplecharacteristics><width>{W}</width><height>{H}</height></samplecharacteristics></video>" if video else ""
+        aud = "" if video else "<audio><samplecharacteristics><depth>16</depth><samplerate>48000</samplerate></samplecharacteristics><channelcount>2</channelcount></audio>"
+        return f'<file id="{fid}"><name>{x(os.path.basename(p_))}</name><pathurl>{url(p_)}</pathurl>{rate}<duration>{durf}</duration><media>{vid}{aud}</media></file>'
+    def place(kind, scene, nm, src_path, video, convert=None):
+        d_ = os.path.join(root, "소스", kind, scene) if scene else os.path.join(root, "소스", kind)
+        os.makedirs(d_, exist_ok=True)
+        dst = os.path.join(d_, nm)
+        if not os.path.exists(dst):
+            if convert:
+                convert(src_path, dst)
+            else:
+                shutil.copyfile(src_path, dst)
+        fid = f"f{len(files) + 1}"
+        files[fid] = (nm, dst, fr(media_secs(dst) or 1), video)
+        return fid
+    scene_of = lambda c: (lambda m: f"S{int(m.group(1)):02d}" if m else "S00")(re.search(r"S(\d+)", c.get("code") or ""))
+    per_src = {}
+    items = []   # 컷마다: 장면·위치·파일들
+    for i, (c, src) in enumerate(zip(clips, srcs), 1):
+        sc, code = scene_of(c), (c.get("code") or f"clip{i}").replace("/", "_")
+        k = os.path.abspath(src)
+        if k not in per_src:
+            vf = place("영상", sc, f"{code}.mp4", src, True, lambda a, b: ff("-i", a, "-an", "-c:v", "copy", b))
+            sp = iso.get(k)
+            if sp:
+                af = place("대사", sc, f"{code}_대사.wav", sp[0], False)
+                sf = place("효과음", sc, f"{code}_효과음·현장음.wav", sp[1], False)
+            elif has_audio(src):
+                af = place("대사", sc, f"{code}_소리(대사+현장음).wav", src, False,
+                           lambda a, b: ff("-i", a, "-vn", "-ac", "2", "-ar", "48000", "-c:a", "pcm_s16le", b))
+                sf = None
+            else:
+                af = sf = None
+            per_src[k] = (vf, af, sf)
+        vf, af, sf = per_src[k]
+        items.append({"i": i, "c": c, "scene": sc, "code": code, "v": vf, "a": af, "s": sf})
+    mus = [(j, m, place("음악", "", f"music_{j}{os.path.splitext(loc)[1] or '.mp3'}", loc, False)) for j, (m, loc) in enumerate(musics, 1)]
+    nar = [(j, v, place("내레이션", "", f"narration_{j}{os.path.splitext(loc)[1] or '.mp3'}", loc, False)) for j, (v, loc) in enumerate(vos or [], 1)]
+    def lvl(g):
+        return ("" if abs(g - 1) < 0.01 else
+                f'<filter><effect><name>Audio Levels</name><effectid>audiolevels</effectid><effecttype>audiolevels</effecttype><mediatype>audio</mediatype>'
+                f'<parameter><parameterid>level</parameterid><name>Level</name><value>{g:.3f}</value></parameter></effect></filter>')
+    uid = [0]
+    def ci(nm, fid, st, en, cin, cout, trk=None, g=1.0):
+        uid[0] += 1
+        src_t = f"<sourcetrack><mediatype>audio</mediatype><trackindex>{trk}</trackindex></sourcetrack>" if trk else ""
+        return (f'<clipitem id="ci{uid[0]}"><name>{x(nm)}</name><duration>{files[fid][2]}</duration>{rate}'
+                f"<start>{st}</start><end>{en}</end><in>{cin}</in><out>{cout}</out>{fdef(fid)}{src_t}{lvl(g) if trk else ''}</clipitem>")
+    def sequence(sid, title, sel, t0, t1):
+        V, A = [], [[] for _ in range(8)]
+        for it in sel:
+            c = it["c"]
+            st, en = fr(c["start"] - t0), fr(c["start"] - t0 + c["dur"])
+            cin, cout = fr(c["in"]), fr(c["out"])
+            V.append(ci(it["code"], it["v"], st, en, cin, cout))
+            off = fr(float(c.get("voice_offset") or 0))
+            ast = max(0, st + off)
+            g = float(c.get("voice_gain") if c.get("voice_gain") is not None else 1)
+            for idx, fid, lab in ((0, it["a"], "대사"), (2, it["s"], "효과음")):
+                if fid:
+                    for t in (1, 2):
+                        A[idx + t - 1].append(ci(f"{it['code']} {lab}", fid, ast, ast + (en - st), cin, cout, t, g))
+        for idx, lst, lab in ((4, mus, "음악"), (6, nar, "내레이션")):
+            for j, m, fid in lst:
+                s0 = float(m.get("start") or 0)
+                if lab == "음악":
+                    mi, mo = float(m.get("in") or 0), float(m.get("out") or 0) or (files[fid][2] / fps)
+                    g = float(m.get("gain") if m.get("gain") is not None else 0.6)
+                else:
+                    mi, mo, g = 0.0, files[fid][2] / fps, float(m.get("gain") if m.get("gain") is not None else 1)
+                e0 = s0 + (mo - mi)
+                a_, b_ = max(s0, t0), min(e0, t1)
+                if b_ - a_ < 0.05:
+                    continue
+                for t in (1, 2):
+                    A[idx + t - 1].append(ci(m.get("name") or f"{lab} {j}", fid, fr(a_ - t0), fr(b_ - t0), fr(mi + a_ - s0), fr(mi + b_ - s0), t, g))
+        trk = lambda its: "<track>" + "".join(its) + "</track>"
+        return (f'<sequence id="{sid}"><name>{x(title)}</name><duration>{fr(t1 - t0)}</duration>{rate}'
+                f"<media><video><format><samplecharacteristics><width>{W}</width><height>{H}</height><pixelaspectratio>square</pixelaspectratio>{rate}</samplecharacteristics></format>"
+                f"{trk(V)}</video><audio>{''.join(trk(a) for a in A if a)}</audio></media></sequence>")
+    def mclip(fid):
+        nm, p_, durf, video = files[fid]
+        kind = "video" if video else "audio"
+        return (f'<clip id="m{fid}"><name>{x(os.path.splitext(nm)[0])}</name><duration>{durf}</duration>{rate}'
+                f"<media><{kind}><track><clipitem id=\"mi{fid}\"><name>{x(nm)}</name><duration>{durf}</duration>{rate}<start>0</start><end>{durf}</end>"
+                f"<in>0</in><out>{durf}</out>{fdef(fid)}</clipitem></track></{kind}></media></clip>")
+    def bin_(nm, inner):
+        return f"<bin><name>{x(nm)}</name><children>{''.join(inner)}</children></bin>"
+    scenes = sorted({it["scene"] for it in items})
+    bins = []
+    for kind, key in (("영상", "v"), ("대사", "a"), ("효과음·현장음", "s")):
+        sub = [bin_(sc, [mclip(f) for f in dict.fromkeys(it[key] for it in items if it["scene"] == sc and it[key])]) for sc in scenes]
+        sub = [b for b, sc in zip(sub, scenes) if any(it[key] for it in items if it["scene"] == sc)]
+        if sub:
+            bins.append(bin_(kind, sub))
+    if mus:
+        bins.append(bin_("음악", [mclip(fid) for _, _, fid in mus]))
+    if nar:
+        bins.append(bin_("내레이션", [mclip(fid) for _, _, fid in nar]))
+    seqs = [sequence("seq_all", f"{name} 전체", items, 0.0, total)]
+    for sc in scenes:
+        sel = [it for it in items if it["scene"] == sc]
+        t0 = min(it["c"]["start"] for it in sel)
+        t1 = max(it["c"]["start"] + it["c"]["dur"] for it in sel)
+        seqs.append(sequence(f"seq_{sc}", f"{name} {sc}", sel, t0, t1))
+    xml = (f'<?xml version="1.0" encoding="UTF-8"?>\n<!DOCTYPE xmeml>\n<xmeml version="4"><project><name>{x(name)}</name><children>'
+           + "".join(bins) + bin_("시퀀스", seqs) + "</children></project></xmeml>")
+    with open(path, "w", encoding="utf-8") as f:
+        f.write(xml)
+    return {"scenes": len(scenes), "files": len(files), "sfx": any(it["s"] for it in items)}
 
 
 def diarized_swap(voice_wav, lines, speakers, secs, work, out_wav, cut, ep):
@@ -9396,12 +9568,27 @@ def t_assemble(t):
                         f.write(f"{k}\n{ts(x['start'])} --> {ts(x['end'])}\n{txt}\n\n")
             for c in clips:
                 c["code"] = c.get("code") or (takes.get(c["take_id"]) or {}).get("code")
+            iso = {}
+            if (tl.get("settings") or {}).get("split_sfx", True):   # 대사·효과음 나누기(ElevenLabs Voice Isolator, 분당 약 $0.12)
+                upd(progress="편집용: 컷 소리를 대사·효과음으로 나누는 중")
+                for c, src in zip(clips, srcs):
+                    k = os.path.abspath(src)
+                    if k in iso:
+                        continue
+                    try:
+                        iso[k] = split_voice_sfx(src, work, c.get("code") or "")
+                    except Exception as ex:
+                        log(f"대사·효과음 나누기 실패({c.get('code')}) — 이 컷은 원래 소리 그대로: {ex}")
+                        iso[k] = None
+                        if "401" in str(ex) or "quota" in str(ex).lower() or "키" in str(ex):
+                            break
             try:
-                premiere_xml(os.path.join(d, f"{tag}_프리미어·다빈치.xml"), f"{tag} {e.get('title') or ''}".strip(),
-                             clips, srcs, musics, even(W), even(H), total, os.path.join(d, "소스"), vos=vo_locals)
+                info = edit_xml(os.path.join(d, f"{tag}_프리미어·다빈치.xml"), f"{tag} {e.get('title') or ''}".strip(),
+                                clips, srcs, musics, vo_locals, even(W), even(H), total, d, {k: v for k, v in iso.items() if v})
                 files["xml"] = True
+                files["xml_info"] = info
             except Exception as ex:
-                log(f"프리미어 XML 실패(완성본은 정상): {ex}")
+                log(f"편집 XML 실패(완성본은 정상): {ex}")
             with open(os.path.join(d, "편집정보.json"), "w", encoding="utf-8") as f:
                 json.dump({"episode": e, "rev": r.get("rev"), "seconds": total, "timeline": tl}, f, ensure_ascii=False, indent=2)
             files["folder"] = d
@@ -9437,30 +9624,35 @@ EXPORT_README = """{tag} 편집용 묶음 — NYX WHITE DIRECTOR
 만든 때: {when} · 길이 {secs:.1f}초 · 컷 {n}개
 
 [완성본]
-  {tag}_완성.mp4 ............ 타임라인 그대로 완성된 영상(소리·자막{burn} 포함)
+  {tag}_완성.mp4 ............ 타임라인 그대로 완성된 영상(소리·자막 포함)
 
-[영상]
-  {tag}_영상만(자막없음·무음).mp4 ... 자막·소개자막을 새기지 않은 깨끗한 영상(전체 길이)
-  컷별/ ...................... 타임라인 순서대로, 타임라인에서 자른 그대로의 컷 파일(소리 포함)
-                                파일 이름 앞 숫자 = 순서, 뒤 = 타임라인 시작 시각
-  소스/ ...................... 컷 원본(자르기 전 전체) — 아래 XML이 이 파일들을 씁니다
-
-[소리] (모두 영상과 같은 길이 · 0초부터 맞춰 깔면 됩니다)
-  {tag}_대사·현장음.wav ...... 컷에 들어 있던 대사·현장음
+[전체 줄(모두 영상과 같은 길이 · 0초부터 맞춰 깔면 됩니다)]
+  {tag}_영상만(자막없음·무음).mp4 ... 자막·소개자막을 새기지 않은 깨끗한 영상
+  {tag}_대사·현장음.wav ...... 컷에 들어 있던 소리(대사+효과음)
   {tag}_내레이션.wav ......... 내레이션(있을 때만)
   {tag}_배경음악.wav ......... 배경음악(크기·페이드 적용된 그대로)
-
-[자막]
   {tag}_대사자막.srt ......... 대사 자막(있을 때)
   {tag}_소개자막.srt / .ass ... 인물 소개·시점 자막(.ass는 위치·크기 포함)
 
-[타임라인 그대로 열기]
-  {tag}_프리미어·다빈치.xml .. Premiere Pro: 파일 > 가져오기 / DaVinci Resolve: 파일 > 가져오기 > 타임라인
-                                영상(V1) · 대사(A1·A2) · 배경음악(A3·A4) · 내레이션(A5·A6)이 타임라인 위치 그대로 놓입니다.
-                                '미디어 오프라인'이 뜨면 압축을 푼 폴더의 '소스' 폴더를 지정해 다시 연결하세요(한 번에 모두 연결됨).
-  캡컷·브루 등 XML을 못 여는 프로그램: '영상만(자막없음·무음)' + 소리 3개를 0초에 맞춰 깔고, 자막 .srt를 불러오면 같은 결과입니다.
+[소스 — 종류별·씬별로 나눈 원본]
+  소스/영상/S01, S02 … ...... 컷 영상(소리 없음, 자르기 전 원본)
+  소스/대사/S01 … ............ 컷마다 대사만 뽑은 소리(ElevenLabs Voice Isolator)
+  소스/효과음/S01 … .......... 컷마다 대사를 뺀 나머지(효과음·현장음)
+  소스/음악/ ................. 배경음악 원본
+  소스/내레이션/ ............. 내레이션 원본
+  ※ 대사·효과음 나누기가 안 된 컷은 '대사' 폴더에 '소리(대사+현장음)'로 들어 있습니다.
+  컷별/ ...................... 타임라인 순서대로 자른 그대로의 컷(소리 포함) — 파일 이름 앞 숫자 = 순서
 
-  편집정보.json ............... 타임라인 원본 데이터(다시 불러오기·보관용)
+[편집 프로젝트 — 타임라인 그대로 열기]
+  {tag}_프리미어·다빈치.xml
+    Premiere Pro: 파일 > 가져오기 / DaVinci Resolve: 파일 > 가져오기 > 타임라인
+    · 빈(폴더): 영상 · 대사 · 효과음·현장음(각각 씬별) · 음악 · 내레이션 · 시퀀스
+    · 시퀀스: '{tag} 전체' + 씬마다 하나(S01, S02 …)
+    · 줄: V1 영상 · A1·A2 대사 · A3·A4 효과음·현장음 · A5·A6 배경음악 · A7·A8 내레이션 (크기·위치 그대로)
+    '미디어 오프라인'이 뜨면 압축을 푼 폴더의 '소스' 폴더를 지정해 다시 연결하세요(이름으로 한 번에 연결됨).
+  캡컷·브루 등 XML을 못 여는 프로그램: '영상만(자막없음·무음)' + 소리 파일들을 0초에 맞춰 깔고 자막 .srt를 불러오면 같은 결과입니다.
+
+  편집정보.json ............... 타임라인 원본 데이터(보관용)
 """
 
 
