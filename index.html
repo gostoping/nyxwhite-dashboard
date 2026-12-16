@@ -755,7 +755,7 @@ Supabase(중앙 기록 창고)만 바라보고 일합니다.
   새 버전이 시작에 계속 실패하면 이전 버전으로 되돌립니다.
 표준 라이브러리만 씁니다. 설정은 같은 폴더의 config.json(설치할 때 자동 생성)에 있습니다.
 """
-VERSION = "1.67.0"
+VERSION = "1.67.1"
 
 import base64
 import glob
@@ -3864,7 +3864,7 @@ def storage_upload_parts(path, local, ctype):
             pp = f"{path}.part{i:03d}"
             rpc("agent_storage_grant", p_token=TOKEN, p_bucket="takes", p_path=pp, p_mode="write")
             req = urllib.request.Request(f"{URL}/storage/v1/object/takes/{pp}", data=data, method="POST",
-                                         headers=sb_headers({"Content-Type": "application/octet-stream", "x-upsert": "true", "cache-control": "3600"}))
+                                         headers=sb_headers({"Content-Type": "application/octet-stream", "x-upsert": "false", "cache-control": "3600"}))   # 덮어쓰기(upsert)는 에이전트 권한 밖(12/16 403)
             for attempt in range(3):
                 try:
                     with urllib.request.urlopen(req, timeout=600) as r:
