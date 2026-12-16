@@ -10,7 +10,7 @@ Supabase(중앙 기록 창고)만 바라보고 일합니다.
   새 버전이 시작에 계속 실패하면 이전 버전으로 되돌립니다.
 표준 라이브러리만 씁니다. 설정은 같은 폴더의 config.json(설치할 때 자동 생성)에 있습니다.
 """
-VERSION = "1.68.0"
+VERSION = "1.68.1"
 
 import base64
 import glob
@@ -3613,7 +3613,9 @@ def split_voice_sfx(src, work, label=""):
     """컷 소리 → (대사.wav, 효과음·현장음.wav). 대사 = ElevenLabs Voice Isolator, 효과음 = 원래 소리 − 대사. 소리가 없으면 None."""
     if not has_audio(src):
         return None
-    key = hashlib.sha1(os.path.abspath(src).encode()).hexdigest()[:10]
+    key = hashlib.sha1((os.path.abspath(src) + str(os.path.getsize(src))).encode()).hexdigest()[:12]
+    work = os.path.join(HOME, "work", "iso_cache")   # 같은 원본은 다시 나누지 않는다(다시 내보내도 비용 없음)
+    os.makedirs(work, exist_ok=True)
     out_v, out_s = os.path.join(work, f"iso_{key}_v.wav"), os.path.join(work, f"iso_{key}_s.wav")
     if os.path.exists(out_v) and os.path.exists(out_s):
         return out_v, out_s
@@ -3625,7 +3627,8 @@ def split_voice_sfx(src, work, label=""):
         f.write(el_isolate(orig))
     log_cost("audio", "elevenlabs", "audio-isolation", {"seconds": round(dur, 2)}, outcome="success", note=f"대사·효과음 나누기 {label}")
     ff("-i", raw, "-ac", "2", "-ar", "48000", "-af", f"apad,atrim=end={dur:.3f}", "-c:a", "pcm_s16le", out_v)
-    ff("-i", orig, "-i", out_v, "-filter_complex", "[0:a][1:a]amix=inputs=2:weights=1 -1:normalize=0", "-c:a", "pcm_s16le", out_s)
+    # 효과음 = 원래 소리 − 대사: 대사를 위상 반전(volume=-1)해 더한다. (12/16: amix weights '1 -1'은 빼지 않고 더해서 대사가 그대로 남았음)
+    ff("-i", orig, "-i", out_v, "-filter_complex", "[1:a]volume=-1[iv];[0:a][iv]amix=inputs=2:normalize=0", "-c:a", "pcm_s16le", out_s)
     for x in (orig, raw):
         try:
             os.remove(x)
