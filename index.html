@@ -11416,10 +11416,14 @@ function keepAnchor(root, a, ms = 5000) {
     return true;
   };
   fix();
-  if (!ms || typeof ResizeObserver === 'undefined') return;
-  const ro = new ResizeObserver(() => { if (Date.now() - t0 > ms || !fix()) ro.disconnect(); });
-  ro.observe(root);
-  setTimeout(() => ro.disconnect(), ms);
+  if (!ms) return;
+  // 새로 그리는 도중(내용이 바뀌는 순간)과 사진이 늦게 떠 높이가 바뀔 때마다 다시 맞춘다
+  const stop = () => { ro?.disconnect(); mo.disconnect(); };
+  const on = () => { if (Date.now() - t0 > ms || !fix()) stop(); };
+  const ro = typeof ResizeObserver !== 'undefined' ? new ResizeObserver(on) : null;
+  const mo = new MutationObserver(on);
+  ro?.observe(root); mo.observe(root, { childList: true, subtree: true });
+  setTimeout(stop, ms);
 }
 // 자동 새로 고침: 대표가 화면을 만지는 중이면 손을 뗄 때까지(최대 1분) 기다렸다가 같은 탭이면 새로 그린다
 function refreshWhenIdle(tab, max = 60000) {
@@ -11453,12 +11457,13 @@ function go(tab) {
   }
   const anc = same ? viewAnchor(main) : null;
   if (same) {
+    keepAnchor(main, anc, 10000);   // 다 그릴 때까지 보고 있던 카드를 같은 자리에
     main.style.minHeight = main.offsetHeight + 'px';
     main.classList.add('refreshing');
   } else {
     main.style.minHeight = ''; main.innerHTML = '<p class="quiet">불러오는 중…</p>'; window.scrollTo(0, 0);
   }
-  const done = () => { if (same) { window.scrollTo(0, y); keepAnchor(main, anc); requestAnimationFrame(() => { main.style.minHeight = ''; main.classList.remove('refreshing'); keepAnchor(main, anc); }); } };
+  const done = () => { if (same) { if (!anc) window.scrollTo(0, y); keepAnchor(main, anc, 0); requestAnimationFrame(() => { main.style.minHeight = ''; main.classList.remove('refreshing'); keepAnchor(main, anc, 6000); }); } };
   // 화면을 빠르게 두 번 그리면(두 번 누름·자동 새로 고침) 먼저 시작한 그리기가 이미 바뀐 화면에서 칸을 못 찾아 오류를 냈다 → 옛 그리기의 오류는 무시
   const seq = S.goSeq = (S.goSeq || 0) + 1;
   views[tab](main)
@@ -13634,7 +13639,7 @@ function essLine(e, c) {
     <button class="btn small" data-spon="${esc(e.id)}" data-v="0" style="margin-left:auto" title="협찬에서 빼고 대본 항목으로 돌립니다">협찬 해제</button></div>`;
   // 대표 결정(12/15): 소품은 늘 GPT 사진으로 고정 → 감독이 연출에 그 사진을 참고로 넣는다. 장소·배경은 대표가 켠 것만 사진
   if (e.category === 'prop') return `<div class="essline">${pill(hasImg0 ? '소품 사진 고정' : '소품 · GPT 사진 대기', hasImg0 ? 'good' : 'warn')}<span class="quiet">${hasImg0 ? '감독이 이 소품이 나오는 장면에 이 사진을 참고로 넣어 모양을 그대로 씁니다.'
-      : "GPT로 기준 사진 1장을 만들어 고정합니다(자동 실행·'GPT 인물·소품 자동생성'). 바로 만들려면 아래 '사진 만들기'."}</span>
+      : "GPT로 기준 사진 1장을 만들어 고정합니다(자동 실행·'📦 소품 자동생성'·'🏞 장소/배경 자동생성'). 바로 만들려면 아래 '사진 만들기'."}</span>
     <button class="btn small spon" data-spon="${esc(e.id)}" data-v="1" style="margin-left:auto" title="협찬 소품으로 지정: 사진을 직접 올리거나 후보에서 골라 고정하고, 코디네이터가 감수합니다">협찬으로 지정</button></div>`;
   if (e.essential) return `<div class="essline">${pill(hasImg0 ? '장소 사진 고정' : '장소 · GPT 사진 대기', hasImg0 ? 'good' : 'warn')}<span class="quiet">${hasImg0 ? '감독이 이 장소가 나오는 장면에 이 사진의 공간·무드를 참고로 넣습니다.' : 'GPT로 기준 사진 1장을 만들어 고정합니다.'}</span>
     <button class="btn small" data-ess="${esc(e.id)}" data-v="0" style="margin-left:auto" title="사진 고정을 끄고, 연출된 장면 사진을 쌓아 참고로 씁니다">사진 고정 끄기</button></div>`;
