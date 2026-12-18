@@ -10,7 +10,7 @@ Supabase(중앙 기록 창고)만 바라보고 일합니다.
   새 버전이 시작에 계속 실패하면 이전 버전으로 되돌립니다.
 표준 라이브러리만 씁니다. 설정은 같은 폴더의 config.json(설치할 때 자동 생성)에 있습니다.
 """
-VERSION = "1.68.2"
+VERSION = "1.68.3"
 
 import base64
 import glob
@@ -5617,7 +5617,8 @@ def cast_continue(d, why=""):
     """GPT 인물 자동생성 사슬: 이 인물이 끝나면(성공·실패 모두) 다음 인물로."""
     if d.get("cast_since") and d.get("series_id"):
         try:
-            rpc("agent_add_task", p_token=TOKEN, p={"kind": "gpt_cast", "payload": {"series_id": d["series_id"], "since": d["cast_since"], "after": why[:80]}})
+            rpc("agent_add_task", p_token=TOKEN, p={"kind": "gpt_cast", "payload": {"series_id": d["series_id"], "since": d["cast_since"], "after": why[:80],
+                                                                       **({"cats": d["cast_cats"]} if d.get("cast_cats") else {})}})
         except Exception as ex:
             log(f"인물 자동생성 다음 순서 맡기기 실패: {ex}")
 
@@ -5626,15 +5627,18 @@ def cast_continue(d, why=""):
 def t_gpt_cast(t):
     """바이블 인물을 GPT 3칸 시트로 1명씩 자동생성: 원래 인물(코어) 먼저 → 그 사람의 단계를 순서대로(앞에서 적용된 같은 사람 사진을 참고)."""
     p = t.get("payload") or {}
-    r = rpc("agent_gpt_cast_next", p_token=TOKEN, p_series=p["series_id"], p_since=p["since"]) or {}
+    cats = p.get("cats") or None   # 바이블 분류별 버튼(인물·소품·장소/배경). 없으면 모두
+    r = (rpc("agent_gpt_cast_next", p_token=TOKEN, p_series=p["series_id"], p_since=p["since"], p_cats=cats) if cats
+         else rpc("agent_gpt_cast_next", p_token=TOKEN, p_series=p["series_id"], p_since=p["since"])) or {}
+    what = "·".join(dict.fromkeys({"character": "인물", "prop": "소품", "location": "장소/배경", "background": "장소/배경"}.get(c, c) for c in cats)) if cats else "인물·소품·장소/배경"
     if r.get("busy"):
         return "지금 만드는 인물이 끝나면 다음으로 넘어갑니다"
     if r.get("done"):
         left = r.get("left") or 0
-        notify("GPT 인물·소품 자동생성 완료" if not left else f"GPT 자동생성 끝 — {left}개는 사진이 없습니다",
-               "바이블 탭에서 확인해 주세요. 마음에 안 드는 인물은 한 줄 보완 후 다시 만들 수 있습니다" if not left else "실패했거나 원래 인물이 없어 건너뛴 인물입니다. 바이블 탭에서 확인해 주세요",
+        notify(f"GPT {what} 자동생성 완료" if not left else f"GPT {what} 자동생성 끝 — {left}개는 사진이 없습니다",
+               "바이블 탭에서 확인해 주세요. 마음에 안 드는 것은 한 줄 보완 후 다시 만들 수 있습니다" if not left else "실패했거나 원래 인물이 없어 건너뛴 항목입니다. 바이블 탭에서 확인해 주세요",
                "info" if not left else "warning")
-        return f"자동생성 끝(사진 없는 인물 {left}명)"
+        return f"{what} 자동생성 끝(사진 없는 항목 {left}개)"
     if r.get("category") and r["category"] != "character":
         return f"{r.get('name')} {'소품' if r['category'] == 'prop' else '장소'} 사진(GPT) 만들기 시작"
     return f"{r.get('name')} {'코어(원래 인물)' if r.get('root') else '단계'} 시트 만들기 시작"

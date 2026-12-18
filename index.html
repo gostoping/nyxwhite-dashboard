@@ -755,7 +755,7 @@ Supabase(중앙 기록 창고)만 바라보고 일합니다.
   새 버전이 시작에 계속 실패하면 이전 버전으로 되돌립니다.
 표준 라이브러리만 씁니다. 설정은 같은 폴더의 config.json(설치할 때 자동 생성)에 있습니다.
 """
-VERSION = "1.68.2"
+VERSION = "1.68.3"
 
 import base64
 import glob
@@ -6362,7 +6362,8 @@ def cast_continue(d, why=""):
     """GPT 인물 자동생성 사슬: 이 인물이 끝나면(성공·실패 모두) 다음 인물로."""
     if d.get("cast_since") and d.get("series_id"):
         try:
-            rpc("agent_add_task", p_token=TOKEN, p={"kind": "gpt_cast", "payload": {"series_id": d["series_id"], "since": d["cast_since"], "after": why[:80]}})
+            rpc("agent_add_task", p_token=TOKEN, p={"kind": "gpt_cast", "payload": {"series_id": d["series_id"], "since": d["cast_since"], "after": why[:80],
+                                                                       **({"cats": d["cast_cats"]} if d.get("cast_cats") else {})}})
         except Exception as ex:
             log(f"인물 자동생성 다음 순서 맡기기 실패: {ex}")
 
@@ -6371,15 +6372,18 @@ def cast_continue(d, why=""):
 def t_gpt_cast(t):
     """바이블 인물을 GPT 3칸 시트로 1명씩 자동생성: 원래 인물(코어) 먼저 → 그 사람의 단계를 순서대로(앞에서 적용된 같은 사람 사진을 참고)."""
     p = t.get("payload") or {}
-    r = rpc("agent_gpt_cast_next", p_token=TOKEN, p_series=p["series_id"], p_since=p["since"]) or {}
+    cats = p.get("cats") or None   # 바이블 분류별 버튼(인물·소품·장소/배경). 없으면 모두
+    r = (rpc("agent_gpt_cast_next", p_token=TOKEN, p_series=p["series_id"], p_since=p["since"], p_cats=cats) if cats
+         else rpc("agent_gpt_cast_next", p_token=TOKEN, p_series=p["series_id"], p_since=p["since"])) or {}
+    what = "·".join(dict.fromkeys({"character": "인물", "prop": "소품", "location": "장소/배경", "background": "장소/배경"}.get(c, c) for c in cats)) if cats else "인물·소품·장소/배경"
     if r.get("busy"):
         return "지금 만드는 인물이 끝나면 다음으로 넘어갑니다"
     if r.get("done"):
         left = r.get("left") or 0
-        notify("GPT 인물·소품 자동생성 완료" if not left else f"GPT 자동생성 끝 — {left}개는 사진이 없습니다",
-               "바이블 탭에서 확인해 주세요. 마음에 안 드는 인물은 한 줄 보완 후 다시 만들 수 있습니다" if not left else "실패했거나 원래 인물이 없어 건너뛴 인물입니다. 바이블 탭에서 확인해 주세요",
+        notify(f"GPT {what} 자동생성 완료" if not left else f"GPT {what} 자동생성 끝 — {left}개는 사진이 없습니다",
+               "바이블 탭에서 확인해 주세요. 마음에 안 드는 것은 한 줄 보완 후 다시 만들 수 있습니다" if not left else "실패했거나 원래 인물이 없어 건너뛴 항목입니다. 바이블 탭에서 확인해 주세요",
                "info" if not left else "warning")
-        return f"자동생성 끝(사진 없는 인물 {left}명)"
+        return f"{what} 자동생성 끝(사진 없는 항목 {left}개)"
     if r.get("category") and r["category"] != "character":
         return f"{r.get('name')} {'소품' if r['category'] == 'prop' else '장소'} 사진(GPT) 만들기 시작"
     return f"{r.get('name')} {'코어(원래 인물)' if r.get('root') else '단계'} 시트 만들기 시작"
@@ -11377,6 +11381,56 @@ async function openNotification(n) {
   if (n.directive_id) S.focusDirective = n.directive_id;
   go(n.link_tab || 'home');
 }
+// 화면이 저절로 움직이지 않게(대표 요청 12/18): 대표가 마우스·스크롤·키보드를 쓰는 동안엔 자동 새로 고침을 미루고,
+// 새로 그릴 때는 보고 있던 카드가 화면의 같은 자리에 그대로 있게 붙잡는다(사진이 늦게 떠 높이가 바뀌어도)
+S.lastInput = 0;
+['wheel', 'touchmove', 'pointerdown', 'keydown', 'mousemove'].forEach(ev => addEventListener(ev, () => { S.lastInput = Date.now(); if (ev !== 'mousemove') S.lastNav = Date.now(); }, { passive: true, capture: true }));
+const userActive = (ms = 4000) => Date.now() - (S.lastInput || 0) < ms;
+const ANCHOR_ATTRS = ['data-card', 'data-lin', 'data-scene', 'data-cut', 'data-ep', 'data-pep', 'id'];
+function viewAnchor(root) {
+  if (!root) return null;
+  const head = 64;   // 위쪽 고정 메뉴 아래부터 본다
+  const els = root.querySelectorAll(ANCHOR_ATTRS.map(a => `[${a}]`).join(',') + ',.card');
+  for (const el of els) {
+    const r = el.getBoundingClientRect();
+    if (r.height < 4 || r.bottom <= head) continue;
+    const attr = ANCHOR_ATTRS.find(a => el.hasAttribute(a) && el.getAttribute(a));
+    if (attr) {
+      const sel = `[${attr}="${CSS.escape(el.getAttribute(attr))}"]`;
+      if (root.querySelectorAll(sel).length === 1) return { sel, top: r.top };
+    }
+    const cards = [...root.querySelectorAll('.card')], i = cards.indexOf(el);
+    if (i >= 0) return { sel: '.card', i, top: r.top };
+  }
+  return null;
+}
+function keepAnchor(root, a, ms = 5000) {
+  if (!root || !a) return;
+  const t0 = Date.now(), input0 = S.lastNav;
+  const fix = () => {
+    if (S.lastNav !== input0) return false;   // 대표가 움직이기 시작하면 더 붙잡지 않는다
+    const el = a.sel === '.card' ? root.querySelectorAll('.card')[a.i] : root.querySelector(a.sel);
+    if (!el) return true;
+    const d = el.getBoundingClientRect().top - a.top;
+    if (Math.abs(d) > 1) window.scrollBy(0, d);
+    return true;
+  };
+  fix();
+  if (!ms || typeof ResizeObserver === 'undefined') return;
+  const ro = new ResizeObserver(() => { if (Date.now() - t0 > ms || !fix()) ro.disconnect(); });
+  ro.observe(root);
+  setTimeout(() => ro.disconnect(), ms);
+}
+// 자동 새로 고침: 대표가 화면을 만지는 중이면 손을 뗄 때까지(최대 1분) 기다렸다가 같은 탭이면 새로 그린다
+function refreshWhenIdle(tab, max = 60000) {
+  const t0 = Date.now();
+  const tick = () => {
+    if (S.tab !== tab) return;
+    if (userActive() && Date.now() - t0 < max) return setTimeout(tick, 1000);
+    go(tab);
+  };
+  tick();
+}
 function go(tab) {
   // 같은 탭을 다시 그릴 때(버튼을 눌러 새로 고침)는 화면을 비우지 않고 스크롤 위치를 지킨다 → 맨 위로 튕기지 않음
   const same = S.tab === tab && $('#main')?.children.length;
@@ -11397,13 +11451,14 @@ function go(tab) {
     sub.innerHTML = items ? items.map(([k, l]) => `<button data-st="${k}" class="${k === tab ? 'on' : ''}">${l}</button>`).join('') : '';
     sub.querySelectorAll('button').forEach(b => b.onclick = () => go(b.dataset.st));
   }
+  const anc = same ? viewAnchor(main) : null;
   if (same) {
     main.style.minHeight = main.offsetHeight + 'px';
     main.classList.add('refreshing');
   } else {
     main.style.minHeight = ''; main.innerHTML = '<p class="quiet">불러오는 중…</p>'; window.scrollTo(0, 0);
   }
-  const done = () => { if (same) { window.scrollTo(0, y); requestAnimationFrame(() => { main.style.minHeight = ''; main.classList.remove('refreshing'); }); } };
+  const done = () => { if (same) { window.scrollTo(0, y); keepAnchor(main, anc); requestAnimationFrame(() => { main.style.minHeight = ''; main.classList.remove('refreshing'); keepAnchor(main, anc); }); } };
   // 화면을 빠르게 두 번 그리면(두 번 누름·자동 새로 고침) 먼저 시작한 그리기가 이미 바뀐 화면에서 칸을 못 찾아 오류를 냈다 → 옛 그리기의 오류는 무시
   const seq = S.goSeq = (S.goSeq || 0) + 1;
   views[tab](main)
@@ -11953,7 +12008,8 @@ async function viewHome(main) {
   if (live.length) S.homeTimer = setInterval(() => {
     if (S.tab !== 'home') { clearInterval(S.homeTimer); S.homeTimer = null; return; }
     if (document.querySelector('.modal, #inbox :focus, #main details[open] #inbox') || document.activeElement?.matches?.('input,textarea,select')) return;
-    const y = scrollY; go('home'); setTimeout(() => scrollTo(0, y), 900);
+    if (userActive()) return;   // 대표가 보고 있는 중엔 미룬다(다음 15초에 다시)
+    go('home');
   }, 15000);
 }
 
@@ -12113,7 +12169,7 @@ async function viewGuide(main) {
     ${st(2, '열쇠 넣기', 'Anthropic(작가실·감독)·OpenAI(인물 사진)·영상 서비스(Higgsfield)·ElevenLabs(목소리) 키는 대표가 직접 설정에 넣습니다. 잔액이 모자라면 그 일이 실패하고 원인이 뜹니다.', 'settings')}
     ${st(3, '대본 넣기', '대본 탭 왼쪽 아래 "+ 원고 올리기". 파일 하나에 여러 화를 넣으면 "EP.01 — 제목" 줄로 화별로 나뉩니다. 넣은 원고는 아직 초안입니다.', 'scripts')}
     ${st(4, '대본 확정', '작가실이 장소별 씬으로 나누고 감정선을 다듬은 대본을 만듭니다. 대본 탭 "확정 → 제작으로"를 눌러야 제작에 쓰입니다. 줄거리를 바꾸는 "흐름 변경 제안"은 그 씬 줄에서 "그대로 / 바꾸기"로 정합니다.', 'scripts')}
-    ${st(5, '바이블 인물 만들기', '"🧬 GPT 인물 자동생성 (코어 → 단계)". 사진 없는 인물마다 사진 1장(정면 전신·뒷모습·얼굴 3칸 시트)을 만듭니다. 원래 인물(코어)을 먼저, 그 사람의 모습 단계(A1·A2·T1…)는 코어를 참고해 순서대로 만들어 살이 찌거나 변해도 같은 사람으로 보입니다. "동일인 계보"에서 한눈에 확인합니다.', 'bible')}
+    ${st(5, '바이블 사진 만들기', '"✨ 모두 자동생성"(인물 → 소품 → 장소/배경) 또는 분류별 "🧬 인물 · 📦 소품 · 🏞 장소/배경 자동생성". 사진 없는 인물마다 사진 1장(정면 전신·뒷모습·얼굴 3칸 시트)을 만듭니다. 원래 인물(코어)을 먼저, 그 사람의 모습 단계(A1·A2·T1…)는 코어를 참고해 순서대로 만들어 살이 찌거나 변해도 같은 사람으로 보입니다. "동일인 계보"에서 한눈에 확인합니다.', 'bible')}
     ${st(6, '생성 리스트 만들기', '감독이 씬마다 "생성"(영상 한 번, 4~25초)과 그 안의 "샷"(2~8개)을 짭니다. 확정하면 자동으로 시작되고, 제작 탭 "생성 리스트 만들기"로 다시 할 수 있습니다.', 'production')}
     ${st(7, '영상 만들기', '제작 탭 "승인 대기 n개 생성"(전체) 또는 생성마다 "생성 ₩…". 누르기 전에는 돈이 나가지 않습니다. 설정에서 고른 영상 모델(기본 Seedance 2.5 · Happy Wan · Kling 4.0)이 바이블 시트·소품·장소 사진과 승인된 목소리를 참고해 만듭니다(Kling은 목소리 제외).', 'production')}
     ${st(8, '고치기', '마음에 안 드는 생성은 오른쪽 자세히 칸 "✏ 보완"에 한 줄 적으면 감독이 그 생성만 다시 설계합니다(대사·길이 유지). 다시 만들면 새 테이크가 생깁니다.', 'production')}
@@ -12163,7 +12219,7 @@ async function viewGuide(main) {
       ${st(2, '작가실 다듬기', '대본 탭 "씬 n" 줄의 "작가실의 다듬기 다시"(또는 제작 탭 "작가실의 다듬기"). 몇 분 뒤 "작가실이 다듬은 대본" 칸에 다듬은 대본이 생깁니다.', 'scripts')}
       ${st(3, '흐름 제안 정하기', '노란 씬 줄의 "그대로 / 바꾸기 → 작가실 반영". 바꾸기는 다음 작가실 다듬기에 반영됩니다.', 'scripts')}
       ${st(4, '확정', '"확정 → 제작으로". 확정하면 감독이 생성 리스트를 짜기 시작하고 제작 탭으로 넘어갑니다.', 'scripts')}
-      ${st(5, '인물 사진', '바이블 "🧬 GPT 인물 자동생성 (코어 → 단계)". 동일인 계보에서 같은 사람으로 보이는지 확인, 아니면 그 카드에서 한 줄 보완 후 다시.', 'bible')}
+      ${st(5, '인물·소품·장소 사진', '바이블 "✨ 모두 자동생성"(또는 분류별 버튼). 동일인 계보에서 같은 사람으로 보이는지 확인, 아니면 그 카드에서 한 줄 보완 후 다시.', 'bible')}
       ${st(6, '생성 리스트 확인', '제작 탭 왼쪽에서 화 → 가운데 생성을 눌러 오른쪽에서 참고 자료·샷 표·영문 프롬프트·체크포인트 확인. 고칠 것은 "✏ 보완".', 'production')}
       ${st(7, '영상 만들기', '"승인 대기 n개 생성 · ₩…" 또는 생성마다 "생성 ₩…". 확인 창에 개수·예상 비용이 나옵니다. 만들어지면 섬네일과 "완료".', 'production')}
       ${st(8, '대본이 바뀌었을 때', '확정 뒤 대본을 고쳐 다시 확정하면 제작 탭에 "대본 바뀜: S#… · 이 씬만 다시 설계"가 뜹니다. 누르면 그 씬의 예전 생성은 보관되고 새로 설계됩니다.', 'production')}
@@ -13069,26 +13125,29 @@ function appearsLine(e, c) {
   return `<div class="row" style="gap:6px;margin-top:6px">${need ? pill(e.photo_source === 'upload' ? '사진 직접 올릴 예정' : '사진 필요', 'warn') : ''}${e.origin === 'script' ? pill('대본에서 찾음') : ''}${txt ? `<span class="quiet">등장: ${esc(txt)}</span>` : ''}</div>`;
 }
 // GPT 인물 자동생성: 원래 인물(코어) → 단계 순서로 1명씩(에이전트가 사슬로 이어 감)
-async function startGptCast(silent = false) {
+const CAST_LBL = { character: '인물', prop: '소품', location: '장소/배경', background: '장소/배경' };
+async function startGptCast(silent = false, cats = null) {
+  const what = cats ? [...new Set(cats.map(c => CAST_LBL[c]))].join('·') : '인물·소품·장소/배경';
   const meta = await q(S.sb.from('app_secret_meta').select('name')).catch(() => []);
   if (!meta.some(m => m.name === 'openai_api_key')) { alert('OpenAI API 키가 없습니다. 설정 → API 키에서 먼저 넣어 주세요'); return false; }
   const open = await q(S.sb.from('pipeline_tasks').select('id').eq('kind', 'gpt_cast').in('status', ['queued', 'running']).limit(1)).catch(() => []);
-  if (open.length) { if (!silent) toast('이미 인물 자동생성이 진행 중입니다'); return true; }
+  if (open.length) { if (!silent) toast('이미 자동생성이 진행 중입니다. 지금 만드는 것이 끝난 뒤 다시 눌러 주세요'); return true; }
   const gen = (await q(S.sb.from('app_settings').select('value').eq('key', 'generation').maybeSingle()).catch(() => null))?.value || {};
   const useGpt = async () => { if (gen.char_photo_model !== 'gpt') await q(S.sb.from('app_settings').upsert({ key: 'generation', value: { ...gen, char_photo_model: 'gpt' } })); };
   if (!silent) {
     // 만들 인물이 없으면 바로 '완료'로 끝나 버리므로 먼저 묻는다(대표 결정 12/9)
     //  · 바이블에 인물이 없음(새 시리즈) → "찾기까지 해 드릴까요?" → 작가실이 대본에서 찾고 → 찾은 인물 적용 → 사진 자동생성(에이전트가 이어 감)
     //  · 인물이 적용 대기 중 → "적용하고 사진까지 만들까요?" → 적용 → 사진 자동생성
-    const chars = await q(S.sb.from('bible_entries').select('id,name,photo_source,bible_versions(id,status,image_paths,created_at)')
-      .eq('series_id', S.seriesId).eq('category', 'character')).catch(() => []);
+    const want = cats || PHOTO_CATS;
+    const chars = await q(S.sb.from('bible_entries').select('id,name,category,essential,photo_source,bible_versions(id,status,image_paths,created_at)')
+      .eq('series_id', S.seriesId).in('category', want)).catch(() => []);
     const act = c => (c.bible_versions || []).find(v => v.status === 'active');
     const todo = chars.filter(c => act(c) && !(act(c).image_paths || []).length && (c.photo_source || 'auto') !== 'upload');
     const pend = chars.filter(c => !act(c) && (c.bible_versions || []).some(v => v.status === 'proposed'));
     if (!todo.length && !chars.length) {
       const busy = await q(S.sb.from('pipeline_tasks').select('id').eq('kind', 'bible_extract').eq('series_id', S.seriesId).in('status', ['queued', 'running']).limit(1)).catch(() => []);
       if (busy.length) { alert('작가실이 지금 대본에서 인물·장소·소품을 찾고 있습니다.\n끝난 뒤 GPT 인물 자동생성을 다시 누르면 찾은 인물을 적용하고 사진까지 이어서 만듭니다.'); return false; }
-      const ok = await askChoice('바이블에 인물이 아직 없습니다',
+      const ok = await askChoice(`바이블에 ${what}이(가) 아직 없습니다`,
         '대본에서 인물·장소·소품 찾기까지 해 드릴까요?\n작가실이 대본을 읽고 필요한 인물·장소·소품을 바이블에 올린 뒤, 찾은 인물을 바로 적용하고 인물 사진까지 이어서 만듭니다.\n(찾기: Claude 화당 수백 원 · 인물 사진: 1명당 GPT Image 1장)',
         [{ label: '네, 찾기부터 사진까지', desc: '작가실 → 인물 적용 → GPT 인물 사진', value: true, primary: true }]);
       if (!ok) return false;
@@ -13098,20 +13157,31 @@ async function startGptCast(silent = false) {
       return true;
     }
     if (!todo.length && pend.length) {
-      const names = pend.slice(0, 6).map(c => c.name).join(', ') + (pend.length > 6 ? ` 외 ${pend.length - 6}명` : '');
-      const ok = await askChoice(`적용 대기 중인 인물 ${pend.length}명`,
-        `${names}\n이 인물들을 바이블에 적용하고 사진까지 만들까요?\n(인물 사진: 1명당 GPT Image 1장)`,
+      const names = pend.slice(0, 6).map(c => c.name).join(', ') + (pend.length > 6 ? ` 외 ${pend.length - 6}개` : '');
+      const ok = await askChoice(`적용 대기 중인 ${what} ${pend.length}개`,
+        `${names}\n바이블에 적용하고 사진까지 만들까요?\n(1개당 GPT Image 1장)`,
         [{ label: '네, 적용하고 사진까지', value: true, primary: true }]);
       if (!ok) return false;
       for (const c of pend) {
         const v = (c.bible_versions || []).filter(x => x.status === 'proposed').sort((x, y) => String(y.created_at).localeCompare(String(x.created_at)))[0];
         if (v) await q(S.sb.rpc('activate_bible_version', { p_id: v.id }));
       }
-    } else if (!todo.length) { toast('사진을 만들 인물이 없습니다(모두 사진이 있거나 직접 올릴 예정)'); return false; }
+    } else if (!todo.length) { toast(`사진을 만들 ${what}이(가) 없습니다(모두 사진이 있거나 직접 올릴 예정)`); return false; }
+    // 장소·배경은 평소 대표가 고른 것만 사진을 만든다 → 버튼을 누르면 사진 없는 장소·배경을 모두 '사진으로 고정'으로 바꾸고 만든다
+    const locs = todo.filter(c => ['location', 'background'].includes(c.category));
+    if (locs.length) {
+      const per = k => todo.filter(c => (k === 'location' ? ['location', 'background'] : [k]).includes(c.category)).length;
+      const ok = await askChoice(`${what} 사진 자동생성`,
+        ['character', 'prop', 'location'].filter(k => per(k)).map(k => `${CAST_LBL[k]} ${per(k)}개`).join(' · ')
+          + `\n이 순서로 1장씩 만들어 바로 적용합니다. 장소/배경은 만든 사진으로 고정돼 감독이 다음 화에서도 같은 곳으로 그립니다.\n(1개당 GPT Image 1장)`,
+        [{ label: `네, ${todo.length}개 만들기`, value: true, primary: true }]);
+      if (!ok) return false;
+      for (const c of locs.filter(c => !c.essential)) await q(S.sb.from('bible_entries').update({ essential: true }).eq('id', c.id));
+    }
   }
   await useGpt();
-  await q(S.sb.from('pipeline_tasks').insert({ kind: 'gpt_cast', series_id: S.seriesId, payload: { series_id: S.seriesId, since: new Date().toISOString() } }));
-  if (!silent) toast('GPT 인물 자동생성을 시작했습니다. 원래 인물(코어)부터 1장씩 만들어 바로 바이블에 넣습니다');
+  await q(S.sb.from('pipeline_tasks').insert({ kind: 'gpt_cast', series_id: S.seriesId, payload: { series_id: S.seriesId, since: new Date().toISOString(), ...(cats ? { cats } : {}) } }));
+  if (!silent) toast(`${what} 자동생성을 시작했습니다. ${!cats || cats.includes('character') ? '원래 인물(코어)부터 ' : ''}1장씩 만들어 바로 바이블에 넣습니다`);
   return true;
 }
 // 사진 없는 인물·장소·배경·소품에 사진 디자인을 한꺼번에 맡긴다
@@ -13720,9 +13790,10 @@ async function viewBible(main) {
         q(S.sb.from('pipeline_tasks').select(cols).in('kind', KINDS).in('status', ['done', 'failed']).gt('finished_at', since).order('finished_at').limit(100)).catch(() => null)]);
       if (!open || !fin || tok !== S.bibleTok) return;
       const myFin = fin.filter(mine);
-      if (myFin.length && !busy()) { go('bible'); return; }   // 끝난 일 → 카드(사진·감수 결과·프롬프트)를 바로 보여 준다
+      if (myFin.length && !busy() && !userActive(5000)) { go('bible'); return; }   // 끝난 일 → 카드(사진·감수 결과·프롬프트)를 보여 준다(대표가 화면을 만지는 중이면 미룸)
       S.bibleOpen = [...open.filter(mine), ...myFin].map(withEnt);
-      box.innerHTML = liveList(true);
+      const html = liveList(true);
+      if (box.innerHTML !== html) { const a = viewAnchor(main); box.innerHTML = html; keepAnchor(main, a, 0); }
     }, 12000);
   }
   S.cvTask = {}; S.reviews = {}; S.bibleEntries = entries; S.bibleCur = {};
@@ -13785,7 +13856,7 @@ async function viewBible(main) {
       <div class="lsheets">${sheet(core, true)}${kids.map(k => '<div class="larr" aria-hidden="true">→</div>' + sheet(k, false)).join('')}</div></div>`; });
   const showLineage = lineage.length && ['all', 'character'].includes(S.bibleCat);
   main.innerHTML = `
-  ${pageHead(`${esc(series.find(x => x.id === S.seriesId)?.title || '')} · 시리즈 바이블`, '바이블', `<button class="btn primary" id="bgptcast2">🧬 GPT 인물 자동생성 (코어 → 단계)</button>`)}
+  ${pageHead(`${esc(series.find(x => x.id === S.seriesId)?.title || '')} · 시리즈 바이블`, '바이블', `<button class="btn primary" id="bgptcast2" title="인물(코어 → 단계) → 소품 → 장소/배경 순서로 사진 없는 항목을 GPT 사진으로 1장씩 만들어 바로 적용합니다">✨ 모두 자동생성</button>`)}
   <p class="quiet" style="margin-top:-8px">모든 화가 따르는 기준 원본입니다. 감독은 여기 사진·문장을 영상의 참고 자료로 쓰고, 적용은 대표만 할 수 있습니다.</p>
   ${showLineage ? `<section class="card" aria-label="동일인 계보" style="padding:8px 24px 16px"><div class="row" style="padding:12px 0"><b style="font-size:16px">동일인 계보</b><span class="quiet" style="font-size:12px">파란 테두리 = 코어(살이 찌고 변해도 같은 사람으로 보이게 하는 기준) · 단계는 코어를 참고해 순서대로 만듦 · 누르면 그 카드로</span></div>${lineage.join('')}</section>` : ''}
   <details class="card" id="serRules" style="padding:12px 20px"><summary style="cursor:pointer"><b>이 시리즈 말투 · 한 화 목표 길이 · 20화 흐름 노트</b> <span class="quiet">작가실·감독이 매 화 따릅니다</span></summary><div id="serRulesBody"><p class="quiet">불러오는 중…</p></div></details>
@@ -13797,7 +13868,10 @@ async function viewBible(main) {
         <button class="btn small primary" id="bextract" title="작가실이 대본을 화별로 읽고 씬마다 필요한 인물·장소·배경·소품을 찾아 바이블 수정안으로 올립니다">필요한 인물·장소·소품 찾기</button>
         <button class="btn small primary" id="bsync" title="바이블에 새로 넣거나 바꾼 인물(예: 예뻐진 린)을 대본의 등장·화자·지문 표기에 반영합니다. 대사는 그대로, 대본 탭에서 확정">📜 바이블을 대본에 반영</button></div></div>
       <div class="brow"><span class="blbl">한꺼번에</span><div class="bbtns">
-        <button class="btn small primary" id="bgptcast" title="바이블 인물을 GPT Image 3칸 시트(정면 전신·뒷모습·얼굴)로 1장씩 자동으로 만들어 바로 적용합니다. 원래 인물(코어)을 먼저, 그다음 그 사람의 단계를 순서대로 만들고 앞에서 적용된 같은 사람 사진을 참고로 씁니다">🧬 GPT 인물 자동생성</button>
+        <button class="btn small primary" id="bgptall" title="사진 없는 인물 → 소품 → 장소/배경을 이 순서로 GPT 사진 1장씩 만들어 바로 적용합니다">✨ 모두 자동생성</button>
+        <button class="btn small primary" id="bgptcast" title="바이블 인물을 GPT Image 3칸 시트(정면 전신·뒷모습·얼굴)로 1장씩 자동으로 만들어 바로 적용합니다. 원래 인물(코어)을 먼저, 그다음 그 사람의 단계를 순서대로 만들고 앞에서 적용된 같은 사람 사진을 참고로 씁니다">🧬 인물 자동생성</button>
+        <button class="btn small primary" id="bgptprop" title="사진 없는 소품을 GPT 사진(정사각 1장)으로 만들어 바로 고정합니다. 감독이 연출할 때 이 사진을 참고로 씁니다">📦 소품 자동생성</button>
+        <button class="btn small primary" id="bgptloc" title="사진 없는 장소·배경을 GPT 사진(가로 1장)으로 만들어 바로 고정합니다. 다음 화에도 같은 장소로 보이게 감독이 이 사진을 참고로 씁니다">🏞 장소/배경 자동생성</button>
         ${showPhotoBtn ? `<button class="btn small" id="bphotos" title="적용된 묘사는 있고 사진이 없는 항목의 사진 후보를 만듭니다. '직접 올리기' 항목은 빠집니다(인물은 Soul 2 실사)">${catLabel ? esc(catLabel) + ' ' : ''}사진 만들기 (${photoTodo.length})</button>` : ''}
         <button class="btn small" id="bcoord" title="코디네이터가 지금 적용된 모든 항목의 묘사·영어 프롬프트·대본 일치를 감수하고 카드에 기록합니다(항목당 수십 원)">전체 감수 다시 하기</button>
 </div></div>
@@ -13949,7 +14023,7 @@ async function viewBible(main) {
       // 끝남: 편집 중이 아니면 바이블을 새로 그려 새 항목·수정안을 바로 보여 준다
       const busy = $('#bEditor')?.innerHTML.trim() || [...document.querySelectorAll('[id^="be-"]')].some(x => x.innerHTML.trim()) || document.querySelector('#main input:focus, #main textarea:focus');
       if (t.status === 'done') toast('대본에서 필요한 것 찾기가 끝났습니다');
-      if (!busy) go('bible');
+      if (!busy) refreshWhenIdle('bible');
     }, 8000);
   };
   watchExtract();
@@ -13997,7 +14071,7 @@ async function viewBible(main) {
       clearInterval(S.dscTimer); S.dscTimer = null;
       toast('작가실·제작자 작업이 끝났습니다. 카드에서 확인해 주세요');
       const busy = $('#bEditor')?.innerHTML.trim() || [...document.querySelectorAll('[id^="be-"]')].some(x => x.innerHTML.trim()) || document.querySelector('#main input:focus, #main textarea:focus');
-      if (!busy) go('bible');
+      if (!busy) refreshWhenIdle('bible');
     }, 8000);
   };
   watchDescribe();
@@ -14065,9 +14139,11 @@ async function viewBible(main) {
     const fb = $(S.bibleFocus === 'photo' ? '#bphotos' : '#bcast'); S.bibleFocus = null;
     if (fb) { setTimeout(() => fb.scrollIntoView({ behavior: 'smooth', block: 'center' }), 80); fb.classList.add('flash'); setTimeout(() => fb.classList.remove('flash'), 4000); }
   }
-  const bgc = $('#bgptcast');
-  if (bgc) bgc.onclick = guard(async () => { await startGptCast(); go('bible'); });
-  { const b2 = $('#bgptcast2'); if (b2) b2.onclick = () => { const b = $('#bgptcast'); if (b) b.click(); }; }
+  // 자동생성 버튼(대표 요청 12/18): 모두 → 인물 → 소품 → 장소/배경
+  [['#bgptall', null], ['#bgptcast', ['character']], ['#bgptprop', ['prop']], ['#bgptloc', ['location', 'background']]].forEach(([id, cats]) => {
+    const b = $(id); if (b) b.onclick = guard(async () => { await startGptCast(false, cats); go('bible'); });
+  });
+  { const b2 = $('#bgptcast2'); if (b2) b2.onclick = () => { const b = $('#bgptall'); if (b) b.click(); }; }
   { const d = $('#serRules'); if (d) { d.ontoggle = () => { if (d.open) renderSerRules(S.seriesId).catch(e => toast('오류: ' + errText(e))); }; } }
   main.querySelectorAll('[data-lin]').forEach(el => el.onclick = () => {
     const card = document.getElementById('be-' + el.dataset.lin)?.closest('.card');
@@ -16152,7 +16228,11 @@ async function viewProduction(main) {
   S.prodTimer = setInterval(() => {
     if (S.tab !== 'production' || !$('#prodPane')) { clearInterval(S.prodTimer); S.prodTimer = null; return; }
     const playing = [...document.querySelectorAll('#prodPane video, #prodPane audio')].some(m => !m.paused);
-    if (S.prodBusy && !playing && !document.querySelector('#prodPane :is(input,textarea,select):focus, #prodPane .rngbox, #prodPane .fixbox, #prodPane details#pAuto[open]')) renderProduction(episodes.find(e => e.id === S.episodeId), true).catch(() => {});
+    if (userActive()) return;   // 대표가 보고 만지는 중엔 다시 그리지 않는다(화면이 저절로 움직이던 문제 12/18)
+    if (S.prodBusy && !playing && !document.querySelector('#prodPane :is(input,textarea,select):focus, #prodPane .rngbox, #prodPane .fixbox, #prodPane details#pAuto[open]')) {
+      const a = viewAnchor($('#prodPane'));
+      renderProduction(episodes.find(e => e.id === S.episodeId), true).then(() => keepAnchor($('#prodPane'), a)).catch(() => {});
+    }
     renderBoard().catch(() => {});
     if (!document.querySelector('#prodPick :is(input[type=number]):focus') && (S.prodTick = (S.prodTick || 0) + 1) % 2 === 0) renderPicker(episodes).catch(() => {});   // 화별 현황도 16초마다
   }, 8000);
@@ -20188,7 +20268,8 @@ const HELP = {
 <p>광고 담당은 설정의 월 한도 안에서 제안만 하고, 모든 지출은 대표 승인으로만.<span class="ex">예: 한도 0원 → 무료 개선(제목·썸네일 시험)만 제안</span></p>`],
 
   bible: ['바이블 사용법', `<p>인물·장소·소품·목소리의 기준입니다. 영상은 여기 사진을 참고해 만들어지므로 <b>같은 사람이 같아 보이는지</b>가 가장 중요합니다.</p>
-<ul><li><b>🧬 GPT 인물 자동생성</b> — 사진 없는 인물을 1명씩 사진 1장(정면 전신·뒷모습·얼굴 3칸 시트)으로 만듭니다. 원래 인물(코어)을 먼저, 그 사람의 모습 단계(A·B·C…)는 코어 사진을 참고해 순서대로.<span class="ex">예: 탄 → 탄(T2) → 탄(T3): 살이 찌거나 화장이 바뀌어도 같은 얼굴</span></li>
+<ul><li><b>✨ 모두 자동생성 · 🧬 인물 · 📦 소품 · 🏞 장소/배경 자동생성</b> — 바이블 '한꺼번에' 줄의 버튼. 사진 없는 항목을 GPT 사진 1장씩 만들어 바로 적용합니다. '모두'는 인물 → 소품 → 장소/배경 순서. 장소/배경은 버튼을 누르면 사진으로 고정돼 다음 화에서도 같은 곳으로 그려집니다.<span class="ex">예: 소품만 먼저 → 📦 소품 자동생성 · 처음 시리즈 → ✨ 모두 자동생성</span></li>
+<li><b>🧬 인물 자동생성</b> — 사진 없는 인물을 1명씩 사진 1장(정면 전신·뒷모습·얼굴 3칸 시트)으로 만듭니다. 원래 인물(코어)을 먼저, 그 사람의 모습 단계(A·B·C…)는 코어 사진을 참고해 순서대로.<span class="ex">예: 탄 → 탄(T2) → 탄(T3): 살이 찌거나 화장이 바뀌어도 같은 얼굴</span></li>
 <li>만든 시트는 코디네이터가 같은 사람인지 확인하고 바로 적용합니다. 마음에 안 들면 카드에서 한 줄 보완 후 다시 만들기.</li>
 <li>장소·소품 사진은 영상의 참고 자료로 함께 들어갑니다. 사진이 없으면 글 설명만 들어갑니다.</li>
 <li>목소리는 인물 카드에서 고르고, 승인한 목소리가 영상의 소리 참고(8초 이하)로 쓰입니다.</li></ul>`],
