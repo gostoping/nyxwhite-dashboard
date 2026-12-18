@@ -11417,12 +11417,14 @@ function keepAnchor(root, a, ms = 5000) {
   };
   fix();
   if (!ms) return;
-  // 새로 그리는 도중(내용이 바뀌는 순간)과 사진이 늦게 떠 높이가 바뀔 때마다 다시 맞춘다
-  const stop = () => { ro?.disconnect(); mo.disconnect(); };
-  const on = () => { if (Date.now() - t0 > ms || !fix()) stop(); };
-  const ro = typeof ResizeObserver !== 'undefined' ? new ResizeObserver(on) : null;
+  // 새로 그리는 도중(내용이 바뀌는 순간)과 사진이 늦게 떠 높이가 바뀔 때마다, 화면에 그려지기 전(매 프레임) 다시 맞춘다
+  let live = true;
+  const stop = () => { live = false; mo.disconnect(); };
+  const on = () => { if (!live) return; if (Date.now() - t0 > ms || !fix()) stop(); };
   const mo = new MutationObserver(on);
-  ro?.observe(root); mo.observe(root, { childList: true, subtree: true });
+  mo.observe(root, { childList: true, subtree: true });
+  const loop = () => { if (!live) return; on(); requestAnimationFrame(loop); };
+  requestAnimationFrame(loop);
   setTimeout(stop, ms);
 }
 // 자동 새로 고침: 대표가 화면을 만지는 중이면 손을 뗄 때까지(최대 1분) 기다렸다가 같은 탭이면 새로 그린다
