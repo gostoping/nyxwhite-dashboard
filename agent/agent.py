@@ -10,7 +10,7 @@ Supabase(중앙 기록 창고)만 바라보고 일합니다.
   새 버전이 시작에 계속 실패하면 이전 버전으로 되돌립니다.
 표준 라이브러리만 씁니다. 설정은 같은 폴더의 config.json(설치할 때 자동 생성)에 있습니다.
 """
-VERSION = "1.68.5"
+VERSION = "1.68.6"
 
 import base64
 import glob
@@ -5623,6 +5623,32 @@ def cast_continue(d, why=""):
             log(f"인물 자동생성 다음 순서 맡기기 실패: {ex}")
 
 
+def cast_stale_sweep():
+    """자동생성 사슬 지키기(대표 요청 12/20): 후보가 10분 넘게 '선택 대기'면 추천 사진으로 등록하고 다음 사람으로 넘어간다."""
+    try:
+        rows = rpc("agent_cast_stale", p_token=TOKEN, p_minutes=10) or []
+    except Exception as ex:
+        log(f"멈춘 자동생성 확인 실패: {ex}")
+        return
+    for row in rows:
+        try:
+            d = rpc("agent_get_photo_design", p_token=TOKEN, p_id=row["id"])
+            if not d or d.get("status") != "ready":
+                continue
+            rv = d.get("review") or {}
+            prev = d.get("previews") or []
+            items = [x for x in (rv.get("items") or []) if x.get("path")] or [{"path": x.get("path"), "ok": True} for x in prev]
+            if not any(x.get("ok") for x in items):   # 확인에서 걸렸어도 시간이 지나면 1번 후보를 추천으로(대표가 나중에 손봄)
+                items = [{**x, "ok": True} for x in items]
+            best = [n for n in (rv.get("best") or []) if isinstance(n, int)] or [1]
+            msg = photo_auto_continue(d, items, best)
+            log(f"{d.get('entry_name')}: 후보가 10분 넘게 대기 → 추천 사진으로 등록하고 다음으로 ({msg})")
+            notify(f"{d.get('entry_name')} 후보를 추천 사진으로 등록했습니다",
+                   "10분 넘게 선택 대기로 남아 자동생성이 멈추지 않게 추천 사진으로 넣고 다음 사람으로 넘어갔습니다. 마음에 안 들면 바이블에서 다시 만들어 주세요")
+        except Exception as ex:
+            log(f"멈춘 후보 자동 등록 실패: {ex}")
+
+
 @task("gpt_cast")
 def t_gpt_cast(t):
     """바이블 인물을 GPT 3칸 시트로 1명씩 자동생성: 원래 인물(코어) 먼저 → 그 사람의 단계를 순서대로(앞에서 적용된 같은 사람 사진을 참고)."""
@@ -10096,6 +10122,9 @@ def main():
                         log(f"생성 일이 없어 묶여 있던 컷 {n}개를 '실패'로 돌림(다시 승인 가능)")
                 except Exception:
                     pass
+            if time.time() - PULSE.get("stale", 0) > 300:   # 5분마다: 10분 넘게 선택 대기인 자동생성 후보 → 추천으로 등록하고 다음으로
+                PULSE["stale"] = time.time()
+                threading.Thread(target=cast_stale_sweep, daemon=True).start()
             if PULSE.get("restart"):   # 신호 줄이 받아 둔 재시작·업데이트 명령
                 what = PULSE["restart"]; PULSE["restart"] = False
                 if what == "update":
