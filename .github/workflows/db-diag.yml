@@ -21,3 +21,7 @@ jobs:
           q "많이 쓰는 쿼리(총 시간)" "select calls, round(total_exec_time) total_ms, round(mean_exec_time) mean_ms, left(regexp_replace(query,'\s+',' ','g'),220) q from pg_stat_statements order by total_exec_time desc limit 25"
           q "큰 표" "select relname, pg_size_pretty(pg_total_relation_size(relid)) size, n_live_tup, n_dead_tup, seq_scan, idx_scan from pg_stat_user_tables order by pg_total_relation_size(relid) desc limit 20"
           q "잠금 대기" "select pid, locktype, mode, granted, relation::regclass from pg_locks where not granted limit 20"
+          q "디스크 많이 읽는 쿼리(Disk IO)" "select calls, shared_blks_read, temp_blks_written, round(total_exec_time) total_ms, left(regexp_replace(query,'\s+',' ','g'),220) q from pg_stat_statements order by shared_blks_read + temp_blks_written desc limit 20"
+          q "많이 불리는 쿼리(호출 수)" "select calls, round(mean_exec_time::numeric,1) mean_ms, rows, left(regexp_replace(query,'\s+',' ','g'),200) q from pg_stat_statements order by calls desc limit 15"
+          q "표 통째로 읽기(seq scan) 많은 표" "select relname, seq_scan, seq_tup_read, idx_scan, n_live_tup from pg_stat_user_tables order by seq_tup_read desc limit 15"
+          q "DB 크기·캐시 적중률" "select pg_size_pretty(pg_database_size(current_database())) db, round(100.0*sum(blks_hit)/nullif(sum(blks_hit)+sum(blks_read),0),2) hit_pct from pg_stat_database where datname=current_database()"
