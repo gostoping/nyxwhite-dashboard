@@ -13187,7 +13187,8 @@ async function downloadBibleZip(list, btn) {
     if (!Object.keys(out).length) throw new Error('사진을 하나도 받지 못했습니다');
     set('압축 중…');
     const zip = fflate.zipSync(out);
-    const ser = safeName(document.querySelector('#tsbSel option:checked, #hSer option:checked')?.textContent?.replace(/\s*\(보류\)$/, '') || '바이블');
+    const serT = (await S.sb.from('series').select('title').eq('id', S.seriesId).maybeSingle()).data?.title;
+    const ser = safeName(serT || '바이블');
     const cat = list.length > 1 && S.bibleCat && S.bibleCat !== 'all' ? '_' + safeName(S.bibleCat === 'sponsor' ? '협찬' : BIBLE_CAT[S.bibleCat]) : '';
     save(new Blob([zip], { type: 'application/zip' }), `${ser}_바이블사진${cat}_${new Date().toISOString().slice(0, 10)}.zip`);
     toast(`사진 ${Object.keys(out).length}장을 zip으로 받았습니다${fail ? ` (실패 ${fail}장)` : ''}`);
