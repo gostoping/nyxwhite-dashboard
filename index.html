@@ -13143,6 +13143,56 @@ async function viewStaff(main) {
 // ------------------------------------------------------------------
 const diffRows = (a, b) => (lineDiff(a, b) || []).map(x =>
   `<div class="${x[0] === '+' ? 'add' : x[0] === '-' ? 'del' : ''}">${esc(x[1]) || '&nbsp;'}</div>`).join('');
+async function loadFflate() {
+  if (window.fflate) return window.fflate;
+  await new Promise((res, rej) => {
+    const s = document.createElement('script');
+    s.src = 'https://cdn.jsdelivr.net/npm/fflate@0.8.2/umd/index.js';
+    s.onload = res; s.onerror = () => rej(new Error('압축 도구를 불러오지 못했습니다. 인터넷 연결을 확인하세요.'));
+    document.head.appendChild(s);
+  });
+  return window.fflate;
+}
+const safeName = t => String(t || '').replace(/[\\/:*?"<>|\n\r\t]+/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 80) || '이름 없음';
+// 바이블 적용 사진 받기: 항목 1개·사진 1장이면 그 사진만, 아니면 분류별 폴더로 묶은 zip
+async function downloadBibleZip(list, btn) {
+  const files = [];
+  for (const e of list) {
+    const paths = S.bibleCur?.[e.id]?.image_paths || [];
+    paths.forEach((p, i) => files.push({ p, name: `${safeName(BIBLE_CAT[e.category] || e.category)}/${safeName(e.name)}${paths.length > 1 ? `_${i + 1}` : ''}.${(p.split('.').pop() || 'jpg').toLowerCase().slice(0, 4)}` }));
+  }
+  if (!files.length) return toast('받을 사진이 없습니다');
+  const label = btn?.textContent; const set = t => { if (btn) btn.textContent = t; };
+  const save = (blob, fname) => { const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = fname; document.body.appendChild(a); a.click(); setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 4000); };
+  try {
+    if (files.length === 1) {
+      const { data, error } = await S.sb.storage.from(BUCKET).download(files[0].p);
+      if (error) throw error;
+      return save(data, files[0].name.split('/').pop());
+    }
+    const fflate = await loadFflate();
+    const out = {}; let done = 0, fail = 0;
+    const used = new Set();
+    for (let k = 0; k < files.length; k += 6) {   // 6장씩 동시에
+      await Promise.all(files.slice(k, k + 6).map(async f => {
+        try {
+          const { data, error } = await S.sb.storage.from(BUCKET).download(f.p);
+          if (error) throw error;
+          let n = f.name, c = 2; while (used.has(n)) n = f.name.replace(/(\.[^.]+)$/, `_${c++}$1`); used.add(n);
+          out[n] = [new Uint8Array(await data.arrayBuffer()), { level: 0 }];
+        } catch { fail++; }
+        set(`받는 중… ${++done}/${files.length}`);
+      }));
+    }
+    if (!Object.keys(out).length) throw new Error('사진을 하나도 받지 못했습니다');
+    set('압축 중…');
+    const zip = fflate.zipSync(out);
+    const ser = safeName(document.querySelector('#tsbSel option:checked, #hSer option:checked')?.textContent?.replace(/\s*\(보류\)$/, '') || '바이블');
+    const cat = list.length > 1 && S.bibleCat && S.bibleCat !== 'all' ? '_' + safeName(S.bibleCat === 'sponsor' ? '협찬' : BIBLE_CAT[S.bibleCat]) : '';
+    save(new Blob([zip], { type: 'application/zip' }), `${ser}_바이블사진${cat}_${new Date().toISOString().slice(0, 10)}.zip`);
+    toast(`사진 ${Object.keys(out).length}장을 zip으로 받았습니다${fail ? ` (실패 ${fail}장)` : ''}`);
+  } finally { set(label); }
+}
 async function signedUrls(paths) {
   if (!paths.length) return {};
   const { data, error } = await S.sb.storage.from(BUCKET).createSignedUrls(paths, 3600);
@@ -13917,6 +13967,7 @@ async function viewBible(main) {
         <button class="btn small primary" id="bgptprop" title="사진 없는 소품을 GPT 사진(정사각 1장)으로 만들어 바로 고정합니다. 감독이 연출할 때 이 사진을 참고로 씁니다">📦 소품 자동생성</button>
         <button class="btn small primary" id="bgptloc" title="사진 없는 장소·배경을 GPT 사진(가로 1장)으로 만들어 바로 고정합니다. 다음 화에도 같은 장소로 보이게 감독이 이 사진을 참고로 씁니다">🏞 장소/배경 자동생성</button>
         ${showPhotoBtn ? `<button class="btn small" id="bphotos" title="적용된 묘사는 있고 사진이 없는 항목의 사진 후보를 만듭니다. '직접 올리기' 항목은 빠집니다(인물은 Soul 2 실사)">${catLabel ? esc(catLabel) + ' ' : ''}사진 만들기 (${photoTodo.length})</button>` : ''}
+        <button class="btn small" id="bdlall" title="적용된 사진을 분류별 폴더(인물·소품·장소…)로 묶어 zip 파일 하나로 받습니다. 분류 버튼으로 거르면 그 분류만">⬇ ${catLabel ? esc(catLabel) + ' ' : ''}사진 모두 받기 (zip)</button>
         <button class="btn small" id="bcoord" title="코디네이터가 지금 적용된 모든 항목의 묘사·영어 프롬프트·대본 일치를 감수하고 카드에 기록합니다(항목당 수십 원)">전체 감수 다시 하기</button>
 </div></div>
       <div class="brow"><span class="blbl">설정</span><div class="bbtns">
@@ -14016,6 +14067,7 @@ async function viewBible(main) {
             title="이 인물이 처음 나올 때 이름 위에 작게 나오는 소속·직함. 편집실 '소개자막' 줄에 '${esc((e.intro_caption || '태강그룹 회장'))} / ${esc(e.name)}'으로 들어갑니다"></div></div>` : ''}
         <div class="brow"><span class="blbl">내용</span><div class="bbtns">
           <button class="btn small" data-bedit="${esc(e.id)}">${c ? '고쳐 쓰기(새 버전)' : '내용 채우기'}</button>
+          ${(c?.image_paths || []).length ? `<button class="btn small" data-bdl="${esc(e.id)}" title="이 항목의 적용된 사진 받기">⬇ 사진 받기</button>` : ''}
           ${n > 1 ? `<button class="btn small" data-bhist="${esc(e.id)}">이력 ${n}개</button>` : ''}
           ${['location', 'background', 'prop'].includes(e.category) && 'placement' in e ? `<button class="btn small" data-plc="${esc(e.id)}" title="광고(PPL·협찬)일 수 있으니, 작가실이 대본을 읽고 이 항목이 세게 보일 화·씬과 보여 주는 방법을 추천합니다">넣을 곳 추천받기</button>` : ''}</div></div>
         ${PHOTO_CATS.includes(e.category) ? `<div class="brow"><span class="blbl">사진</span><div class="bbtns">
@@ -14183,6 +14235,15 @@ async function viewBible(main) {
     const fb = $(S.bibleFocus === 'photo' ? '#bphotos' : '#bcast'); S.bibleFocus = null;
     if (fb) { setTimeout(() => fb.scrollIntoView({ behavior: 'smooth', block: 'center' }), 80); fb.classList.add('flash'); setTimeout(() => fb.classList.remove('flash'), 4000); }
   }
+  // 바이블 사진 받기(대표 요청 12/20): 전체(또는 고른 분류)를 zip 하나로, 카드별로도
+  { const b = $('#bdlall'); if (b) b.onclick = guard(async () => {
+      const list = entries.filter(e => inCat(e) && (S.bibleCur[e.id]?.image_paths || []).length);
+      if (!list.length) return toast('받을 사진이 없습니다(적용된 사진이 있는 항목이 없음)');
+      await downloadBibleZip(list, b);
+  }); }
+  main.querySelectorAll('[data-bdl]').forEach(b => b.onclick = guard(async () => {
+    const e = entries.find(x => x.id === b.dataset.bdl); if (e) await downloadBibleZip([e], b);
+  }));
   // 자동생성 버튼(대표 요청 12/18): 모두 → 인물 → 소품 → 장소/배경
   [['#bgptall', null], ['#bgptcast', ['character']], ['#bgptprop', ['prop']], ['#bgptloc', ['location', 'background']]].forEach(([id, cats]) => {
     const b = $(id); if (b) b.onclick = guard(async () => { await startGptCast(false, cats); go('bible'); });
