@@ -10,7 +10,7 @@ Supabase(중앙 기록 창고)만 바라보고 일합니다.
   새 버전이 시작에 계속 실패하면 이전 버전으로 되돌립니다.
 표준 라이브러리만 씁니다. 설정은 같은 폴더의 config.json(설치할 때 자동 생성)에 있습니다.
 """
-VERSION = "1.68.3"
+VERSION = "1.68.4"
 
 import base64
 import glob
@@ -5676,6 +5676,10 @@ def _photo_generate(d, name):
     """사진 디자인 한 번 만들기 → (사진 주소들, 모델)."""
     cm = (d.get("model") or (d.get("generation") or {}).get("char_photo_model") or "seedream")
     kin_refs, kin_note = [], ""
+    fresh = bool(d.get("fresh"))   # 고쳐쓰기 뒤 새로 만들기: 예전 사진(이 인물·다른 단계)을 참고로 넣지 않는다. 단계는 코어 사진만
+    if fresh and d["category"] == "character":
+        root_k = next((k for k in (d.get("kin") or []) if k.get("root")), None)
+        d = {**d, "kin": [root_k] if (root_k and d.get("same_as")) else []}
     if d["category"] == "character" and d.get("kin"):
         # 같은 사람(원래 인물·다른 모습 단계)의 적용된 사진을 참고로: 단계가 바뀌어도 한눈에 같은 사람으로 보이게
         for k in d["kin"]:
@@ -5696,12 +5700,14 @@ def _photo_generate(d, name):
         model = "gpt-image-2.6-sunburst"
         is_root = not d.get("same_as")
         own = []
-        for pth in (d.get("images") or [])[:2]:
+        for pth in ([] if fresh else (d.get("images") or [])[:2]):
             try:
                 own.append(storage_signed_url("bible", pth, 7200))
             except Exception as ex:
                 log(f"{name}: 지금 바이블 사진 주소 실패: {ex}")
         refs = (own + [u for u in kin_refs if u not in own])[:8]
+        if fresh:
+            log(f"{name}: 고쳐 쓴 묘사로 새로 만듭니다 — 예전 사진은 참고로 넣지 않음" + (" (코어 사진만 참고)" if refs else ""))
         outfit = (d.get("details") or "").strip()
         text = GPT_SHEET + " PERSON: " + d["prompt"] + (" OUTFIT/DETAILS: " + outfit[:600] if outfit else "")
         if is_root:   # 원래 인물 = 코어: 살이 찌고 변해도 같은 사람으로 보이게 하는 기준
@@ -5719,6 +5725,8 @@ def _photo_generate(d, name):
                      + (" Other reference photos show the same person at earlier stages, in story order." if len(refs) > 1 else ""))
         if own:
             text += f" Reference photos 1-{len(own)} are this stage's previously approved look; keep them."
+        if re.search(r"beauty mark|\bmole\b|freckle", d["prompt"] or "", re.I):   # 묘사에 적힌 점은 '점 없는 깨끗한 피부' 규칙보다 우선(12/20 서윤)
+            text += " EXCEPTION: keep the beauty mark / mole exactly as described in PERSON - it is a defining feature of this character."
         progress(f"{name} GPT로 인물 3칸 시트 1장을 만드는 중 ({'코어(원래 인물)' if is_root else '단계 · 코어 사진 참고'} · 참고 사진 {len(refs)}장)")
         return ["local:" + gpt_image(text, refs, "1536x1024")], model
     if d["category"] != "character" and (d.get("model") or "gpt") == "gpt":   # 대표 결정(12/15): 소품·장소·배경도 GPT 이미지 1장
