@@ -10,7 +10,7 @@ Supabase(중앙 기록 창고)만 바라보고 일합니다.
   새 버전이 시작에 계속 실패하면 이전 버전으로 되돌립니다.
 표준 라이브러리만 씁니다. 설정은 같은 폴더의 config.json(설치할 때 자동 생성)에 있습니다.
 """
-VERSION = "1.68.4"
+VERSION = "1.68.5"
 
 import base64
 import glob
@@ -5708,7 +5708,7 @@ def _photo_generate(d, name):
         refs = (own + [u for u in kin_refs if u not in own])[:8]
         if fresh:
             log(f"{name}: 고쳐 쓴 묘사로 새로 만듭니다 — 예전 사진은 참고로 넣지 않음" + (" (코어 사진만 참고)" if refs else ""))
-        outfit = (d.get("details") or "").strip()
+        outfit = "" if d.get("no_details") else (d.get("details") or "").strip()   # 기준 사진만 화별 의상·소품 메모 없이(12/20)
         text = GPT_SHEET + " PERSON: " + d["prompt"] + (" OUTFIT/DETAILS: " + outfit[:600] if outfit else "")
         if is_root:   # 원래 인물 = 코어: 살이 찌고 변해도 같은 사람으로 보이게 하는 기준
             text += (" This sheet is the CORE IDENTITY ANCHOR of this character for the whole series: make the permanent features "
