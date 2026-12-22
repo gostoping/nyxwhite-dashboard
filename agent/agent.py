@@ -10,7 +10,7 @@ Supabase(중앙 기록 창고)만 바라보고 일합니다.
   새 버전이 시작에 계속 실패하면 이전 버전으로 되돌립니다.
 표준 라이브러리만 씁니다. 설정은 같은 폴더의 config.json(설치할 때 자동 생성)에 있습니다.
 """
-VERSION = "1.68.22"
+VERSION = "1.68.23"
 
 import base64
 import glob
@@ -9694,7 +9694,7 @@ def lf_best(chars, target):
     return bk, best
 
 
-def lf_sentence(words, old):
+def lf_sentence(words, old, near=""):
     """받아쓴 단어들에서 old가 든 자리 → (문장 첫 단어, 끝 단어, old가 걸친 단어들). 못 찾으면 None.
     받아쓰기가 조금 다르게 들었으면(계심↔계집) 자모가 가장 비슷한 자리(55% 이상)."""
     target = lf_norm(old)
@@ -9708,6 +9708,19 @@ def lf_sentence(words, old):
     k, r = lf_best(flat, target)
     if k < 0 or r < 0.55:
         return None
+    if near:   # 같은 말이 여러 번 나오면: 대표가 말한 문장(near)과 가장 비슷한 자리
+        import difflib
+        n_ = len(target)
+        cand = []
+        for k2 in range(0, len(flat) - n_ + 1):
+            w2 = "".join(flat[k2:k2 + n_])
+            r2 = 1.0 if w2 == target else difflib.SequenceMatcher(None, lf_jamo(w2), lf_jamo(target)).ratio()
+            if r2 >= r - 0.01:
+                i0, i1 = owner[k2], owner[k2 + n_ - 1]
+                ctx_ = " ".join(w["w"] for w in words[max(0, i0 - 4):i1 + 5])
+                cand.append((difflib.SequenceMatcher(None, lf_norm(ctx_), lf_norm(near)).ratio(), k2))
+        if cand:
+            k = max(cand)[1]
     hit = sorted(set(owner[k:k + len(target)]))
     a, b = hit[0], hit[-1]
     end_p = re.compile(r"[.?!…~]$")
@@ -9872,7 +9885,7 @@ def t_line_fix(t):
         ff("-i", voice, "-ac", "1", "-ar", "16000", "-c:a", "pcm_s16le", v16)
         _, words = stt_words(v16, stt_model)
         stt_secs += media_secs(v16)
-        found = lf_sentence(words, old)
+        found = lf_sentence(words, old, p.get("near") or "")
         if not found:
             heard = " ".join(w["w"] for w in words)[:200]
             raise RuntimeError(f"{code} 소리에서 '{old}'를 찾지 못했습니다. 받아쓴 말: {heard}")
@@ -10786,10 +10799,11 @@ def t_edit_command(t):
 remake의 instruction은 감독이 바로 프롬프트에 옮길 수 있게 구체적으로(대표가 한 말 그대로 + 앞뒤 컷과의 연결). 한 컷에 여러 요청이면 하나로 합친다.
 대사 발음·단어가 틀렸을 때(예: ‘계집’이라고 해야 하는데 ‘계심’이라고 함, 이름을 잘못 부름)는 remake가 아니라 linefix로 보낸다 —
 영상은 그대로 두고 그 말이 든 문장 소리만 그 인물 목소리로 다시 녹음해 입 모양 시각에 맞춰 바꿔 끼운다(후보를 대표가 들어 보고 고름).
-linefix의 old는 지금 들리는(틀린) 말, new는 맞는 말 — 대표가 말한 글자 그대로. 그 컷 자막에 old가 있으면 ops로 자막 글자도 new로 고친다.
+linefix의 old는 지금 들리는(틀린) 말, new는 맞는 말 — 대표가 말한 글자 그대로. near는 그 말이 든 문장(대표가 문장·앞뒤 말을 알려 줬거나 그 컷 대사에서 분명할 때만, 아니면 빈칸).
+그 컷 자막에 old가 있으면 ops로 자막 글자도 new로 고친다.
 색보정·화면 효과처럼 둘 다 안 되는 것만 summary로 설명한다.
 {EDIT_OPS}
-답 형식: <json>{{"ops": [...], "remake": [{{"clip": "클립 id", "instruction": "감독에게 갈 대표 지시"}}], "linefix": [{{"clip": "클립 id", "old": "틀린 말", "new": "맞는 말"}}], "summary": "무엇을 바꿨고 무엇을 다시 만들게 했는지 한두 줄(한국어)"}}</json>
+답 형식: <json>{{"ops": [...], "remake": [{{"clip": "클립 id", "instruction": "감독에게 갈 대표 지시"}}], "linefix": [{{"clip": "클립 id", "old": "틀린 말", "new": "맞는 말", "near": "그 문장(모르면 빈칸)"}}], "summary": "무엇을 바꿨고 무엇을 다시 만들게 했는지 한두 줄(한국어)"}}</json>
 JSON 글자 안에서는 큰따옴표(")를 쓰지 않는다 — 대사나 인용은 ‘ ’ 또는 「 」로 쓴다."""
     user = f"[대표 지시]\n{p.get('text')}\n\n[클립 {len(table)}개, 전체 {total:.1f}초]\n{json.dumps(table, ensure_ascii=False)}\n\n[음악]\n{json.dumps(music, ensure_ascii=False)}\n\n[자막]\n{json.dumps(subs, ensure_ascii=False)}"
     if cov or vos or tl.get("cover_pool"):
@@ -10840,7 +10854,8 @@ JSON 글자 안에서는 큰따옴표(")를 쓰지 않는다 — 대사나 인�
         tl.setdefault("line_fixes", []).append({"id": fid, "clip_id": c["id"], "code": code, "old": o_, "new": n_, "status": "making",
                                                 "from_take": c.get("take_id"), "at": datetime.now().isoformat(timespec="seconds")})
         rpc("agent_add_task", p_token=TOKEN, p={"kind": "line_fix", "episode_id": (ed.get("episode") or {}).get("id"),
-                                               "payload": {"project_id": p["project_id"], "clip_id": c["id"], "old": o_, "new": n_, "fix_id": fid}})
+                                               "payload": {"project_id": p["project_id"], "clip_id": c["id"], "old": o_, "new": n_, "fix_id": fid,
+                                                           "near": (r.get("near") or "").strip()[:200]}})
         fixes.append(f"{code} ‘{o_}’→‘{n_}’")
     if done or sent or fixes:
         rpc("agent_save_edit", p_token=TOKEN, p_project=p["project_id"], p_timeline=tl)
