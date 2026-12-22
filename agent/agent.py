@@ -10,7 +10,7 @@ Supabase(중앙 기록 창고)만 바라보고 일합니다.
   새 버전이 시작에 계속 실패하면 이전 버전으로 되돌립니다.
 표준 라이브러리만 씁니다. 설정은 같은 폴더의 config.json(설치할 때 자동 생성)에 있습니다.
 """
-VERSION = "1.68.18"
+VERSION = "1.68.19"
 
 import base64
 import glob
@@ -9610,6 +9610,387 @@ def t_sub_sync(t):
     return (f"자막 {n_lines}줄 → 한 줄 자막 {len(new)}개로 말에 맞춤(컷 {len(todo)}개 · 받아쓰기와 대사 일치 {avg}%)"
             + (f" · 소리를 못 받은 컷 {len(failed)}개는 글자 수로 나눔(예: {failed[0]})" if failed else ""))
 
+# ---------------- 대사 한 문장 다시 녹음(12/22 대표 요청): 영상은 그대로, 틀린 발음이 든 문장 소리만 바꾼다
+# 1) 컷 원본 소리 → 대사만(Voice Isolator, 캐시) → 받아쓰기(단어·시각)로 틀린 말이 든 문장 찾기
+# 2) 그 컷 대사 소리로 목소리를 바로 복제(ElevenLabs 즉석 복제) → 고친 문장을 읽힘
+# 3) 새 문장을 단어마다 원래 그 단어 시각에 맞춰 늘이거나 줄임(입 모양 맞추기) · 높이·크기를 원래에 맞춤
+# 4) 그 문장 구간만 바꿔 끼움(앞뒤는 원래 소리 그대로, 이음매 25ms) → 다시 받아쓰기로 검사(고친 말이 들리는지 · 단어 시작이 1프레임 안인지)
+# 5) 통과한 후보만 새 테이크(model 'line_fix')로 올리고, 편집 탭에서 대표가 들어 보고 고른다(되돌리기 가능)
+LF_TRIES = 3
+
+
+def lf_norm(s):
+    return re.sub(r"[^0-9A-Za-z가-힣]", "", s or "")
+
+
+def lf_wav_mono16(path):
+    """16kHz 모노 wav → 숫자 목록(-1~1)."""
+    import wave, array
+    with wave.open(path, "rb") as w:
+        n = w.getnframes()
+        a = array.array("h", w.readframes(n))
+    return [x / 32768.0 for x in a]
+
+
+def lf_f0(samples, sr=16000):
+    """목소리 높이(Hz) 중앙값 — 자기상관. 말소리 구간만. 못 재면 0."""
+    fl, hop = 1024, 512
+    lo, hi = sr // 400, sr // 70
+    vals = []
+    for st in range(0, max(0, len(samples) - fl), hop):
+        fr = samples[st:st + fl]
+        en = sum(x * x for x in fr)
+        if en < 0.02 * fl * 0.01:   # 너무 작은 소리(쉼)는 건너뜀
+            continue
+        best, bl = 0.0, 0
+        for lag in range(lo, hi):
+            c = 0.0
+            for i in range(0, fl - lag, 2):
+                c += fr[i] * fr[i + lag]
+            c = c * 2 / en
+            if c > best:
+                best, bl = c, lag
+        if best > 0.45 and bl:
+            vals.append(sr / bl)
+    if not vals:
+        return 0.0
+    vals.sort()
+    return vals[len(vals) // 2]
+
+
+def lf_rms(samples):
+    v = [x for x in samples if abs(x) > 0.003]
+    return (sum(x * x for x in v) / len(v)) ** 0.5 if v else 0.0
+
+
+def lf_sentence(words, old):
+    """받아쓴 단어들에서 old가 든 자리 → (문장 첫 단어, 끝 단어, old가 걸친 단어들). 못 찾으면 None."""
+    import difflib
+    target = lf_norm(old)
+    if not target or not words:
+        return None
+    flat, owner = "", []
+    for i, w in enumerate(words):
+        t = lf_norm(w["w"])
+        flat += t
+        owner += [i] * len(t)
+    k = flat.find(target)
+    if k < 0:   # 받아쓰기가 조금 다르게 들었을 때: 가장 비슷한 자리(70% 이상)
+        best, bk = 0.0, -1
+        for j in range(0, max(1, len(flat) - len(target) + 1)):
+            r = difflib.SequenceMatcher(None, flat[j:j + len(target)], target).ratio()
+            if r > best:
+                best, bk = r, j
+        if best < 0.5:
+            return None
+        k = bk
+    hit = sorted(set(owner[k:k + len(target)]))
+    a, b = hit[0], hit[-1]
+    end_p = re.compile(r"[.?!…~]$")
+    while a > 0 and words[a]["s"] - words[a - 1]["e"] < 0.35 and not end_p.search(words[a - 1]["w"]) and b - a < 14:
+        a -= 1
+    while b < len(words) - 1 and words[b + 1]["s"] - words[b]["e"] < 0.35 and not end_p.search(words[b]["w"]) and b - a < 14:
+        b += 1
+    return a, b, hit
+
+
+def lf_replace(text, old, new):
+    """text 안의 old(또는 받아쓰기가 비슷하게 들은 말)를 new로. 띄어쓰기·조사는 그대로 둔다."""
+    import difflib
+    if old in text:
+        return text.replace(old, new, 1)
+    best, bk = 0.0, -1
+    for j in range(0, max(1, len(text) - len(old) + 1)):
+        r = difflib.SequenceMatcher(None, text[j:j + len(old)], old).ratio()
+        if r > best:
+            best, bk = r, j
+    return text[:bk] + new + text[bk + len(old):] if best >= 0.5 else new
+
+
+def el_multipart(fields, files):
+    boundary = "----nyx" + uuid.uuid4().hex
+    body = b""
+    for k, v in fields:
+        body += f'--{boundary}\r\nContent-Disposition: form-data; name="{k}"\r\n\r\n{v}\r\n'.encode()
+    for k, fn, ctype, data in files:
+        body += f'--{boundary}\r\nContent-Disposition: form-data; name="{k}"; filename="{fn}"\r\nContent-Type: {ctype}\r\n\r\n'.encode() + data + b"\r\n"
+    return body + f"--{boundary}--\r\n".encode(), f"multipart/form-data; boundary={boundary}"
+
+
+def el_clone(sample_path, name):
+    """ElevenLabs 즉석 목소리 복제 → voice_id. 다 쓰면 el_voice_delete로 지운다(목소리 칸이 한정)."""
+    with open(sample_path, "rb") as f:
+        data = f.read()
+    body, ct = el_multipart([("name", name), ("description", "NYX 대사 고치기 임시 목소리(자동 삭제)"), ("remove_background_noise", "false")],
+                            [("files", "sample.mp3", "audio/mpeg", data)])
+    req = urllib.request.Request("https://api.elevenlabs.io/v1/voices/add", data=body, method="POST",
+                                 headers={"xi-api-key": el_key(), "Content-Type": ct})
+    try:
+        with urllib.request.urlopen(req, timeout=180) as r:
+            return json.loads(r.read())["voice_id"]
+    except urllib.error.HTTPError as e:
+        raise RuntimeError(f"그 컷 목소리 복제 실패 {e.code}: {e.read()[:240]!r} — ElevenLabs 요금제에 '목소리 복제(Instant Voice Cloning)'가 있어야 합니다") from None
+
+
+def el_voice_delete(vid):
+    try:
+        req = urllib.request.Request(f"https://api.elevenlabs.io/v1/voices/{vid}", method="DELETE", headers={"xi-api-key": el_key()})
+        with urllib.request.urlopen(req, timeout=60) as r:
+            r.read()
+    except Exception as ex:
+        log(f"임시 목소리 지우기 실패 {vid}: {ex}")
+
+
+def lf_tts(vid, text, seed):
+    body = {"text": text, "model_id": "eleven_multilingual_v2", "seed": seed,
+            "voice_settings": {"stability": 0.45, "similarity_boost": 0.95, "style": 0.25, "use_speaker_boost": True}}
+    req = urllib.request.Request(f"https://api.elevenlabs.io/v1/text-to-speech/{vid}?output_format=mp3_44100_128", data=json.dumps(body).encode(),
+                                 method="POST", headers={"xi-api-key": el_key(), "Content-Type": "application/json", "Accept": "audio/mpeg"})
+    try:
+        with urllib.request.urlopen(req, timeout=180) as r:
+            return r.read()
+    except urllib.error.HTTPError as e:
+        raise RuntimeError(f"문장 읽기 실패 {e.code}: {e.read()[:200]!r}") from None
+
+
+def lf_has_filter(name):
+    if name not in FFMPEG.setdefault("filters", {}):
+        r = subprocess.run([ffmpeg(), "-hide_banner", "-filters"], capture_output=True, timeout=60)
+        FFMPEG["filters"][name] = (" " + name + " ").encode() in (r.stdout or b"")
+    return FFMPEG["filters"][name]
+
+
+def lf_stretch(src, dst, ratio):
+    """길이만 ratio배로(음높이 유지). rubberband가 있으면 그것, 없으면 atempo."""
+    tempo = 1.0 / ratio
+    if lf_has_filter("rubberband"):
+        af = f"rubberband=tempo={tempo:.5f}:transients=smooth:formant=preserved"
+    else:
+        parts, t_ = [], tempo
+        while t_ > 2.0:
+            parts.append("atempo=2.0"); t_ /= 2.0
+        while t_ < 0.5:
+            parts.append("atempo=0.5"); t_ /= 0.5
+        parts.append(f"atempo={t_:.5f}")
+        af = ",".join(parts)
+    ff("-i", src, "-af", af, "-ar", "48000", "-ac", "1", "-c:a", "pcm_s16le", dst)
+
+
+def lf_fit(new_wav, nw, ow, work, tag):
+    """새 문장(new_wav, 단어 nw)을 원래 단어 시각(ow)에 맞춰 단어마다 늘이거나 줄여 이어 붙인다 → (wav, 최대 배율)."""
+    ob = [w["s"] for w in ow] + [ow[-1]["e"]]
+    nb = [w["s"] for w in nw] + [nw[-1]["e"]]
+    segs, worst = [], 1.0
+    for k in range(len(ow)):
+        olen, nlen = ob[k + 1] - ob[k], nb[k + 1] - nb[k]
+        if olen <= 0.02 or nlen <= 0.02:
+            raise RuntimeError("단어 길이를 잴 수 없음")
+        r = olen / nlen
+        worst = max(worst, r, 1 / r)
+        cut_ = os.path.join(work, f"{tag}_c{k}.wav")
+        ff("-ss", f"{nb[k]:.3f}", "-t", f"{nlen:.3f}", "-i", new_wav, "-ac", "1", "-ar", "48000", "-c:a", "pcm_s16le", cut_)
+        st = os.path.join(work, f"{tag}_s{k}.wav")
+        lf_stretch(cut_, st, r)
+        exact = os.path.join(work, f"{tag}_x{k}.wav")   # 샘플 단위로 정확히 원래 길이
+        ns = int(round(olen * 48000))
+        ff("-i", st, "-af", f"apad=whole_len={ns},atrim=end_sample={ns}", "-ac", "1", "-ar", "48000", "-c:a", "pcm_s16le", exact)
+        segs.append(exact)
+    lst = os.path.join(work, f"{tag}_list.txt")
+    with open(lst, "w", encoding="utf-8") as f:
+        f.write("".join(f"file '{os.path.abspath(s_).replace(chr(92), '/')}'\n" for s_ in segs))
+    out = os.path.join(work, f"{tag}_fit.wav")
+    ff("-f", "concat", "-safe", "0", "-i", lst, "-c:a", "pcm_s16le", out)
+    return out, worst
+
+
+@task("line_fix")
+def t_line_fix(t):
+    p = t.get("payload") or {}
+    old, new = (p.get("old") or "").strip(), (p.get("new") or "").strip()
+    if not old or not new:
+        raise RuntimeError("무엇을 무엇으로 고칠지(예: '계심' → '계집')가 없습니다")
+    ed = rpc("agent_get_edit", p_token=TOKEN, p_project=p["project_id"]) or {}
+    tl = (ed.get("project") or {}).get("timeline") or {}
+    takes = ed.get("takes") or {}
+    c = next((x for x in tl.get("clips") or [] if x.get("id") == p.get("clip_id")), None)
+    if not c or c.get("take_id") not in takes:
+        raise RuntimeError("타임라인에서 그 컷을 찾지 못했습니다")
+    tk = takes[c["take_id"]]
+    code = tk.get("code") or "컷"
+    ep = (ed.get("episode") or {}).get("id") or t.get("episode_id")
+    ctx = rpc("agent_context", p_token=TOKEN, p_episode=ep) or {}
+    stt_model = setting(ctx, "generation", "stt_model", "scribe_v1")
+    work = os.path.join(HOME, "work", f"linefix_{t['id'][:8]}")
+    os.makedirs(work, exist_ok=True)
+    vid = None
+    stt_secs, tts_chars = 0.0, 0
+    try:
+        progress(f"{code}: 대사와 효과음 나누는 중")
+        src = take_source(c["take_id"], tk)
+        sp = split_voice_sfx(src, work, code)
+        if not sp:
+            raise RuntimeError(f"{code}에 소리가 없습니다")
+        voice, sfx = sp
+        fps = media_info(src).get("fps") or 24
+        progress(f"{code}: 대사 받아쓰는 중 — '{old}' 찾기")
+        v16 = os.path.join(work, "voice16.wav")
+        ff("-i", voice, "-ac", "1", "-ar", "16000", "-c:a", "pcm_s16le", v16)
+        _, words = stt_words(v16, stt_model)
+        stt_secs += media_secs(v16)
+        found = lf_sentence(words, old)
+        if not found:
+            heard = " ".join(w["w"] for w in words)[:200]
+            raise RuntimeError(f"{code} 소리에서 '{old}'를 찾지 못했습니다. 받아쓴 말: {heard}")
+        a, b, hit = found
+        ow = words[a:b + 1]
+        before = " ".join(w["w"] for w in ow)
+        # 고친 문장: old가 걸친 단어 묶음에서 old(또는 받아쓴 비슷한 말)를 new로
+        hit_txt = " ".join(words[i]["w"] for i in hit)
+        rep_txt = lf_replace(hit_txt, old, new)
+        after = " ".join(w["w"] for w in words[a:hit[0]]) + (" " if hit[0] > a else "") + rep_txt + (" " if hit[-1] < b else "") + " ".join(w["w"] for w in words[hit[-1] + 1:b + 1])
+        after = re.sub(r"\s+", " ", after).strip()
+        S, E = ow[0]["s"], ow[-1]["e"]
+        log(f"대사 고치기 {code}: '{before}' → '{after}' ({S:.2f}~{E:.2f}초)")
+        # 원래 문장의 높이·크기
+        seg16 = os.path.join(work, "orig_seg16.wav")
+        ff("-ss", f"{S:.3f}", "-t", f"{E - S:.3f}", "-i", v16, "-c:a", "pcm_s16le", seg16)
+        osm = lf_wav_mono16(seg16)
+        of0, orms = lf_f0(osm), lf_rms(osm)
+        # 목소리 복제: 이 컷 대사 소리(최대 90초)
+        progress(f"{code}: 이 컷 목소리 본뜨는 중")
+        sample = os.path.join(work, "sample.mp3")
+        ff("-i", voice, "-t", "90", "-ac", "1", "-ar", "44100", "-b:a", "192k", sample)
+        vid = el_clone(sample, f"nyx_tmp_{code}_{uuid.uuid4().hex[:4]}")
+        cands, fails = [], []
+        for n in range(LF_TRIES):
+            tag = f"t{n}"
+            try:
+                progress(f"{code}: 고친 문장 읽히는 중 ({n + 1}/{LF_TRIES}) — '{after}'")
+                mp3 = os.path.join(work, f"{tag}.mp3")
+                with open(mp3, "wb") as f:
+                    f.write(lf_tts(vid, after, 1000 + n * 37))
+                tts_chars += len(after)
+                nwav16 = os.path.join(work, f"{tag}_16.wav")
+                ff("-i", mp3, "-ac", "1", "-ar", "16000", "-c:a", "pcm_s16le", nwav16)
+                _, nw = stt_words(nwav16, stt_model)
+                stt_secs += media_secs(nwav16)
+                if len(nw) != len(ow):
+                    raise RuntimeError(f"단어 수가 다름(원래 {len(ow)} · 새 {len(nw)}: {' '.join(w['w'] for w in nw)})")
+                if lf_norm(new) not in lf_norm(" ".join(w["w"] for w in nw)):
+                    raise RuntimeError(f"새 소리에서 '{new}'가 들리지 않음: {' '.join(w['w'] for w in nw)}")
+                nwav48 = os.path.join(work, f"{tag}_48.wav")
+                ff("-i", mp3, "-ac", "1", "-ar", "48000", "-c:a", "pcm_s16le", nwav48)
+                progress(f"{code}: 단어마다 원래 입 모양 시각에 맞추는 중 ({n + 1}/{LF_TRIES})")
+                fit, worst = lf_fit(nwav48, nw, ow, work, tag)
+                if worst > 1.8:
+                    raise RuntimeError(f"말 빠르기 차이가 너무 큼(최대 {worst:.1f}배)")
+                # 높이·크기 맞추기
+                f16 = os.path.join(work, f"{tag}_fit16.wav")
+                ff("-i", fit, "-ac", "1", "-ar", "16000", "-c:a", "pcm_s16le", f16)
+                fsm = lf_wav_mono16(f16)
+                nf0, nrms = lf_f0(fsm), lf_rms(fsm)
+                semi = 12 * math.log2(of0 / nf0) if of0 and nf0 else 0.0
+                if abs(semi) > 6:
+                    raise RuntimeError(f"목소리 높이가 너무 다름({semi:+.1f}반음)")
+                gain = (orms / nrms) if orms and nrms else 1.0
+                gain = max(0.25, min(4.0, gain))
+                adj = os.path.join(work, f"{tag}_adj.wav")
+                af = f"volume={gain:.3f}"
+                if abs(semi) > 0.5:
+                    k_ = 2 ** (semi / 12)
+                    af = f"asetrate={int(48000 * k_)},aresample=48000,atempo={1 / k_:.5f}," + af
+                ff("-i", fit, "-af", af + f",apad=whole_len={int(round((E - S) * 48000))},atrim=end_sample={int(round((E - S) * 48000))}",
+                   "-ac", "2", "-ar", "48000", "-c:a", "pcm_s16le", adj)
+                # 바꿔 끼우기: 문장 구간만(앞뒤 25ms 이음) · 그 구간의 배경은 효과음·현장음 줄로 채움
+                F, A, B = 0.025, S - 0.025, E + 0.025
+                full = os.path.join(work, f"{tag}_full.wav")
+                ff("-i", src, "-i", sfx, "-i", adj, "-filter_complex",
+                   f"[0:a]aresample=48000,aformat=channel_layouts=stereo,volume='1-clip(min((t-{A:.3f})/{F},({B:.3f}-t)/{F}),0,1)':eval=frame[o];"
+                   f"[1:a]volume='clip(min((t-{A:.3f})/{F},({B:.3f}-t)/{F}),0,1)':eval=frame[s];"
+                   f"[2:a]adelay={int(round(S * 1000))}|{int(round(S * 1000))}[n];"
+                   f"[o][s][n]amix=inputs=3:normalize=0:duration=first[m]",
+                   "-map", "[m]", "-ac", "2", "-ar", "48000", "-c:a", "pcm_s16le", full)
+                # 검사: 그 구간을 다시 받아써서 고친 말이 들리는지 · 단어 시작이 1프레임 안인지
+                chk = os.path.join(work, f"{tag}_chk.wav")
+                ff("-i", full, "-ac", "1", "-ar", "16000", "-c:a", "pcm_s16le", chk)
+                _, cw = stt_words(chk, stt_model)
+                stt_secs += media_secs(chk)
+                cw = [w for w in cw if w["e"] > S - 0.15 and w["s"] < E + 0.15]
+                heard = " ".join(w["w"] for w in cw)
+                if lf_norm(new) not in lf_norm(heard):
+                    raise RuntimeError(f"바꾼 소리에서 '{new}'가 들리지 않음: {heard}")
+                if lf_norm(old) != lf_norm(new) and lf_norm(old) in lf_norm(heard) and lf_norm(old) not in lf_norm(new):
+                    raise RuntimeError(f"바꾼 소리에 아직 '{old}'가 들림: {heard}")
+                if len(cw) != len(ow):
+                    raise RuntimeError(f"검사 받아쓰기 단어 수가 다름: {heard}")
+                diff = max(abs(x["s"] - y["s"]) for x, y in zip(cw, ow))
+                frame = 1.0 / fps
+                if diff > frame + 0.005:
+                    raise RuntimeError(f"단어 시작이 {diff * 1000:.0f}ms 어긋남(1프레임 {frame * 1000:.0f}ms 넘음)")
+                cands.append({"wav": full, "diff_ms": round(diff * 1000), "semi": round(semi, 1), "gain": round(gain, 2), "stretch": round(worst, 2), "heard": heard})
+                log(f"대사 고치기 {code} 후보 {n + 1} 통과: 어긋남 {diff * 1000:.0f}ms · 높이 {semi:+.1f}반음 · 크기 x{gain:.2f}")
+            except Exception as ex:
+                fails.append(f"{n + 1}번: {str(ex)[:160]}")
+                log(f"대사 고치기 {code} 후보 {n + 1} 탈락: {ex}")
+        if not cands:
+            raise RuntimeError(f"{code}: 기준을 넘는 소리를 세 번 다 만들지 못해 넣지 않았습니다(원래 그대로). " + " / ".join(fails[:3]))
+        # 통과한 후보 → 새 테이크(영상은 원본 그대로 복사, 소리만 바꿈)
+        progress(f"{code}: 후보 {len(cands)}개 올리는 중")
+        keep_dir = os.path.join(HOME, "takes_linefix")
+        os.makedirs(keep_dir, exist_ok=True)
+        sid = (ed.get("episode") or {}).get("series_id") or "series"
+        out_c = []
+        for j, cd in enumerate(cands, 1):
+            mp4 = os.path.join(keep_dir, f"{c['take_id'][:8]}_{uuid.uuid4().hex[:6]}.mp4")
+            ff("-i", src, "-i", cd["wav"], "-map", "0:v", "-map", "1:a", "-c:v", "copy", "-c:a", "aac", "-b:a", "256k", "-ar", "48000", "-ac", "2",
+               "-movflags", "+faststart", mp4)
+            new_id = rpc("agent_save_take", p_token=TOKEN, p={"cut_id": tk.get("cut_id"), "model": "line_fix", "resolution": tk.get("resolution"),
+                                                             "seconds": int(round(float(tk.get("seconds") or media_secs(mp4)))), "status": "completed", "usd": 0})
+            base = f"{sid}/E{int((ed.get('episode') or {}).get('number') or 0):02d}/linefix/{new_id}"
+            pub = {}
+            if os.path.getsize(mp4) < 48 * 1024 * 1024:
+                pub["preview"] = storage_upload(base + ".mp4", mp4, "video/mp4")
+            pf = (tk.get("files") or {}).get("poster")
+            if pf:
+                pub["poster"] = pf
+            rpc("agent_save_take", p_token=TOKEN, p={"id": new_id, "verdict": tk.get("verdict") or "pass", "score": tk.get("score"),
+                                                    "files": {**pub, PLATFORM: {"original": mp4}, "line_fix": {"from_take": c["take_id"], "old": old, "new": new,
+                                                                                                                "before": before, "after": after, "candidate": j, **{k: cd[k] for k in ("diff_ms", "semi", "gain", "stretch")}}}})
+            out_c.append({"take_id": new_id, **{k: cd[k] for k in ("diff_ms", "semi", "gain", "stretch", "heard")}})
+        # 편집 타임라인에 후보 목록 저장(그 사이 대표가 고친 것을 덮지 않게 방금 것을 다시 읽어서)
+        ed2 = rpc("agent_get_edit", p_token=TOKEN, p_project=p["project_id"]) or {}
+        tl2 = (ed2.get("project") or {}).get("timeline") or tl
+        fixes = [x for x in tl2.get("line_fixes") or [] if x.get("id") != p.get("fix_id")]
+        fixes.append({"id": p.get("fix_id") or ("lf" + uuid.uuid4().hex[:6]), "clip_id": c["id"], "cut_id": tk.get("cut_id"), "code": code,
+                      "old": old, "new": new, "before": before, "after": after, "start": S, "end": E, "from_take": c["take_id"],
+                      "cands": out_c, "status": "ready", "at": datetime.now().isoformat(timespec="seconds"),
+                      "fails": fails})
+        tl2["line_fixes"] = fixes[-20:]
+        rpc("agent_save_edit", p_token=TOKEN, p_project=p["project_id"], p_timeline=tl2)
+        notify(f"{code} 대사 고치기 후보 {len(out_c)}개", f"'{before}' → '{after}' · 편집 탭에서 들어 보고 고르세요", "info")
+        return (f"{code} '{before}' → '{after}' · 통과한 후보 {len(out_c)}개(단어 어긋남 " + ", ".join(f"{x['diff_ms']}ms" for x in out_c)
+                + f") · 편집 탭에서 골라 주세요" + (f" · 탈락 {len(fails)}개" if fails else ""))
+    except Exception as ex:
+        try:   # 편집 탭에 실패 이유를 남긴다(원래 소리는 그대로)
+            ed2 = rpc("agent_get_edit", p_token=TOKEN, p_project=p["project_id"]) or {}
+            tl2 = (ed2.get("project") or {}).get("timeline") or {}
+            for x in tl2.get("line_fixes") or []:
+                if x.get("id") == p.get("fix_id"):
+                    x.update({"status": "failed", "error": str(ex)[:400]})
+            rpc("agent_save_edit", p_token=TOKEN, p_project=p["project_id"], p_timeline=tl2)
+        except Exception as ex2:
+            log(f"대사 고치기 실패 기록 실패: {ex2}")
+        raise
+    finally:
+        if vid:
+            el_voice_delete(vid)
+        if stt_secs:
+            log_cost("audio", "elevenlabs", "speech-to-text", {"seconds": round(stt_secs, 1)}, episode_id=ep, outcome="success", note=f"대사 고치기 받아쓰기 {code}")
+        if tts_chars:
+            log_cost("audio", "elevenlabs", "eleven_multilingual_v2", {"characters": tts_chars}, episode_id=ep, outcome="success", note=f"대사 고치기 문장 읽기 {code}")
+        shutil.rmtree(work, ignore_errors=True)
+
+
 @task("intro_plan")
 def t_intro_plan(t):
     p = t.get("payload") or {}
@@ -10359,9 +10740,12 @@ def t_edit_command(t):
 영상 자체를 바꿔야 하는 요청(누가 나오는지, 인물 모습, 구도·카메라 무빙·포커스, 연기·동작, 배경 등)은 remake로 보낸다 —
 감독이 그 컷 프롬프트를 고쳐 다시 만들고, 새 영상이 나오면 편집실 타임라인의 그 컷이 자동으로 바뀐다(대표가 이미 이렇게 하라고 정함).
 remake의 instruction은 감독이 바로 프롬프트에 옮길 수 있게 구체적으로(대표가 한 말 그대로 + 앞뒤 컷과의 연결). 한 컷에 여러 요청이면 하나로 합친다.
+대사 발음·단어가 틀렸을 때(예: ‘계집’이라고 해야 하는데 ‘계심’이라고 함, 이름을 잘못 부름)는 remake가 아니라 linefix로 보낸다 —
+영상은 그대로 두고 그 말이 든 문장 소리만 그 인물 목소리로 다시 녹음해 입 모양 시각에 맞춰 바꿔 끼운다(후보를 대표가 들어 보고 고름).
+linefix의 old는 지금 들리는(틀린) 말, new는 맞는 말 — 대표가 말한 글자 그대로. 그 컷 자막에 old가 있으면 ops로 자막 글자도 new로 고친다.
 색보정·화면 효과처럼 둘 다 안 되는 것만 summary로 설명한다.
 {EDIT_OPS}
-답 형식: <json>{{"ops": [...], "remake": [{{"clip": "클립 id", "instruction": "감독에게 갈 대표 지시"}}], "summary": "무엇을 바꿨고 무엇을 다시 만들게 했는지 한두 줄(한국어)"}}</json>
+답 형식: <json>{{"ops": [...], "remake": [{{"clip": "클립 id", "instruction": "감독에게 갈 대표 지시"}}], "linefix": [{{"clip": "클립 id", "old": "틀린 말", "new": "맞는 말"}}], "summary": "무엇을 바꿨고 무엇을 다시 만들게 했는지 한두 줄(한국어)"}}</json>
 JSON 글자 안에서는 큰따옴표(")를 쓰지 않는다 — 대사나 인용은 ‘ ’ 또는 「 」로 쓴다."""
     user = f"[대표 지시]\n{p.get('text')}\n\n[클립 {len(table)}개, 전체 {total:.1f}초]\n{json.dumps(table, ensure_ascii=False)}\n\n[음악]\n{json.dumps(music, ensure_ascii=False)}\n\n[자막]\n{json.dumps(subs, ensure_ascii=False)}"
     if cov or vos or tl.get("cover_pool"):
@@ -10401,11 +10785,25 @@ JSON 글자 안에서는 큰따옴표(")를 쓰지 않는다 — 대사나 인�
             progress(f"{cur.get('code')}: 감독에게 다시 만들기 요청 — {ins[:120]}")
         except Exception as ex:
             log(f"말로 편집 → 다시 만들기 요청 실패 {cid}: {ex}")
-    if done or sent:
+    fixes = []
+    for r in (res.get("linefix") or [])[:6]:   # 12/22 대사 한 문장 다시 녹음
+        c = by_clip.get(r.get("clip")) if isinstance(r, dict) else None
+        o_, n_ = ((r.get("old") or "").strip(), (r.get("new") or "").strip()) if isinstance(r, dict) else ("", "")
+        if not c or not o_ or not n_:
+            continue
+        fid = "lf" + uuid.uuid4().hex[:6]
+        code = (takes.get(c.get("take_id")) or {}).get("code") or c["id"]
+        tl.setdefault("line_fixes", []).append({"id": fid, "clip_id": c["id"], "code": code, "old": o_, "new": n_, "status": "making",
+                                                "from_take": c.get("take_id"), "at": datetime.now().isoformat(timespec="seconds")})
+        rpc("agent_add_task", p_token=TOKEN, p={"kind": "line_fix", "episode_id": (ed.get("episode") or {}).get("id"),
+                                               "payload": {"project_id": p["project_id"], "clip_id": c["id"], "old": o_, "new": n_, "fix_id": fid}})
+        fixes.append(f"{code} ‘{o_}’→‘{n_}’")
+    if done or sent or fixes:
         rpc("agent_save_edit", p_token=TOKEN, p_project=p["project_id"], p_timeline=tl)
     if sent:
         notify(f"편집실: {len(sent)}컷 다시 만들기 준비", f"{', '.join(sent)} — 감독이 대표 지시를 반영해 프롬프트를 고치는 중입니다. 편집실에서 '다시 만들기 승인'을 누르면 영상을 만들고, 새 영상이 나오면 타임라인에서 자동으로 바뀝니다", "info")
-    return (res.get("summary") or "") + f" (편집 명령 {len(done)}개 적용" + (f" · 다시 만들기 {len(sent)}컷: {', '.join(sent)}" if sent else "") + ")"
+    return (res.get("summary") or "") + f" (편집 명령 {len(done)}개 적용" + (f" · 다시 만들기 {len(sent)}컷: {', '.join(sent)}" if sent else "") \
+        + (f" · 대사 다시 녹음 {len(fixes)}건: {', '.join(fixes)} — 후보가 나오면 편집 탭에서 들어 보고 고르세요(2~4분)" if fixes else "") + ")"
 
 
 def run_task(tk):
@@ -10476,7 +10874,7 @@ def fail_hint(e):
 
 
 QUIET_FAIL = {"coord_review", "bible_prompt", "photo_describe", "bible_place", "photo_design", "prep_cut"}
-TASK_NAME = {"auto_run": "자동 실행", "gpt_cast": "GPT 인물 자동생성", "balance_check": "잔액 조회", "cut_review": "컷 감수(감정·영상)", "coord_review": "코디네이터 감수", "upscale": "1080p 업그레이드", "bgm": "배경음악 만들기", "bgm_plan": "감독 배경음악 설계", "bgm_make": "배경음악 큐 만들기", "intro_plan": "소개자막 자리 잡기", "sub_sync": "자막 말에 맞추기", "bible_suggest": "작가실 추천(스타일·음악)", "api_check": "실제 연결 점검", "bible_prompt": "코디네이터: 영어 프롬프트", "bible_extract": "대본에서 필요 항목 찾기", "photo_describe": "사진 보고 묘사 쓰기", "bible_place": "넣을 화·씬 추천", "photo_design": "사진 디자인", "photo_set": "얼굴 학습·기준 사진", "prep_cut": "컷 준비(사진·목소리)", "narration": "내레이션 만들기", "song_analyze": "노래 가사 시각 받아 적기", "assemble": "편집본 조립", "edit_command": "말로 편집", "voice_cast": "시리즈 목소리 설계", "voice_design": "목소리 후보 만들기", "voice_save": "목소리 저장", "writers_room": "작가실 정리", "director": "감독 컷 설계", "generate": "영상 생성", "store": "윈도우 보관", "video_review": "영상 감수"}
+TASK_NAME = {"auto_run": "자동 실행", "gpt_cast": "GPT 인물 자동생성", "balance_check": "잔액 조회", "cut_review": "컷 감수(감정·영상)", "coord_review": "코디네이터 감수", "upscale": "1080p 업그레이드", "bgm": "배경음악 만들기", "bgm_plan": "감독 배경음악 설계", "bgm_make": "배경음악 큐 만들기", "intro_plan": "소개자막 자리 잡기", "sub_sync": "자막 말에 맞추기", "line_fix": "대사 한 문장 다시 녹음", "bible_suggest": "작가실 추천(스타일·음악)", "api_check": "실제 연결 점검", "bible_prompt": "코디네이터: 영어 프롬프트", "bible_extract": "대본에서 필요 항목 찾기", "photo_describe": "사진 보고 묘사 쓰기", "bible_place": "넣을 화·씬 추천", "photo_design": "사진 디자인", "photo_set": "얼굴 학습·기준 사진", "prep_cut": "컷 준비(사진·목소리)", "narration": "내레이션 만들기", "song_analyze": "노래 가사 시각 받아 적기", "assemble": "편집본 조립", "edit_command": "말로 편집", "voice_cast": "시리즈 목소리 설계", "voice_design": "목소리 후보 만들기", "voice_save": "목소리 저장", "writers_room": "작가실 정리", "director": "감독 컷 설계", "generate": "영상 생성", "store": "윈도우 보관", "video_review": "영상 감수"}
 
 
 # ------------------------------------------------------------------ 본체
