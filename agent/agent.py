@@ -10,7 +10,7 @@ Supabase(중앙 기록 창고)만 바라보고 일합니다.
   새 버전이 시작에 계속 실패하면 이전 버전으로 되돌립니다.
 표준 라이브러리만 씁니다. 설정은 같은 폴더의 config.json(설치할 때 자동 생성)에 있습니다.
 """
-VERSION = "1.68.21"
+VERSION = "1.68.22"
 
 import base64
 import glob
@@ -9666,27 +9666,48 @@ def lf_rms(samples):
     return (sum(x * x for x in v) / len(v)) ** 0.5 if v else 0.0
 
 
-def lf_sentence(words, old):
-    """받아쓴 단어들에서 old가 든 자리 → (문장 첫 단어, 끝 단어, old가 걸친 단어들). 못 찾으면 None."""
+def lf_jamo(t):
+    """한글을 자모로 풀어 비교(계심↔계집처럼 받침 하나 다른 말을 찾으려고)."""
+    CHO = "ㄱㄲㄴㄷㄸㄹㅁㅂㅃㅅㅆㅇㅈㅉㅊㅋㅌㅍㅎ"
+    JUNG = "ㅏㅐㅑㅒㅓㅔㅕㅖㅗㅘㅙㅚㅛㅜㅝㅞㅟㅠㅡㅢㅣ"
+    JONG = " ㄱㄲㄳㄴㄵㄶㄷㄹㄺㄻㄼㄽㄾㄿㅀㅁㅂㅄㅅㅆㅇㅈㅊㅋㅌㅍㅎ"
+    out = ""
+    for ch in t:
+        o = ord(ch) - 0xAC00
+        if 0 <= o < 11172:
+            out += CHO[o // 588] + JUNG[(o % 588) // 28] + JONG[o % 28].strip()
+        else:
+            out += ch
+    return out
+
+
+def lf_best(chars, target):
+    """chars(글자 목록)에서 target과 가장 비슷한 같은 길이 구간 → (시작, 비율). 정확히 있으면 1.0."""
     import difflib
+    n, tj = len(target), lf_jamo(target)
+    best, bk = 0.0, -1
+    for k in range(0, max(0, len(chars) - n) + 1):
+        w = "".join(chars[k:k + n])
+        r = 1.0 if w == target else difflib.SequenceMatcher(None, lf_jamo(w), tj).ratio()
+        if r > best + 1e-9:
+            best, bk = r, k
+    return bk, best
+
+
+def lf_sentence(words, old):
+    """받아쓴 단어들에서 old가 든 자리 → (문장 첫 단어, 끝 단어, old가 걸친 단어들). 못 찾으면 None.
+    받아쓰기가 조금 다르게 들었으면(계심↔계집) 자모가 가장 비슷한 자리(55% 이상)."""
     target = lf_norm(old)
     if not target or not words:
         return None
-    flat, owner = "", []
+    flat, owner = [], []
     for i, w in enumerate(words):
-        t = lf_norm(w["w"])
-        flat += t
-        owner += [i] * len(t)
-    k = flat.find(target)
-    if k < 0:   # 받아쓰기가 조금 다르게 들었을 때: 가장 비슷한 자리(70% 이상)
-        best, bk = 0.0, -1
-        for j in range(0, max(1, len(flat) - len(target) + 1)):
-            r = difflib.SequenceMatcher(None, flat[j:j + len(target)], target).ratio()
-            if r > best:
-                best, bk = r, j
-        if best < 0.5:
-            return None
-        k = bk
+        for ch in lf_norm(w["w"]):
+            flat.append(ch)
+            owner.append(i)
+    k, r = lf_best(flat, target)
+    if k < 0 or r < 0.55:
+        return None
     hit = sorted(set(owner[k:k + len(target)]))
     a, b = hit[0], hit[-1]
     end_p = re.compile(r"[.?!…~]$")
@@ -9698,16 +9719,27 @@ def lf_sentence(words, old):
 
 
 def lf_replace(text, old, new):
-    """text 안의 old(또는 받아쓰기가 비슷하게 들은 말)를 new로. 띄어쓰기·조사는 그대로 둔다."""
-    import difflib
+    """문장 text 안의 old(또는 받아쓰기가 비슷하게 들은 말)를 new로. 띄어쓰기·조사·다른 글자는 그대로."""
     if old in text:
         return text.replace(old, new, 1)
-    best, bk = 0.0, -1
-    for j in range(0, max(1, len(text) - len(old) + 1)):
-        r = difflib.SequenceMatcher(None, text[j:j + len(old)], old).ratio()
-        if r > best:
-            best, bk = r, j
-    return text[:bk] + new + text[bk + len(old):] if best >= 0.5 else new
+    pos = [i for i, ch in enumerate(text) if lf_norm(ch)]
+    chars = [text[i] for i in pos]
+    k, r = lf_best(chars, lf_norm(old))
+    if k < 0 or r < 0.55:
+        raise RuntimeError(f"문장에서 '{old}' 자리를 찾지 못했습니다: {text}")
+    a_, b_ = pos[k], pos[k + len(lf_norm(old)) - 1]
+    return text[:a_] + new + text[b_ + 1:]
+
+
+def lf_same(heard, want):
+    """들린 문장이 고친 문장과 같은가: 글자(음절) 수가 정확히 같고(입 모양 박자) 글자가 85% 이상 같아야 한다.
+    예: '계집집이기에'처럼 한 글자라도 붙으면 탈락. → (통과, 이유)"""
+    import difflib
+    h, w = lf_norm(heard), lf_norm(want)
+    if len(h) != len(w):
+        return False, f"글자 수가 다름({len(h)}자 · 고친 문장 {len(w)}자)"
+    r = difflib.SequenceMatcher(None, h, w).ratio()
+    return (r >= 0.85), f"글자 {round(r * 100)}% 같음"
 
 
 def el_multipart(fields, files):
@@ -9847,11 +9879,10 @@ def t_line_fix(t):
         a, b, hit = found
         ow = words[a:b + 1]
         before = " ".join(w["w"] for w in ow)
-        # 고친 문장: old가 걸친 단어 묶음에서 old(또는 받아쓴 비슷한 말)를 new로
-        hit_txt = " ".join(words[i]["w"] for i in hit)
-        rep_txt = lf_replace(hit_txt, old, new)
-        after = " ".join(w["w"] for w in words[a:hit[0]]) + (" " if hit[0] > a else "") + rep_txt + (" " if hit[-1] < b else "") + " ".join(w["w"] for w in words[hit[-1] + 1:b + 1])
-        after = re.sub(r"\s+", " ", after).strip()
+        # 고친 문장: 그 문장에서 old(또는 받아쓰기가 비슷하게 들은 말) 자리만 new로 — 나머지 글자·띄어쓰기는 그대로
+        after = re.sub(r"\s+", " ", lf_replace(before, old, new)).strip()
+        if lf_norm(after) == lf_norm(before):
+            log(f"대사 고치기 {code}: 받아쓰기는 이미 '{new}'로 들음 — 대표가 들은 대로 다시 또렷하게 읽힘")
         S, E = ow[0]["s"], ow[-1]["e"]
         log(f"대사 고치기 {code}: '{before}' → '{after}' ({S:.2f}~{E:.2f}초)")
         # 원래 문장의 높이·크기
@@ -9881,6 +9912,9 @@ def t_line_fix(t):
                     raise RuntimeError(f"단어 수가 다름(원래 {len(ow)} · 새 {len(nw)}: {' '.join(w['w'] for w in nw)})")
                 if lf_norm(new) not in lf_norm(" ".join(w["w"] for w in nw)):
                     raise RuntimeError(f"새 소리에서 '{new}'가 들리지 않음: {' '.join(w['w'] for w in nw)}")
+                ok_, why = lf_same(" ".join(w["w"] for w in nw), after)
+                if not ok_:
+                    raise RuntimeError(f"읽은 문장이 고친 문장과 다름({why}): {' '.join(w['w'] for w in nw)}")
                 nwav48 = os.path.join(work, f"{tag}_48.wav")
                 ff("-i", mp3, "-ac", "1", "-ar", "48000", "-c:a", "pcm_s16le", nwav48)
                 progress(f"{code}: 단어마다 원래 입 모양 시각에 맞추는 중 ({n + 1}/{LF_TRIES})")
@@ -9927,6 +9961,9 @@ def t_line_fix(t):
                     raise RuntimeError(f"바꾼 소리에 아직 '{old}'가 들림: {heard}")
                 if len(cw) != len(ow):
                     raise RuntimeError(f"검사 받아쓰기 단어 수가 다름: {heard}")
+                ok_, why = lf_same(heard, after)
+                if not ok_:   # 글자가 더 붙거나 빠졌으면(예: 계집집) 탈락
+                    raise RuntimeError(f"들리는 문장이 고친 문장과 다름({why}): {heard}")
                 diff = max(abs(x["s"] - y["s"]) for x, y in zip(cw, ow))
                 frame = 1.0 / fps
                 if diff > frame + 0.005:
