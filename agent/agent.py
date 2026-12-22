@@ -10,7 +10,7 @@ Supabase(중앙 기록 창고)만 바라보고 일합니다.
   새 버전이 시작에 계속 실패하면 이전 버전으로 되돌립니다.
 표준 라이브러리만 씁니다. 설정은 같은 폴더의 config.json(설치할 때 자동 생성)에 있습니다.
 """
-VERSION = "1.68.6"
+VERSION = "1.68.7"
 
 import base64
 import glob
@@ -7563,8 +7563,9 @@ def ms_director(t, ctx):
         progress(f"{epno}화 S#{no} 생성 리스트·샷 리스트 설계 중")
         gens = []
         for attempt in range(2):
-            text, _ = claude(dmodel, system, user + ("\n\n[중요] 지난 답 형식이 깨졌다. <json>{\"generations\": [...]}</json> 하나만." if attempt else ""),
-                             max_tokens=16000, stage="director", episode_id=ep, scene_no=no, note=f"{epno}화 S#{no} 생성 리스트·샷 리스트")
+            # 16000토큰이면 대사·샷이 많은 씬(《조선에 떨어진 화장품 재벌》 1화 S#2)에서 답이 잘려 형식이 깨졌다(12/22) → 넉넉히, 다시 시도 땐 더 크게
+            text, _ = claude(dmodel, system, user + ("\n\n[중요] 지난 답 형식이 깨졌다. <json>{\"generations\": [...]}</json> 하나만. 설명 문장 없이 JSON만." if attempt else ""),
+                             max_tokens=(32000, 64000)[attempt], stage="director", episode_id=ep, scene_no=no, note=f"{epno}화 S#{no} 생성 리스트·샷 리스트")
             d = safe_json(text)
             gens = [g for g in (d.get("generations") or []) if isinstance(g, dict) and g.get("shots")]
             if gens:
