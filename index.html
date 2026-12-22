@@ -755,7 +755,7 @@ Supabase(중앙 기록 창고)만 바라보고 일합니다.
   새 버전이 시작에 계속 실패하면 이전 버전으로 되돌립니다.
 표준 라이브러리만 씁니다. 설정은 같은 폴더의 config.json(설치할 때 자동 생성)에 있습니다.
 """
-VERSION = "1.68.8"
+VERSION = "1.68.9"
 
 import base64
 import glob
@@ -9985,6 +9985,167 @@ def write_intros_ass(items, path, W, H):
                 f.write(f"Dialogue: 0,{a},{b},Person,,0,0,0,,{{\\fad(300,300)}}{top}{esc_(x['name'])}\n")
 
 
+# ── 자막 말에 맞추기(대표 요청 12/22): 영상 소리를 받아써서 단어 시각에 자막을 맞추고, 넷플릭스처럼 한 줄씩 나눈다 ──
+SUB_PUNCT = ".,?!…~·;:'\"“”‘’()[]「」『』-—"
+
+
+def sub_chunks(text, maxc):
+    """대사를 한 줄 분량으로 나눈다: 문장부호 뒤 → 띄어쓰기 순으로 자연스러운 곳에서. 낱말 하나가 너무 길면 그대로 둔다."""
+    text = re.sub(r"\s+", " ", str(text or "")).strip()
+    if len(text) <= maxc:
+        return [text] if text else []
+    out, cur = [], ""
+    for tok in re.findall(r"\S+\s*", text):
+        if cur and len((cur + tok).strip()) > maxc:
+            out.append(cur.strip())
+            cur = ""
+        cur += tok
+        if re.search(r"[.?!…]\s*$", tok) and len(cur.strip()) >= maxc * 0.45:   # 문장 끝이면 줄이 덜 차도 끊는다
+            out.append(cur.strip())
+            cur = ""
+    if cur.strip():
+        out.append(cur.strip())
+    # 마지막 조각이 너무 짧으면(2자 이하) 앞에 붙인다(앞이 한 줄을 크게 넘지 않을 때)
+    if len(out) > 1 and len(out[-1]) <= 2 and len(out[-2]) + len(out[-1]) + 1 <= maxc + 3:
+        out[-2] = out[-2] + " " + out.pop()
+    return out
+
+
+def sub_norm(ch):
+    return ch if (ch.isalnum() and ch not in SUB_PUNCT) else ""
+
+
+def sub_align(lines, words, dur, maxc):
+    """대사 줄(글자)과 받아쓴 단어(시각)를 글자 단위로 맞춰, 한 줄 조각마다 [시작, 끝]을 돌려준다."""
+    import difflib
+    heard, htime = [], []
+    for w in words:
+        cs = [c for c in str(w.get("w") or "") if sub_norm(c)]
+        if not cs:
+            continue
+        s0, e0 = float(w.get("s") or 0), float(w.get("e") or 0)
+        step = max(0.0, e0 - s0) / len(cs)
+        for i, c in enumerate(cs):
+            heard.append(c.lower())
+            htime.append((s0 + i * step, s0 + (i + 1) * step))
+    chunks, script, owner = [], [], []
+    for li, ln in enumerate(lines):
+        for piece in sub_chunks(ln["text"], maxc):
+            ci = len(chunks)
+            chunks.append({"line": li, "text": piece, "s": None, "e": None, "n": 0})
+            for c in piece:
+                if sub_norm(c):
+                    script.append(c.lower())
+                    owner.append(ci)
+    if not chunks:
+        return [], 0.0
+    hit = {}
+    if heard and script:
+        sm = difflib.SequenceMatcher(None, script, heard, autojunk=False)
+        for a, b, n in sm.get_matching_blocks():
+            for k in range(n):
+                hit[a + k] = b + k
+    for si, ci in enumerate(owner):
+        chunks[ci]["n"] += 1
+        if si in hit:
+            st_, en_ = htime[hit[si]]
+            c = chunks[ci]
+            c["s"] = st_ if c["s"] is None else min(c["s"], st_)
+            c["e"] = en_ if c["e"] is None else max(c["e"], en_)
+    ratio = len(hit) / max(1, len(script))
+    # 못 맞춘 조각: 앞뒤 맞춘 조각 사이를 글자 수 비율로 나눈다(둘 다 없으면 원래 줄 시간 안에서)
+    i = 0
+    while i < len(chunks):
+        if chunks[i]["s"] is not None:
+            i += 1
+            continue
+        j = i
+        while j < len(chunks) and chunks[j]["s"] is None:
+            j += 1
+        left = chunks[i - 1]["e"] if i > 0 else None
+        right = chunks[j]["s"] if j < len(chunks) else None
+        if left is None:
+            left = float(lines[chunks[i]["line"]].get("rs") or 0)
+        if right is None:
+            right = max(left + 0.8 * (j - i), float(lines[chunks[j - 1]["line"]].get("re") or dur))
+        span = max(0.1, right - left)
+        tot = sum(max(1, len(chunks[k]["text"])) for k in range(i, j))
+        t0 = left
+        for k in range(i, j):
+            ln_ = span * max(1, len(chunks[k]["text"])) / tot
+            chunks[k]["s"], chunks[k]["e"] = t0, t0 + ln_
+            t0 += ln_
+        i = j
+    # 읽을 시간: 최소 0.8초, 말이 끝나도 0.2초 더(다음 자막 직전까지), 겹치지 않게
+    for k, c in enumerate(chunks):
+        nxt = chunks[k + 1]["s"] if k + 1 < len(chunks) else dur
+        c["s"] = max(0.0, min(c["s"], dur - 0.3))
+        c["e"] = min(max(c["e"] + 0.2, c["s"] + 0.8), nxt - 0.04 if nxt > c["s"] + 0.3 else c["e"] + 0.2, dur)
+        if c["e"] <= c["s"] + 0.2:
+            c["e"] = min(dur, c["s"] + 0.5)
+    return chunks, ratio
+
+
+@task("sub_sync")
+def t_sub_sync(t):
+    p = t.get("payload") or {}
+    ed = rpc("agent_get_edit", p_token=TOKEN, p_project=p["project_id"]) or {}
+    proj = ed.get("project") or {}
+    tl = proj.get("timeline") or {}
+    takes = ed.get("takes") or {}
+    clips, total, _ = tl_layout({**tl, "clips": [c for c in tl.get("clips") or [] if c.get("take_id") in takes]})
+    subs = tl.get("subs") or []
+    by_clip = {}
+    for s in subs:
+        if s.get("clip_id") and (s.get("text") or "").strip():
+            by_clip.setdefault(s["clip_id"], []).append(s)
+    todo = [c for c in clips if by_clip.get(c["id"])]
+    if not todo:
+        raise RuntimeError("맞출 자막이 없습니다 — 컷에 붙은 자막이 있어야 합니다('자막 대사로 다시 만들기'로 먼저 만들어 주세요)")
+    ep = (ed.get("episode") or {}).get("id") or t.get("episode_id")
+    ctx = rpc("agent_context", p_token=TOKEN, p_episode=ep) or {}
+    work = os.path.join(HOME, "work", f"subsync_{t['id']}")
+    os.makedirs(work, exist_ok=True)
+    new, n_lines, rates, secs, failed = [], 0, [], 0.0, []
+    try:
+        W, H = None, None
+        for i, c in enumerate(todo):
+            tk = takes[c["take_id"]]
+            progress(f"자막 맞추기 {i + 1}/{len(todo)}: {tk.get('code') or '컷'} 소리 받아쓰는 중")
+            lines = sorted(by_clip[c["id"]], key=lambda x: float(x.get("rs") or 0))
+            n_lines += len(lines)
+            try:
+                src = retime_src(take_source(c["take_id"], tk), c.get("speed"), work)
+                if W is None:
+                    W, H = video_size(src)
+                maxc = 20 if W >= H else 12   # 가로 영상 20자 · 세로 영상 12자 안팎이면 한 줄에 들어간다
+                wav = os.path.join(work, f"{i}.wav")
+                ff("-ss", f"{float(c['in']):.3f}", "-t", f"{float(c['out']) - float(c['in']):.3f}", "-i", src, "-vn", "-ac", "1", "-ar", "16000", "-c:a", "pcm_s16le", wav)
+                _, words = stt_words(wav, setting(ctx, "generation", "stt_model", "scribe_v1"))
+                secs += c["dur"]
+                chunks, ratio = sub_align(lines, words, c["dur"], maxc)
+                rates.append(ratio)
+            except Exception as ex:   # 소리를 못 받으면 원래 줄 시간 안에서 글자 수 비율로만 나눈다
+                log(f"자막 맞추기: {tk.get('code')} 받아쓰기 실패 → 글자 수로만 나눔: {ex}")
+                failed.append(tk.get("code") or "?")
+                maxc = 20 if (W or 1) >= (H or 0) else 12
+                chunks, _ = sub_align(lines, [], c["dur"], maxc)
+            for ch in chunks:
+                base = lines[ch["line"]]
+                new.append({"id": "s" + uuid.uuid4().hex[:7], "clip_id": c["id"], "rs": round(ch["s"], 3), "re": round(ch["e"], 3),
+                            "text": ch["text"], "synced": True, "from": base.get("id")})
+    finally:
+        shutil.rmtree(work, ignore_errors=True)
+    if secs:
+        log_cost("audio", "elevenlabs", "speech-to-text", {"seconds": round(secs, 1)}, episode_id=ep, outcome="success", note="자막 말에 맞추기 받아쓰기")
+    synced_ids = {c["id"] for c in todo}
+    tl["subs_before_sync"] = subs   # 되돌리기용
+    tl["subs"] = [s for s in subs if s.get("clip_id") not in synced_ids] + new
+    rpc("agent_save_edit", p_token=TOKEN, p_project=p["project_id"], p_timeline=tl)
+    avg = round(100 * sum(rates) / len(rates)) if rates else 0
+    return (f"자막 {n_lines}줄 → 한 줄 자막 {len(new)}개로 말에 맞춤(컷 {len(todo)}개 · 받아쓰기와 대사 일치 {avg}%)"
+            + (f" · 소리를 못 받은 컷 {len(failed)}개({', '.join(failed[:4])})는 글자 수로 나눔" if failed else ""))
+
 @task("intro_plan")
 def t_intro_plan(t):
     p = t.get("payload") or {}
@@ -10832,7 +10993,7 @@ def fail_hint(e):
 
 
 QUIET_FAIL = {"coord_review", "bible_prompt", "photo_describe", "bible_place", "photo_design", "prep_cut"}
-TASK_NAME = {"auto_run": "자동 실행", "gpt_cast": "GPT 인물 자동생성", "balance_check": "잔액 조회", "cut_review": "컷 감수(감정·영상)", "coord_review": "코디네이터 감수", "upscale": "1080p 업그레이드", "bgm": "배경음악 만들기", "bgm_plan": "감독 배경음악 설계", "bgm_make": "배경음악 큐 만들기", "intro_plan": "소개자막 자리 잡기", "bible_suggest": "작가실 추천(스타일·음악)", "api_check": "실제 연결 점검", "bible_prompt": "코디네이터: 영어 프롬프트", "bible_extract": "대본에서 필요 항목 찾기", "photo_describe": "사진 보고 묘사 쓰기", "bible_place": "넣을 화·씬 추천", "photo_design": "사진 디자인", "photo_set": "얼굴 학습·기준 사진", "prep_cut": "컷 준비(사진·목소리)", "narration": "내레이션 만들기", "song_analyze": "노래 가사 시각 받아 적기", "assemble": "편집본 조립", "edit_command": "말로 편집", "voice_cast": "시리즈 목소리 설계", "voice_design": "목소리 후보 만들기", "voice_save": "목소리 저장", "writers_room": "작가실 정리", "director": "감독 컷 설계", "generate": "영상 생성", "store": "윈도우 보관", "video_review": "영상 감수"}
+TASK_NAME = {"auto_run": "자동 실행", "gpt_cast": "GPT 인물 자동생성", "balance_check": "잔액 조회", "cut_review": "컷 감수(감정·영상)", "coord_review": "코디네이터 감수", "upscale": "1080p 업그레이드", "bgm": "배경음악 만들기", "bgm_plan": "감독 배경음악 설계", "bgm_make": "배경음악 큐 만들기", "intro_plan": "소개자막 자리 잡기", "sub_sync": "자막 말에 맞추기", "bible_suggest": "작가실 추천(스타일·음악)", "api_check": "실제 연결 점검", "bible_prompt": "코디네이터: 영어 프롬프트", "bible_extract": "대본에서 필요 항목 찾기", "photo_describe": "사진 보고 묘사 쓰기", "bible_place": "넣을 화·씬 추천", "photo_design": "사진 디자인", "photo_set": "얼굴 학습·기준 사진", "prep_cut": "컷 준비(사진·목소리)", "narration": "내레이션 만들기", "song_analyze": "노래 가사 시각 받아 적기", "assemble": "편집본 조립", "edit_command": "말로 편집", "voice_cast": "시리즈 목소리 설계", "voice_design": "목소리 후보 만들기", "voice_save": "목소리 저장", "writers_room": "작가실 정리", "director": "감독 컷 설계", "generate": "영상 생성", "store": "윈도우 보관", "video_review": "영상 감수"}
 
 
 # ------------------------------------------------------------------ 본체
@@ -11543,7 +11704,7 @@ async function updateRemakeDot(rows) {
 // 지금 하는 일(대표 지시 12/10): 모든 탭 맨 위에 고른 시리즈에서 돌아가는 일·기다리는 일·방금 끝난 일. 15초마다 새로 고침.
 // ------------------------------------------------------------------
 const WB_TAB = { writers_room: 'scripts', script_review: 'production', director: 'production', generate: 'production', store: 'production', video_review: 'production',
-  prep_cut: 'production', cut_review: 'production', assemble: 'edit', edit_command: 'edit', bgm: 'edit', bgm_plan: 'edit', bgm_make: 'edit', intro_plan: 'edit', upscale: 'edit', narration: 'edit',
+  prep_cut: 'production', cut_review: 'production', assemble: 'edit', edit_command: 'edit', bgm: 'edit', bgm_plan: 'edit', bgm_make: 'edit', intro_plan: 'edit', sub_sync: 'edit', upscale: 'edit', narration: 'edit',
   bible_extract: 'bible', bible_prompt: 'bible', bible_suggest: 'bible', bible_place: 'bible', gpt_cast: 'bible', photo_design: 'bible', photo_set: 'bible',
   photo_describe: 'bible', coord_review: 'bible', voice_cast: 'bible', voice_design: 'bible', voice_save: 'bible' };
 const WB_SKIP = ['auto_run', 'ping', 'balance_check', 'api_check'];
@@ -12317,6 +12478,7 @@ async function viewGuide(main) {
         <li><b>🕒 시점·장소</b>: 시간이 바뀌는 곳 위 가운데에. 예: 3년 전 · 현재 · 같은 시각, 태강그룹 회장실.</li></ul>
         자리가 달라서 대사 자막과 겹치지 않습니다(세로 화면은 더 위로).
         <ul><li><b>🏷 감독 소개자막</b>: 감독이 대본을 읽고 자리를 잡습니다. 대표가 직접 넣거나 고친 것은 남깁니다.</li>
+        <li><b>🎯 자막 말에 맞추기</b>: 영상 소리를 받아써서(ElevenLabs) 대사 자막이 말이 시작될 때 뜨고 끝날 때 사라지게 맞춥니다. 긴 대사는 넷플릭스처럼 한 줄(가로 영상 약 20자 · 세로 영상 약 12자)씩 나눠 말 속도대로 차례로 보여 줍니다. 글자는 그대로, 시간만 바뀝니다. '↶ 맞추기 전으로'로 되돌릴 수 있습니다.</li>
         <li><b>+ 소개자막</b>: 재생 위치에 직접 넣습니다.</li>
         <li>막대를 누르면 오른쪽에서 글자·시작·보이는 시간을 고치고, 끌면 위치·길이가 바뀝니다. 컷에 붙어 있어 컷을 옮기면 함께 움직입니다.</li>
         <li>직함 문구는 <b>바이블 인물 카드의 '소개자막' 칸</b>에 적으면 그대로 씁니다. 비우면 감독이 대본에서 찾고, 근거가 없으면 이름만 넣습니다.</li>
@@ -15913,7 +16075,7 @@ const CUT_STATUS = {
   designed: ['설계됨 · 승인 대기', 'accent'], approved: ['승인 · 생성 대기', 'warn'], generating: ['생성 중', 'warn'],
   reviewing: ['감수 중', 'warn'], passed: ['통과', 'good'], failed: ['불합격·실패', 'bad'], hold: ['보류', ''], cancelled: ['취소', ''],
 };
-const TASK_LABEL = { intro_plan: '감독 소개자막', bgm_plan: '감독 배경음악 설계', bgm_make: '배경음악 큐 만들기', gpt_cast: 'GPT 인물 자동생성', balance_check: '잔액 조회', cut_review: '컷 감수(감정·영상)', coord_review: '코디네이터 감수', bible_prompt: '코디네이터: 영어 프롬프트', bible_suggest: '작가실 추천(스타일·음악)', api_check: '실제 연결 점검', upscale: '1080p 업그레이드', bible_extract: '대본에서 필요 항목 찾기', photo_describe: '코디네이터: 사진 보고 묘사·프롬프트', bible_place: '넣을 화·씬 추천',photo_design: '사진 디자인', photo_set: '얼굴 학습', prep_cut: '사진·목소리 준비', assemble: '편집본 조립', edit_command: '말로 편집', voice_cast: '시리즈 목소리 설계', voice_design: '목소리 후보', voice_save: '목소리 저장', writers_room: '작가실 다듬기', director: '감독 컷 설계', generate: '영상 생성', store: '집 PC 보관', video_review: '영상 감수', bgm: '배경음악' };
+const TASK_LABEL = { intro_plan: '감독 소개자막', sub_sync: '자막 말에 맞추기', bgm_plan: '감독 배경음악 설계', bgm_make: '배경음악 큐 만들기', gpt_cast: 'GPT 인물 자동생성', balance_check: '잔액 조회', cut_review: '컷 감수(감정·영상)', coord_review: '코디네이터 감수', bible_prompt: '코디네이터: 영어 프롬프트', bible_suggest: '작가실 추천(스타일·음악)', api_check: '실제 연결 점검', upscale: '1080p 업그레이드', bible_extract: '대본에서 필요 항목 찾기', photo_describe: '코디네이터: 사진 보고 묘사·프롬프트', bible_place: '넣을 화·씬 추천',photo_design: '사진 디자인', photo_set: '얼굴 학습', prep_cut: '사진·목소리 준비', assemble: '편집본 조립', edit_command: '말로 편집', voice_cast: '시리즈 목소리 설계', voice_design: '목소리 후보', voice_save: '목소리 저장', writers_room: '작가실 다듬기', director: '감독 컷 설계', generate: '영상 생성', store: '집 PC 보관', video_review: '영상 감수', bgm: '배경음악' };
 const PROD_STEPS = [['원고', '대본 탭에서 넣기'], ['작가실', '감정선 다듬은 대본'], ['컷 설계', '컷 나누기·대사 미리 듣기·장면 사진'], ['생성 승인', '대표가 컷별로'], ['영상·감수', 'Seedance + 영상감수'], ['씬 보관', '집 PC · OneDrive']];
 const usdKrw = (usd, rate) => usd == null ? '-' : won(usd * (rate || 1340));
 
@@ -18528,6 +18690,8 @@ function edRender() {
       <button class="btn small primary" id="eCue" title="감독이 대본을 보고 씬마다 어울리고 앞뒤가 이어지며 고조되는 배경음악을 설계·제작해 두었다가, 씬 위치에 맞춰 음악 줄에 넣습니다">🎼 감독 음악</button>
       <button class="btn small" id="eTone" title="바이블의 배경음악 항목 중 이 화에 맞는 톤을 보여 주고 Suno용 프롬프트를 복사합니다">🎵 이 화 음악 톤</button>
       <button class="btn small" id="eReSub">자막 대사로 다시 만들기</button>
+      <button class="btn small primary" id="eSubSync" title="영상 소리를 받아써서 자막이 말이 시작될 때 뜨고 끝날 때 사라지게 맞추고, 긴 대사는 넷플릭스처럼 한 줄씩 나눕니다. 자막 글자는 그대로 두고 시간만 맞춥니다(되돌리기 가능)">🎯 자막 말에 맞추기</button>
+      <button class="btn small" id="eSubUndo" title="'자막 말에 맞추기' 전 자막으로 되돌립니다" ${ED?.tl?.subs_before_sync ? '' : 'hidden'}>↶ 맞추기 전으로</button>
       <button class="btn small" id="eFlow" title="영상감수자·감정감수자가 타임라인을 이어 보며 대본과 맞춰 보고, 구도·컷 연결·감정 흐름이 어색한 곳과 감독에게 보낼 보완 요청·다시 쓴 프롬프트를 정리합니다">🔍 흐름 감수</button>
       <button class="btn small" id="eRebuild" title="이 화·다른 화·모든 화의 만들어진 영상을 타임라인 뒤에 붙이거나 새로 바꿉니다">영상 가져오기</button>
       <span class="sep"></span>
@@ -19072,6 +19236,31 @@ function edBind() {
     };
     setTimeout(poll, 5000);
   });
+  $('#eSubSync').onclick = guard(async () => {
+    if (!ED.L.clips.length) return toast('타임라인에 컷이 있어야 합니다');
+    if (!(ED.tl.subs || []).some(s => s.clip_id && (s.text || '').trim())) return toast("맞출 자막이 없습니다 — '자막 대사로 다시 만들기'로 먼저 만들어 주세요");
+    if (ED.subTask) return toast('자막을 말에 맞추는 중입니다');
+    const secs = Math.round(ED.L.clips.reduce((a, x) => a + (x.dur || 0), 0));
+    if (!confirm(`영상 소리(${Math.floor(secs / 60)}분 ${secs % 60}초)를 받아써서 자막 시간을 말에 맞추고, 긴 대사는 한 줄씩 나눕니다.\n자막 글자는 그대로이고, 끝난 뒤 '맞추기 전으로'로 되돌릴 수 있습니다.`)) return;
+    ED.dirty = true; await edSave();
+    if (!ED.proj?.id) return toast('타임라인을 먼저 저장해 주세요');
+    const t = await q(S.sb.from('pipeline_tasks').insert({ kind: 'sub_sync', episode_id: ED.ep.id, payload: { project_id: ED.proj.id } }).select('id').single());
+    ED.subTask = t.id; toast('소리를 받아써서 자막을 맞추는 중입니다(1화 기준 1~3분)');
+    const epId = ED.ep.id, poll = async () => {
+      const r = await q(S.sb.from('pipeline_tasks').select('status,result,error,progress').eq('id', t.id).maybeSingle()).catch(() => null);
+      if (r && ['done', 'completed', 'failed', 'cancelled'].includes(r.status)) {
+        ED.subTask = null;
+        if (r.status === 'failed') return toast('자막 맞추기 실패: ' + (r.error || '').slice(0, 160));
+        if (ED.ep?.id === epId) { ED.dirty = false; await edLoad(); const u = $('#eSubUndo'); if (u) u.hidden = !ED.tl?.subs_before_sync; }
+        return toast(r.result || '자막을 말에 맞췄습니다');
+      }
+      setTimeout(poll, 4000);
+    };
+    setTimeout(poll, 5000);
+  });
+  { const u = $('#eSubUndo'); if (u) u.onclick = () => { if (!ED.tl.subs_before_sync) return;
+      if (!confirm("'자막 말에 맞추기' 전 자막으로 되돌릴까요?")) return;
+      edChange(tl => { tl.subs = tl.subs_before_sync; delete tl.subs_before_sync; }); u.hidden = true; toast('맞추기 전 자막으로 되돌렸습니다'); }; }
   $('#eReSub').onclick = () => { if (!confirm('지금 자막을 모두 지우고 컷의 대사로 다시 만들까요?')) return;
     edChange(tl => { tl.subs = []; for (const x of edLayout(tl).clips) tl.subs.push(...subsFromDialogue(x.c.id, cutOf(x.c).dialogue, x.dur)); }); };
   $('#eFlow').onclick = guard(async () => {
