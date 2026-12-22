@@ -13189,8 +13189,7 @@ async function downloadBibleZip(list, btn) {
     const zip = fflate.zipSync(out);
     const serT = (await S.sb.from('series').select('title').eq('id', S.seriesId).maybeSingle()).data?.title;
     const ser = safeName(serT || '바이블');
-    const cat = list.length > 1 && S.bibleCat && S.bibleCat !== 'all' ? '_' + safeName(S.bibleCat === 'sponsor' ? '협찬' : BIBLE_CAT[S.bibleCat]) : '';
-    save(new Blob([zip], { type: 'application/zip' }), `${ser}_바이블사진${cat}_${new Date().toISOString().slice(0, 10)}.zip`);
+    save(new Blob([zip], { type: 'application/zip' }), `${ser}_바이블이미지_전체_${new Date().toISOString().slice(0, 10)}.zip`);
     toast(`사진 ${Object.keys(out).length}장을 zip으로 받았습니다${fail ? ` (실패 ${fail}장)` : ''}`);
   } finally { set(label); }
 }
@@ -13968,7 +13967,7 @@ async function viewBible(main) {
         <button class="btn small primary" id="bgptprop" title="사진 없는 소품을 GPT 사진(정사각 1장)으로 만들어 바로 고정합니다. 감독이 연출할 때 이 사진을 참고로 씁니다">📦 소품 자동생성</button>
         <button class="btn small primary" id="bgptloc" title="사진 없는 장소·배경을 GPT 사진(가로 1장)으로 만들어 바로 고정합니다. 다음 화에도 같은 장소로 보이게 감독이 이 사진을 참고로 씁니다">🏞 장소/배경 자동생성</button>
         ${showPhotoBtn ? `<button class="btn small" id="bphotos" title="적용된 묘사는 있고 사진이 없는 항목의 사진 후보를 만듭니다. '직접 올리기' 항목은 빠집니다(인물은 Soul 2 실사)">${catLabel ? esc(catLabel) + ' ' : ''}사진 만들기 (${photoTodo.length})</button>` : ''}
-        <button class="btn small" id="bdlall" title="적용된 사진을 분류별 폴더(인물·소품·장소…)로 묶어 zip 파일 하나로 받습니다. 분류 버튼으로 거르면 그 분류만">⬇ ${catLabel ? esc(catLabel) + ' ' : ''}사진 모두 받기 (zip)</button>
+        <button class="btn small" id="bdlall" title="이 시리즈에서 만들어진(적용된) 이미지를 캐릭터·소품·장소·배경 등 분류별 폴더로 모두 묶어 zip 파일 하나로 받습니다. 위에서 분류를 골라 두어도 전부 받습니다">⬇ 이미지 모두 받기 (zip)</button>
         <button class="btn small" id="bcoord" title="코디네이터가 지금 적용된 모든 항목의 묘사·영어 프롬프트·대본 일치를 감수하고 카드에 기록합니다(항목당 수십 원)">전체 감수 다시 하기</button>
 </div></div>
       <div class="brow"><span class="blbl">설정</span><div class="bbtns">
@@ -14238,7 +14237,7 @@ async function viewBible(main) {
   }
   // 바이블 사진 받기(대표 요청 12/20): 전체(또는 고른 분류)를 zip 하나로, 카드별로도
   { const b = $('#bdlall'); if (b) b.onclick = guard(async () => {
-      const list = entries.filter(e => inCat(e) && (S.bibleCur[e.id]?.image_paths || []).length);
+      const list = entries.filter(e => (S.bibleCur[e.id]?.image_paths || []).length);   // 분류 거르기와 상관없이 전부(대표 요청 12/22)
       if (!list.length) return toast('받을 사진이 없습니다(적용된 사진이 있는 항목이 없음)');
       await downloadBibleZip(list, b);
   }); }
