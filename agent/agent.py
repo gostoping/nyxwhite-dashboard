@@ -10,7 +10,7 @@ Supabase(중앙 기록 창고)만 바라보고 일합니다.
   새 버전이 시작에 계속 실패하면 이전 버전으로 되돌립니다.
 표준 라이브러리만 씁니다. 설정은 같은 폴더의 config.json(설치할 때 자동 생성)에 있습니다.
 """
-VERSION = "1.68.9"
+VERSION = "1.68.10"
 
 import base64
 import glob
@@ -9245,25 +9245,32 @@ SUB_PUNCT = ".,?!…~·;:'\"“”‘’()[]「」『』-—"
 
 
 def sub_chunks(text, maxc):
-    """대사를 한 줄 분량으로 나눈다: 문장부호 뒤 → 띄어쓰기 순으로 자연스러운 곳에서. 낱말 하나가 너무 길면 그대로 둔다."""
+    """대사를 한 줄 분량으로 나눈다: 줄 길이를 고르게, 문장부호 뒤에서 끊는 것을 우선. 낱말 하나가 너무 길면 그대로 둔다."""
     text = re.sub(r"\s+", " ", str(text or "")).strip()
     if len(text) <= maxc:
         return [text] if text else []
-    out, cur = [], ""
-    for tok in re.findall(r"\S+\s*", text):
-        if cur and len((cur + tok).strip()) > maxc:
-            out.append(cur.strip())
-            cur = ""
-        cur += tok
-        if re.search(r"[.?!…]\s*$", tok) and len(cur.strip()) >= maxc * 0.45:   # 문장 끝이면 줄이 덜 차도 끊는다
-            out.append(cur.strip())
-            cur = ""
-    if cur.strip():
-        out.append(cur.strip())
-    # 마지막 조각이 너무 짧으면(2자 이하) 앞에 붙인다(앞이 한 줄을 크게 넘지 않을 때)
-    if len(out) > 1 and len(out[-1]) <= 2 and len(out[-2]) + len(out[-1]) + 1 <= maxc + 3:
-        out[-2] = out[-2] + " " + out.pop()
-    return out
+    toks = text.split(" ")
+    n = len(toks)
+    # best[i] = (비용, 앞 끊는 위치): toks[:i]를 줄로 나눈 가장 좋은 방법
+    best = [(0.0, -1)] + [(float("inf"), -1)] * n
+    for i in range(1, n + 1):
+        for k in range(i - 1, -1, -1):
+            line = " ".join(toks[k:i])
+            if len(line) > maxc and i - k > 1:
+                break
+            cost = best[k][0] + (maxc - len(line)) ** 2 + 40   # 줄 수가 적을수록, 줄이 꽉 찰수록 좋음
+            if i < n and not re.search(r"[.?!…,~]$", toks[i - 1]):
+                cost += 30   # 문장부호가 아닌 곳에서 끊으면 조금 감점
+            if len(line) <= 2 and n > 1:
+                cost += 200   # 한두 글자 줄은 피한다
+            if cost < best[i][0]:
+                best[i] = (cost, k)
+    out, i = [], n
+    while i > 0:
+        k = best[i][1]
+        out.append(" ".join(toks[k:i]))
+        i = k
+    return out[::-1]
 
 
 def sub_norm(ch):
@@ -9287,7 +9294,7 @@ def sub_align(lines, words, dur, maxc):
     for li, ln in enumerate(lines):
         for piece in sub_chunks(ln["text"], maxc):
             ci = len(chunks)
-            chunks.append({"line": li, "text": piece, "s": None, "e": None, "n": 0})
+            chunks.append({"line": li, "text": piece, "s": None, "e": None, "n": 0, "m": 0})
             for c in piece:
                 if sub_norm(c):
                     script.append(c.lower())
@@ -9298,6 +9305,8 @@ def sub_align(lines, words, dur, maxc):
     if heard and script:
         sm = difflib.SequenceMatcher(None, script, heard, autojunk=False)
         for a, b, n in sm.get_matching_blocks():
+            if n < 2:   # 한 글자만 우연히 같은 것은 믿지 않는다
+                continue
             for k in range(n):
                 hit[a + k] = b + k
     for si, ci in enumerate(owner):
@@ -9305,9 +9314,21 @@ def sub_align(lines, words, dur, maxc):
         if si in hit:
             st_, en_ = htime[hit[si]]
             c = chunks[ci]
+            c["m"] += 1
             c["s"] = st_ if c["s"] is None else min(c["s"], st_)
             c["e"] = en_ if c["e"] is None else max(c["e"], en_)
     ratio = len(hit) / max(1, len(script))
+    # 시간이 거꾸로 가는 조각(잘못 맞춘 것)은 못 맞춘 것으로 보고 앞뒤 사이에서 다시 나눈다
+    last = -1.0
+    for c in chunks:
+        if c["s"] is not None and c["m"] < max(2, c["n"] * 0.5):   # 조각 글자의 절반도 못 맞췄으면 그 시각은 믿지 않는다
+            c["s"] = c["e"] = None
+        if c["s"] is None:
+            continue
+        if c["s"] < last - 0.05 or c["e"] < c["s"]:
+            c["s"] = c["e"] = None
+            continue
+        last = c["e"]
     # 못 맞춘 조각: 앞뒤 맞춘 조각 사이를 글자 수 비율로 나눈다(둘 다 없으면 원래 줄 시간 안에서)
     i = 0
     while i < len(chunks):
