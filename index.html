@@ -755,7 +755,7 @@ Supabase(중앙 기록 창고)만 바라보고 일합니다.
   새 버전이 시작에 계속 실패하면 이전 버전으로 되돌립니다.
 표준 라이브러리만 씁니다. 설정은 같은 폴더의 config.json(설치할 때 자동 생성)에 있습니다.
 """
-VERSION = "1.68.11"
+VERSION = "1.68.12"
 
 import base64
 import glob
@@ -10788,7 +10788,7 @@ def t_song_analyze(t):
             fetch_to(storage_signed_url("takes", p["path"], 1800), full)
             secs = media_secs(full) or secs
         progress("노래 가사 시각 받아 적는 중")
-        words = stt_words(wav)
+        words = stt_song_words(wav)
         lines = song_lines(words, p.get("lyrics") or "")
         rpc("agent_song_set", p_token=TOKEN, p_id=sid, p={"status": "ready", "seconds": round(secs, 2), "lines": lines, "error": None})
         _SONGS.pop(t.get("episode_id"), None)
@@ -10800,8 +10800,8 @@ def t_song_analyze(t):
         shutil.rmtree(work, ignore_errors=True)
 
 
-def stt_words(path):
-    """받아쓰기(언어 자동) → 단어 [{s,e,text}]."""
+def stt_song_words(path):
+    """노래 가사 받아쓰기(언어 자동) → 단어 [{s,e,text}]. (같은 이름 stt_words가 둘이라 영상 감수 받아쓰기·자막 맞추기를 덮어쓰고 있었음 12/22)"""
     boundary = "----nyx" + uuid.uuid4().hex
     with open(path, "rb") as f:
         data = f.read()
