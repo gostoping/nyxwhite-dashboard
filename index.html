@@ -12374,7 +12374,7 @@ async function updateRemakeDot(rows) {
 // 지금 하는 일(대표 지시 12/10): 모든 탭 맨 위에 고른 시리즈에서 돌아가는 일·기다리는 일·방금 끝난 일. 15초마다 새로 고침.
 // ------------------------------------------------------------------
 const WB_TAB = { writers_room: 'scripts', script_review: 'production', director: 'production', generate: 'production', store: 'production', video_review: 'production',
-  prep_cut: 'production', cut_review: 'production', assemble: 'edit', edit_command: 'edit', bgm: 'edit', bgm_plan: 'edit', bgm_make: 'edit', intro_plan: 'edit', sub_sync: 'edit', upscale: 'edit', narration: 'edit',
+  prep_cut: 'production', cut_review: 'production', assemble: 'edit', edit_command: 'edit', bgm: 'edit', bgm_plan: 'edit', bgm_make: 'edit', intro_plan: 'edit', sub_sync: 'edit', line_fix: 'edit', upscale: 'edit', narration: 'edit',
   bible_extract: 'bible', bible_prompt: 'bible', bible_suggest: 'bible', bible_place: 'bible', gpt_cast: 'bible', photo_design: 'bible', photo_set: 'bible',
   photo_describe: 'bible', coord_review: 'bible', voice_cast: 'bible', voice_design: 'bible', voice_save: 'bible' };
 const WB_SKIP = ['auto_run', 'ping', 'balance_check', 'api_check'];
@@ -16746,7 +16746,7 @@ const CUT_STATUS = {
   designed: ['설계됨 · 승인 대기', 'accent'], approved: ['승인 · 생성 대기', 'warn'], generating: ['생성 중', 'warn'],
   reviewing: ['감수 중', 'warn'], passed: ['통과', 'good'], failed: ['불합격·실패', 'bad'], hold: ['보류', ''], cancelled: ['취소', ''],
 };
-const TASK_LABEL = { intro_plan: '감독 소개자막', sub_sync: '자막 말에 맞추기', bgm_plan: '감독 배경음악 설계', bgm_make: '배경음악 큐 만들기', gpt_cast: 'GPT 인물 자동생성', balance_check: '잔액 조회', cut_review: '컷 감수(감정·영상)', coord_review: '코디네이터 감수', bible_prompt: '코디네이터: 영어 프롬프트', bible_suggest: '작가실 추천(스타일·음악)', api_check: '실제 연결 점검', upscale: '1080p 업그레이드', bible_extract: '대본에서 필요 항목 찾기', photo_describe: '코디네이터: 사진 보고 묘사·프롬프트', bible_place: '넣을 화·씬 추천',photo_design: '사진 디자인', photo_set: '얼굴 학습', prep_cut: '사진·목소리 준비', assemble: '편집본 조립', edit_command: '말로 편집', voice_cast: '시리즈 목소리 설계', voice_design: '목소리 후보', voice_save: '목소리 저장', writers_room: '작가실 다듬기', director: '감독 컷 설계', generate: '영상 생성', store: '집 PC 보관', video_review: '영상 감수', bgm: '배경음악' };
+const TASK_LABEL = { intro_plan: '감독 소개자막', sub_sync: '자막 말에 맞추기', line_fix: '대사 한 문장 다시 녹음', bgm_plan: '감독 배경음악 설계', bgm_make: '배경음악 큐 만들기', gpt_cast: 'GPT 인물 자동생성', balance_check: '잔액 조회', cut_review: '컷 감수(감정·영상)', coord_review: '코디네이터 감수', bible_prompt: '코디네이터: 영어 프롬프트', bible_suggest: '작가실 추천(스타일·음악)', api_check: '실제 연결 점검', upscale: '1080p 업그레이드', bible_extract: '대본에서 필요 항목 찾기', photo_describe: '코디네이터: 사진 보고 묘사·프롬프트', bible_place: '넣을 화·씬 추천',photo_design: '사진 디자인', photo_set: '얼굴 학습', prep_cut: '사진·목소리 준비', assemble: '편집본 조립', edit_command: '말로 편집', voice_cast: '시리즈 목소리 설계', voice_design: '목소리 후보', voice_save: '목소리 저장', writers_room: '작가실 다듬기', director: '감독 컷 설계', generate: '영상 생성', store: '집 PC 보관', video_review: '영상 감수', bgm: '배경음악' };
 const PROD_STEPS = [['원고', '대본 탭에서 넣기'], ['작가실', '감정선 다듬은 대본'], ['컷 설계', '컷 나누기·대사 미리 듣기·장면 사진'], ['생성 승인', '대표가 컷별로'], ['영상·감수', 'Seedance + 영상감수'], ['씬 보관', '집 PC · OneDrive']];
 const usdKrw = (usd, rate) => usd == null ? '-' : won(usd * (rate || 1340));
 
