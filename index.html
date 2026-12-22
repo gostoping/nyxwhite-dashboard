@@ -755,7 +755,7 @@ Supabase(중앙 기록 창고)만 바라보고 일합니다.
   새 버전이 시작에 계속 실패하면 이전 버전으로 되돌립니다.
 표준 라이브러리만 씁니다. 설정은 같은 폴더의 config.json(설치할 때 자동 생성)에 있습니다.
 """
-VERSION = "1.68.12"
+VERSION = "1.68.13"
 
 import base64
 import glob
@@ -7812,7 +7812,7 @@ MS_FRAMING = ("{ar} FULL FRAME, edge to edge in every shot: no black bars, borde
 MS_IDENTITY = ("Character images are three-panel sheets (front, back, face) of ONE person each. Copy every face EXACTLY and keep it identical in every shot and angle: "
                "the same face shape, hairline, hairstyle, eyebrows (shape, thickness, color), eyes, nose, lips, jaw, age and build; no aging, "
                "no change of hair color or makeup; close-ups clearly match the wide shots. The wardrobe below is fixed for the whole clip: nothing added or removed "
-               "(no extra ties, glasses, hats or jewelry). Only these named characters appear; background extras stay soft and silent.")
+               "(no extra ties, glasses, hats or jewelry beyond what is written here). Only these named characters appear; background extras stay soft and silent.")
 MS_VOICES = ("Each Korean line is spoken exactly as written, word for word, clearly and fully audible, only by the named character in their own fixed voice below, "
              "lips in exact sync; everyone else keeps their mouth closed. One speaker at a time; no unseen voices unless marked off screen; "
              "a voice never changes or swaps between shots.")
@@ -8105,6 +8105,54 @@ def ms_clean_action(text, cam=""):
     return t[:1].upper() + t[1:] if t else t
 
 
+def scene_bible_props(ctx, body, epno=None):
+    """이 씬에 나오는 바이블 소품(사진 있음): 대본 글에 이름이 나오거나, 씬에 나오는 인물의 고정 특징에 '이 화 + 소품 이름'이 적힌 것.
+    (대표 요청 12/22: 《조선에 떨어진 화장품 재벌》 1화 AI 안경이 컷마다 다르게 나옴 — 바이블 소품은 인물만큼 중요)"""
+    sq = lambda x: re.sub(r"\s+", "", str(x or ""))
+    base = lambda n: re.sub(r"\s*[\(\[].*?[\)\]]\s*", "", n or "").strip()
+    cb = sq(body)
+    bl = ctx.get("bible") or []
+    chars = [b for b in bl if b.get("category") == "character" and len(sq(base(b.get("name")))) >= 1 and sq(base(b.get("name"))) in cb]
+    out = []
+    for p in bl:
+        if p.get("category") != "prop" or not p.get("images"):
+            continue
+        nm = sq(base(p.get("name")))
+        if len(nm) < 2:
+            continue
+        owners = [c.get("name") for c in chars if nm in sq(c.get("details")) and (epno is None or f"{epno}화" in sq(c.get("details")))]
+        if nm in cb or owners:
+            out.append({"name": p.get("name"), "owners": owners})
+    return out
+
+
+def ms_enforce_props(ctx, g, props):
+    """감독이 빠뜨려도 이 씬의 바이블 소품 사진을 참고 사진으로 넣고, 화면에 나오면 사진과 똑같이 보이게 못 박는다."""
+    if not props:
+        return []
+    refs = list(g.get("references") or [])
+    cats = {n: (bible_entry(ctx, n) or {}).get("category") for n in refs}
+    people = [n for n in refs if cats.get(n) == "character"]
+    if not people:
+        return []
+    added = []
+    for p in props:
+        if p["name"] in refs:
+            g.setdefault("prop_locks", []).append(p["name"])
+            continue
+        if p["owners"] and not any(re.sub(r"\s*[\(\[].*", "", o) in " ".join(people) for o in p["owners"]):
+            continue   # 그 소품을 지닌 인물이 이 생성에 안 나오면 넣지 않는다
+        if len(refs) >= 8:
+            continue
+        k = max((i for i, n in enumerate(refs) if cats.get(n) in ("character", "prop")), default=-1) + 1   # 인물·소품 뒤, 장소 앞
+        refs.insert(k, p["name"])
+        cats[p["name"]] = "prop"
+        g.setdefault("prop_locks", []).append(p["name"])
+        added.append(p["name"])
+    g["references"] = refs
+    return added
+
+
 def ms_ref_lines(ctx, g, prev_frame=False):
     """레퍼런스 업로드 순서(이미지 번호 = 이 순서)."""
     out = []
@@ -8139,6 +8187,10 @@ def ms_prompt(ctx, g, audio_names=None, prev_frame=False):
         if c.get("off_screen") or n not in img_no:
             continue
         out.append(f"{c['label']} = Image {img_no.get(n, '?')}. FACE: {c['face'].strip().rstrip('.')}. WARDROBE (fixed for the whole clip): {c['wardrobe'].strip().rstrip('.')}.")
+    for n in dict.fromkeys(g.get("prop_locks") or []):   # 바이블 소품: 인물만큼 엄격하게
+        if n in img_no:
+            out.append(f"PROP {n} = Image {img_no[n]}. Whenever it is on screen (worn, held or lying somewhere) it looks EXACTLY like Image {img_no[n]}: "
+                       f"the same design, shape, size, color, material and details in every shot; never a different or generic version.")
     speakers = []
     for s in g.get("shots") or []:
         for d in s.get("dialogue") or []:
@@ -8290,6 +8342,7 @@ def ms_director(t, ctx):
                 lc = sorted(pcs, key=lambda c: c["cut_no"])[-1]
                 ls = ((lc.get("staging") or {}).get("shots") or [{}])[-1]
                 prev_tail = f"{lc['code']} 마지막 샷: {ls.get('size')} · {ls.get('action')} / 축: {(lc.get('staging') or {}).get('screen_direction') or ''}"[:600]
+        sprops = scene_bible_props(ctx, body, epno)
         user = f"""{epno}화 「{e.get('title') or ''}」 S#{no}을 생성 리스트·샷 리스트로 설계해 주세요.
 
 [대표 연출 메모 — 필수는 반드시 반영]
@@ -8304,7 +8357,9 @@ def ms_director(t, ctx):
 [이 씬 목표 길이] 약 {scene_target.get(no, 15)}초(한 화 목표 {tgt}초를 씬 분량대로 나눈 값 — 샷 초 합이 ±15% 안)
 
 [설계할 대본 S#{no}]
-{body}"""
+{body}""" + (("\n\n[★이 씬의 바이블 소품 — 인물만큼 중요] " + ", ".join(p["name"] + (f"({'·'.join(p['owners'])}이(가) 지님)" if p["owners"] else "") for p in sprops)
+              + "\n이 소품이 화면에 보이는 생성은 references에 반드시 넣고(사진 그대로), 그 인물의 wardrobe·샷 action에도 적는다. 대본·고정 특징에 '없어진다·벗겨진다'처럼 적힌 뒤의 샷에는 넣지 않는다.")
+             if sprops else "")
         progress(f"{epno}화 S#{no} 생성 리스트·샷 리스트 설계 중")
         gens = []
         for attempt in range(2):
@@ -8320,7 +8375,10 @@ def ms_director(t, ctx):
             continue
         cuts = []
         for gi, g in enumerate(gens, 1):
+            addp = ms_enforce_props(ctx, g, sprops)
             c, fixes = ms_cut_from(ctx, epno, no, gi, head, g)
+            if addp:
+                fixes = list(fixes or []) + [f"바이블 소품 참고 사진 추가: {', '.join(addp)}"]
             if not c:
                 continue
             cuts.append(c)
