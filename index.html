@@ -755,7 +755,7 @@ Supabase(중앙 기록 창고)만 바라보고 일합니다.
   새 버전이 시작에 계속 실패하면 이전 버전으로 되돌립니다.
 표준 라이브러리만 씁니다. 설정은 같은 폴더의 config.json(설치할 때 자동 생성)에 있습니다.
 """
-VERSION = "1.68.14"
+VERSION = "1.68.15"
 
 import base64
 import glob
@@ -8117,11 +8117,16 @@ def scene_bible_props(ctx, body, epno=None):
     for p in bl:
         if p.get("category") != "prop" or not p.get("images"):
             continue
-        nm = sq(base(p.get("name")))
+        eps = p.get("apply_eps") or []
+        if eps and epno is not None and int(epno) not in [int(x) for x in eps if str(x).isdigit()]:
+            continue   # 나오는 화가 정해진 소품은 그 화에서만(예: 'AI 안경'은 1화, 'AI 안경 (금 간)'은 2화부터 — 12/22)
+        full, nm = sq(p.get("name")), sq(base(p.get("name")))
         if len(nm) < 2:
             continue
-        owners = [c.get("name") for c in chars if nm in sq(c.get("details")) and (epno is None or f"{epno}화" in sq(c.get("details")))]
-        if nm in cb or owners:
+        # 괄호 붙은 이름('AI 안경 (금 간)')은 나오는 화가 정해져 있을 때만 바탕 이름('AI 안경')으로도 찾는다
+        keys = [full] + ([nm] if nm != full and eps else []) + ([nm] if nm == full else [])
+        owners = [c.get("name") for c in chars if any(k in sq(c.get("details")) for k in keys) and (epno is None or f"{epno}화" in sq(c.get("details")))]
+        if any(k in cb for k in keys) or owners:
             out.append({"name": p.get("name"), "owners": owners})
     return out
 
