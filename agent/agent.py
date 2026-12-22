@@ -10,7 +10,7 @@ Supabase(중앙 기록 창고)만 바라보고 일합니다.
   새 버전이 시작에 계속 실패하면 이전 버전으로 되돌립니다.
 표준 라이브러리만 씁니다. 설정은 같은 폴더의 config.json(설치할 때 자동 생성)에 있습니다.
 """
-VERSION = "1.68.17"
+VERSION = "1.68.18"
 
 import base64
 import glob
@@ -3719,6 +3719,33 @@ def verify_edit_xml(xml_path, root):
     return probs
 
 
+def verify_package(d):
+    """내려받는 묶음 전체 확인: 이름은 영문·숫자·-·_(확장자 앞), 소리 파일은 WAV 48kHz 스테레오, 영상은 원본(source/video)과 같은 fps, XML 대조."""
+    probs = []
+    vids = [os.path.join(r, f) for r, _, fs in os.walk(os.path.join(d, "source", "video")) for f in fs]
+    want = (media_info(vids[0]).get("fps") if vids else None)
+    for r, _, fs in os.walk(d):
+        for f in fs:
+            p_ = os.path.join(r, f)
+            rel = os.path.relpath(p_, d).replace("\\", "/")
+            if not all(re.fullmatch(r"[A-Za-z0-9_\-]+", x) for x in os.path.splitext(rel)[0].split("/")) or not re.fullmatch(r"(\.[A-Za-z0-9]+)?", os.path.splitext(rel)[1]):
+                probs.append(f"{rel}: 이름에 영문·숫자·-·_ 아닌 글자")
+            ext = os.path.splitext(f)[1].lower()
+            if ext in (".mp3", ".m4a", ".aac", ".flac", ".ogg"):
+                probs.append(f"{rel}: 소리가 WAV가 아님")
+            elif ext == ".wav":
+                i_ = media_info(p_)
+                if i_.get("rate") != 48000 or i_.get("ch") != 2:
+                    probs.append(f"{rel}: {i_.get('rate')}Hz·{i_.get('ch')}채널(48kHz 스테레오 아님)")
+            elif ext == ".mp4" and want:
+                i_ = media_info(p_)
+                if i_.get("fps") and abs(i_["fps"] - want) > 0.05:
+                    probs.append(f"{rel}: {i_['fps']}fps(원본 {want}fps와 다름)")
+            elif ext == ".xml":
+                probs += verify_edit_xml(p_, d)
+    return probs
+
+
 def edit_xml(path, name, clips, srcs, musics, vos, W, H, total, root, iso):
     """편집 프로젝트 XML(FCP7 xmeml — 프리미어 프로·다빈치). 12/16 대표 지시: 소스를 종류별·씬별로 나눈다.
     빈(폴더): 영상/대사/효과음(씬별) · 음악 · 내레이션. 시퀀스: 전체 + 씬마다 하나.
@@ -6319,7 +6346,7 @@ def t_upscale(t):
     folder = files.get("folder")
     if not folder or not os.path.isdir(folder):
         raise RuntimeError(f"완성본 폴더가 이 컴퓨터에 없습니다: {folder or '(없음)'} — 완성본을 만든 컴퓨터에서 해야 합니다")
-    src = next((os.path.join(folder, f) for f in sorted(os.listdir(folder)) if f.endswith("_완성.mp4")), None)
+    src = next((os.path.join(folder, f) for f in sorted(os.listdir(folder)) if f.endswith(("_final.mp4", "_완성.mp4"))), None)
     if not src:
         raise RuntimeError("완성 영상(_완성.mp4)을 찾지 못했습니다")
     rpc("agent_update_release", p_token=TOKEN, p_id=rel["id"], p={"upscale_status": "running"})
@@ -6335,7 +6362,7 @@ def t_upscale(t):
             W, H = 1080, 1920
         elif abs(w / h - 16 / 9) < 0.02:
             W, H = 1920, 1080
-        out = src.replace("_완성.mp4", "_완성_1080p.mp4")
+        out = re.sub(r"_(final|완성)\.mp4$", r"_\1_1080p.mp4", src)
         esr = shutil.which("realesrgan-ncnn-vulkan") or next((x for x in glob.glob(os.path.join(HOME, "tools", "realesrgan*", "realesrgan-ncnn-vulkan*")) if os.access(x, os.X_OK)), None)
         method = "ffmpeg 고품질 확대"
         if esr:
@@ -6362,7 +6389,7 @@ def t_upscale(t):
             progress(f"{rel['episode']['number']}화 1080p로 키우는 중(ffmpeg)")
             ff_long("-i", src, "-vf", f"scale={W}:{H}:flags=lanczos,unsharp=5:5:0.5:5:5:0.0", "-c:v", "libx264", "-preset", "slow", "-crf", "16",
                "-pix_fmt", "yuv420p", "-c:a", "copy", "-movflags", "+faststart", out)
-        ff("-i", out, "-an", "-c:v", "copy", out.replace("_완성_1080p.mp4", "_영상만(무음)_1080p.mp4"))
+        ff("-i", out, "-an", "-c:v", "copy", re.sub(r"_(final|완성)_1080p\.mp4$", "_video_only_1080p.mp4", out))
     except Exception as ex:
         rpc("agent_update_release", p_token=TOKEN, p_id=rel["id"], p={"upscale_status": "failed", "upscale_files": {"error": str(ex)[:300]}})
         raise
@@ -9803,6 +9830,7 @@ def t_assemble(t):
         srcs = [retime_src(src, c.get("speed"), work) for c, src in zip(clips, srcs)]
         csrcs = [retime_src(src, o.get("speed"), work) for o, src in zip(covers, csrcs)]
         W, H = video_size(srcs[0])
+        vfps = int(round(media_info(srcs[0]).get("fps") or 24))   # 12/22 대표 규칙: 결과물 fps = 영상 원본 fps(지금 24). 예전엔 30으로 고정
         if kind == "preview":
             s = 640 / max(W, H)
             W, H = even(W * s), even(H * s)
@@ -9821,7 +9849,7 @@ def t_assemble(t):
             a, b, gap = float(c["in"]), float(c["out"]), float(c.get("gap") or 0)
             pad = f",tpad=start_duration={gap:.3f}:start_mode=add:color=black" if gap > 0 else ""
             # 실제 파일이 설계 길이보다 짧아도 마지막 장면을 늘려 정확히 (b-a)초로 맞춘다(아니면 컷마다 소리와 영상이 조금씩 어긋남)
-            fc.append(f"[{i}:v]trim=start={a:.3f}:end={b:.3f},setpts=PTS-STARTPTS,fps=30,tpad=stop_mode=clone:stop_duration=2,trim=duration={max(0.04, b - a):.3f},"
+            fc.append(f"[{i}:v]trim=start={a:.3f}:end={b:.3f},setpts=PTS-STARTPTS,fps={vfps},tpad=stop_mode=clone:stop_duration=2,trim=duration={max(0.04, b - a):.3f},"
                       f"scale={W}:{H}:force_original_aspect_ratio=decrease,pad={W}:{H}:(ow-iw)/2:(oh-ih)/2,setsar=1,format=yuv420p{pad}[v{i}]")
             if has_audio(src):
                 at = max(0.0, c["start"] + float(c.get("voice_offset") or 0))
@@ -9838,7 +9866,7 @@ def t_assemble(t):
             args += ["-i", src]
             i0 = max(0.0, float(o.get("in") or 0))
             st, du = float(o["start"]), float(o["dur"])
-            fc.append(f"[{n + j}:v]trim=start={i0:.3f}:end={i0 + du:.3f},setpts=PTS-STARTPTS,fps=30,tpad=stop_mode=clone:stop_duration=1,trim=duration={du:.3f},"
+            fc.append(f"[{n + j}:v]trim=start={i0:.3f}:end={i0 + du:.3f},setpts=PTS-STARTPTS,fps={vfps},tpad=stop_mode=clone:stop_duration=1,trim=duration={du:.3f},"
                       f"scale={W}:{H}:force_original_aspect_ratio=decrease,pad={W}:{H}:(ow-iw)/2:(oh-ih)/2,setsar=1,format=yuv420p,setpts=PTS+{st:.3f}/TB[cv{j}]")
             out = "vcat" if j == nc - 1 else f"ov{j}"
             fc.append(f"[{prev}][cv{j}]overlay=eof_action=pass:enable='between(t,{st:.3f},{st + du:.3f})'[{out}]")
@@ -9915,11 +9943,11 @@ def t_assemble(t):
                "-map", "[vout]", "-map", "[mix]", "-c:v", "libx264", "-preset", "veryfast", "-crf", "28" if kind == "preview" else "17",
                "-pix_fmt", "yuv420p", "-c:a", "aac", "-b:a", "128k" if kind == "preview" else "256k", "-movflags", "+faststart", out_mp4]
         if kind == "final":
-            cmd += ["-map", "[vclean]", "-an", "-c:v", "libx264", "-preset", "veryfast", "-crf", "17", "-pix_fmt", "yuv420p", os.path.join(work, f"{tag}_영상만(자막없음·무음).mp4"),
-                    "-map", "[clx]", "-c:a", "pcm_s16le", os.path.join(work, f"{tag}_대사·현장음.wav"),
-                    "-map", "[mus2]", "-c:a", "pcm_s16le", os.path.join(work, f"{tag}_배경음악.wav")]
+            cmd += ["-map", "[vclean]", "-an", "-c:v", "libx264", "-preset", "veryfast", "-crf", "17", "-pix_fmt", "yuv420p", os.path.join(work, f"{tag}_video_clean.mp4"),
+                    "-map", "[clx]", "-ar", "48000", "-ac", "2", "-c:a", "pcm_s16le", os.path.join(work, f"{tag}_dialogue_sfx.wav"),
+                    "-map", "[mus2]", "-ar", "48000", "-ac", "2", "-c:a", "pcm_s16le", os.path.join(work, f"{tag}_music.wav")]
             if volab:
-                cmd += ["-map", "[vox]", "-c:a", "pcm_s16le", os.path.join(work, f"{tag}_내레이션.wav")]
+                cmd += ["-map", "[vox]", "-ar", "48000", "-ac", "2", "-c:a", "pcm_s16le", os.path.join(work, f"{tag}_narration.wav")]
         else:
             cmd += ["-map", "[dlg2]", "-c:a", "aac", "-b:a", "96k", os.path.join(work, "stem_voice.m4a"),
                     "-map", "[mus2]", "-c:a", "aac", "-b:a", "96k", os.path.join(work, "stem_music.m4a")]
@@ -9947,16 +9975,16 @@ def t_assemble(t):
         else:
             d = os.path.join(episode_dir(ed), f"v{r.get('rev') or 1}_{datetime.now():%m%d_%H%M}")
             os.makedirs(d, exist_ok=True)
-            final = os.path.join(d, f"{tag}_완성.mp4")
+            final = os.path.join(d, f"{tag}_final.mp4")   # 12/22 대표 규칙: 내려받는 묶음의 이름은 모두 영문·숫자·-·_
             shutil.move(out_mp4, final)
-            for nm in (f"{tag}_영상만(자막없음·무음).mp4", f"{tag}_대사·현장음.wav", f"{tag}_배경음악.wav", f"{tag}_내레이션.wav"):
+            for nm in (f"{tag}_video_clean.mp4", f"{tag}_dialogue_sfx.wav", f"{tag}_music.wav", f"{tag}_narration.wav"):
                 if os.path.exists(os.path.join(work, nm)):
                     shutil.move(os.path.join(work, nm), os.path.join(d, nm))
             if subs:
-                shutil.copyfile(srt, os.path.join(d, f"{tag}_대사자막.srt"))
+                shutil.copyfile(srt, os.path.join(d, f"{tag}_subtitles_ko.srt"))
             if intros_all:   # 소개자막: 위치·크기까지 담은 .ass(다빈치·VLC)와 글자만 담은 .srt(프리미어·캡컷)
-                write_intros_ass(intros_all, os.path.join(d, f"{tag}_소개자막.ass"), W, H)
-                with open(os.path.join(d, f"{tag}_소개자막.srt"), "w", encoding="utf-8") as f:
+                write_intros_ass(intros_all, os.path.join(d, f"{tag}_intro_titles.ass"), W, H)
+                with open(os.path.join(d, f"{tag}_intro_titles.srt"), "w", encoding="utf-8") as f:
                     for k, x in enumerate(intros_all, 1):
                         txt = x["text"] if x["kind"] == "time" else (f"{x['title']}\n{x['name']}" if x.get("title") else x["name"])
                         f.write(f"{k}\n{ts(x['start'])} --> {ts(x['end'])}\n{txt}\n\n")
@@ -9992,7 +10020,7 @@ def t_assemble(t):
             except Exception as ex:
                 log(f"편집 XML 실패(완성본은 정상): {ex}")
                 files["xml_error"] = str(ex)[:300]
-            with open(os.path.join(d, "편집정보.json"), "w", encoding="utf-8") as f:
+            with open(os.path.join(d, "timeline.json"), "w", encoding="utf-8") as f:
                 json.dump({"episode": e, "rev": r.get("rev"), "seconds": total, "timeline": tl}, f, ensure_ascii=False, indent=2)
             files["folder"] = d
             files["platform"] = PLATFORM
@@ -10009,7 +10037,7 @@ def t_assemble(t):
             ff("-i", final, "-vf", f"scale={even(W * s)}:{even(H * s)}", "-c:v", "libx264", "-preset", "veryfast", "-crf", "28",
                "-c:a", "aac", "-b:a", "128k", "-movflags", "+faststart", small)
             files["preview"] = storage_upload(base + ".mp4", small, "video/mp4")
-            for key, nm in (("voice", f"{tag}_대사·현장음.wav"), ("music", f"{tag}_배경음악.wav")):
+            for key, nm in (("voice", f"{tag}_dialogue_sfx.wav"), ("music", f"{tag}_music.wav")):
                 m4a = os.path.join(work, f"stem_{key}.m4a")
                 ff("-i", os.path.join(d, nm), "-c:a", "aac", "-b:a", "96k", m4a)
                 files[key] = storage_upload(f"{base}_{key}.m4a", m4a, "audio/mp4")
@@ -10028,16 +10056,18 @@ def t_assemble(t):
 EXPORT_README = """{tag} 편집용 묶음 — NYX WHITE DIRECTOR
 만든 때: {when} · 길이 {secs:.1f}초 · 컷 {n}개
 
+※ 묶음 안의 폴더·파일 이름은 모두 영문·숫자·-·_ 만, 소리 파일은 모두 WAV 48kHz 스테레오, 영상은 원본과 같은 {fps}fps입니다.
+
 [완성본]
-  {tag}_완성.mp4 ............ 타임라인 그대로 완성된 영상(소리·자막 포함)
+  {tag}_final.mp4 ............ 타임라인 그대로 완성된 영상(소리·자막 포함)
 
 [전체 줄(모두 영상과 같은 길이 · 0초부터 맞춰 깔면 됩니다)]
-  {tag}_영상만(자막없음·무음).mp4 ... 자막·소개자막을 새기지 않은 깨끗한 영상
-  {tag}_대사·현장음.wav ...... 컷에 들어 있던 소리(대사+효과음)
-  {tag}_내레이션.wav ......... 내레이션(있을 때만)
-  {tag}_배경음악.wav ......... 배경음악(크기·페이드 적용된 그대로)
-  {tag}_대사자막.srt ......... 대사 자막(있을 때)
-  {tag}_소개자막.srt / .ass ... 인물 소개·시점 자막(.ass는 위치·크기 포함)
+  {tag}_video_clean.mp4 ...... 자막·소개자막을 새기지 않은 깨끗한 영상(무음)
+  {tag}_dialogue_sfx.wav ..... 컷에 들어 있던 소리(대사+효과음)
+  {tag}_narration.wav ........ 내레이션(있을 때만)
+  {tag}_music.wav ............ 배경음악(크기·페이드 적용된 그대로)
+  {tag}_subtitles_ko.srt ..... 대사 자막(있을 때)
+  {tag}_intro_titles.srt / .ass ... 인물 소개·시점 자막(.ass는 위치·크기 포함)
 
 [source — 종류별·씬별로 나눈 원본 · 이름은 영문·숫자·-·_ 만 · 소리는 모두 WAV 48kHz 스테레오]
   source/video/S01 … ........ 컷 영상(소리 없음, 자르기 전 원본 · 예: E01-S01-G01.mp4)
@@ -10046,7 +10076,7 @@ EXPORT_README = """{tag} 편집용 묶음 — NYX WHITE DIRECTOR
   source/music/ ............. 배경음악(music_01.wav …)
   source/narration/ ......... 내레이션(narration_01.wav …)
   ※ 대사·효과음 나누기가 안 된 컷은 dialogue 폴더에 '_dialogue_with_sfx.wav'로 들어 있습니다.
-  컷별/ ...................... 타임라인 순서대로 자른 그대로의 컷(소리 포함) — 파일 이름 앞 숫자 = 순서
+  cuts/ ...................... 타임라인 순서대로 자른 그대로의 컷(소리 포함) — 이름: 순서_컷코드_시작위치(밀리초)ms.mp4
 
 [편집 프로젝트 — 타임라인 그대로 열기]
   {tag}_premiere.xml (시퀀스 {fps}fps = 영상 원본과 같음 · 압축 전에 XML과 소스 파일을 모두 대조해 확인함)
@@ -10055,31 +10085,35 @@ EXPORT_README = """{tag} 편집용 묶음 — NYX WHITE DIRECTOR
     · 시퀀스: '{tag} 전체' + 씬마다 하나(S01, S02 …)
     · 줄: V1 영상 · A1·A2 대사 · A3·A4 효과음·현장음 · A5·A6 배경음악 · A7·A8 내레이션 (크기·위치 그대로)
     '미디어 오프라인'이 뜨면 압축을 푼 폴더의 'source' 폴더를 지정해 다시 연결하세요(이름으로 한 번에 연결됨).
-  캡컷·브루 등 XML을 못 여는 프로그램: '영상만(자막없음·무음)' + 소리 파일들을 0초에 맞춰 깔고 자막 .srt를 불러오면 같은 결과입니다.
+  캡컷·브루 등 XML을 못 여는 프로그램: '{tag}_video_clean.mp4' + 소리 파일들을 0초에 맞춰 깔고 자막 .srt를 불러오면 같은 결과입니다.
 
-  편집정보.json ............... 타임라인 원본 데이터(보관용)
+  timeline.json ............... 타임라인 원본 데이터(보관용)
 """
 
 
 def export_package(d, tag, e, clips, srcs, total, base, final, upd):
     """완성본 폴더 → 대시보드에서 받을 수 있는 두 가지: 완성본 파일, 전체 편집용 zip(트랙별 파일·컷별·XML·자막)."""
     import zipfile
-    cut_dir = os.path.join(d, "컷별")
+    cut_dir = os.path.join(d, "cuts")
     os.makedirs(cut_dir, exist_ok=True)
     for i, (c, src) in enumerate(zip(clips, srcs), 1):
         st = c["start"]
-        nm = f"{i:02d}_{(c.get('code') or 'clip').replace('/', '_')}_{int(st // 60):02d}m{st % 60:04.1f}s.mp4"
+        nm = f"{i:02d}_{xml_safe(c.get('code') or 'clip')}_{int(round(st * 1000)):06d}ms.mp4"
         out = os.path.join(cut_dir, nm)
         if not os.path.exists(out):
             a, b = float(c["in"]), float(c["out"])
             ff("-ss", f"{a:.3f}", "-i", src, "-t", f"{max(0.04, b - a):.3f}", "-c:v", "libx264", "-preset", "veryfast", "-crf", "17",
                "-pix_fmt", "yuv420p", "-c:a", "aac", "-b:a", "256k", out)
     burn = ""
-    with open(os.path.join(d, "읽어보기.txt"), "w", encoding="utf-8") as f:
+    with open(os.path.join(d, "README.txt"), "w", encoding="utf-8") as f:
         f.write(EXPORT_README.format(tag=tag, when=f"{datetime.now():%Y-%m-%d %H:%M}", secs=total, n=len(clips), burn=burn,
                                      fps=next((media_info(s_).get("fps") for s_ in srcs[:1]), 24) or 24))
-    zpath = os.path.join(HOME, "work", f"{tag}_전체_편집용_{uuid.uuid4().hex[:6]}.zip")   # OneDrive 폴더가 아닌 작업 폴더에(동기화 부담 없게)
-    root = f"{tag}_편집용"
+    zpath = os.path.join(HOME, "work", f"{tag}_edit_package_{uuid.uuid4().hex[:6]}.zip")   # OneDrive 폴더가 아닌 작업 폴더에(동기화 부담 없게)
+    root = f"{tag}_edit_package"
+    probs = verify_package(d)   # 12/22 대표 규칙 5: 압축 전에 묶음 전체 확인
+    if probs:
+        notify(f"{tag} 편집용 묶음 확인 실패", "\n".join(probs[:8]))
+        raise RuntimeError("압축 전 확인 실패: " + " / ".join(probs[:6]))
     with zipfile.ZipFile(zpath, "w", zipfile.ZIP_STORED, allowZip64=True) as z:
         for dirpath, _, fnames in os.walk(d):
             for fn in sorted(fnames):
@@ -10089,8 +10123,8 @@ def export_package(d, tag, e, clips, srcs, total, base, final, upd):
     upd(progress=f"받기용으로 올리는 중(완성본 {os.path.getsize(final) / 1048576:.0f}MB · 전체 {os.path.getsize(zpath) / 1048576:.0f}MB)")
     out = {"final": storage_upload_parts(base + "_final.mp4", final, "video/mp4"),
            "zip": storage_upload_parts(base + "_all.zip", zpath, "application/zip")}
-    out["final"]["name"] = f"{tag}_완성.mp4"
-    out["zip"]["name"] = f"{tag}_전체_편집용.zip"
+    out["final"]["name"] = f"{tag}_final.mp4"
+    out["zip"]["name"] = f"{tag}_edit_package.zip"
     try:
         os.remove(zpath)
     except OSError:
