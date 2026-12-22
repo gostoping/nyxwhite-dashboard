@@ -10,7 +10,7 @@ Supabase(중앙 기록 창고)만 바라보고 일합니다.
   새 버전이 시작에 계속 실패하면 이전 버전으로 되돌립니다.
 표준 라이브러리만 씁니다. 설정은 같은 폴더의 config.json(설치할 때 자동 생성)에 있습니다.
 """
-VERSION = "1.68.13"
+VERSION = "1.68.14"
 
 import base64
 import glob
@@ -7391,9 +7391,16 @@ def ms_enforce_props(ctx, g, props):
     if not people:
         return []
     added = []
+    gtxt = json.dumps({k: v for k, v in g.items() if k != "references"}, ensure_ascii=False)
     for p in props:
         if p["name"] in refs:
             g.setdefault("prop_locks", []).append(p["name"])
+            continue
+        # 이 생성 글(샷·의상·소품 칸)에 그 소품이 나올 때만: 한국어 바이블 이름 또는 영어 묘사의 머리 명사(예: AI 안경 → glasses).
+        # 대본상 '벗겨진 뒤'처럼 안 나오는 생성에 억지로 씌우지 않으려고(12/22)
+        en = re.split(r"\s+with\s+|[,.;:]", (bible_entry(ctx, p["name"]) or {}).get("prompt_en") or "", maxsplit=1)[0].strip()
+        head = (en.split() or [""])[-1].lower()
+        if not (re.sub(r"\s+", "", p["name"]) in re.sub(r"\s+", "", gtxt) or (len(head) >= 4 and re.search(rf"\b{re.escape(head)}\b", gtxt.lower()))):
             continue
         if p["owners"] and not any(re.sub(r"\s*[\(\[].*", "", o) in " ".join(people) for o in p["owners"]):
             continue   # 그 소품을 지닌 인물이 이 생성에 안 나오면 넣지 않는다
@@ -7642,6 +7649,9 @@ def ms_director(t, ctx):
                 notes_all.append(f"{c['code']}: " + ", ".join(fixes))
             last = g["shots"][-1]
             prev_tail = f"{c['code']} 마지막 샷: {last.get('size')} · {last.get('action')} / 축: {g.get('screen_direction') or ''}"[:600]
+        for sp_ in sprops:   # 대본에 나오는 바이블 소품이 어느 생성에도 안 들어갔으면 알린다(대표가 확인)
+            if not any(sp_["name"] in (c.get("reference_names") or []) for c in cuts):
+                notes_all.append(f"S#{no}: ⚠ 바이블 소품 '{sp_['name']}'이(가) 대본에 나오지만 어느 생성에도 참고 사진으로 들어가지 않았습니다 — 생성 리스트에서 확인")
         guard_mine()
         saved += rpc("agent_save_cuts", p_token=TOKEN, p_episode=ep, p_version=script["id"], p_scene=no, p_cuts=cuts) or 0
         for c in rpc("agent_list_cuts", p_token=TOKEN, p_episode=ep, p_scene=no) or []:   # 첫 프레임이 없는 방식: 바로 '준비됨'
