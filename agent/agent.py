@@ -9717,7 +9717,7 @@ def lf_sentence(words, old, near=""):
             r2 = 1.0 if w2 == target else difflib.SequenceMatcher(None, lf_jamo(w2), lf_jamo(target)).ratio()
             if r2 >= r - 0.01:
                 i0, i1 = owner[k2], owner[k2 + n_ - 1]
-                ctx_ = " ".join(w["w"] for w in words[max(0, i0 - 4):i1 + 5])
+                ctx_ = " ".join(w["w"] for w in words[i0:i1 + 1 + max(1, len(near.split()) - 1)])   # 그 말부터 near 길이만큼
                 cand.append((difflib.SequenceMatcher(None, lf_norm(ctx_), lf_norm(near)).ratio(), k2))
         if cand:
             k = max(cand)[1]
