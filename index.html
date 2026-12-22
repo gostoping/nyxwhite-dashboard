@@ -755,7 +755,7 @@ Supabase(중앙 기록 창고)만 바라보고 일합니다.
   새 버전이 시작에 계속 실패하면 이전 버전으로 되돌립니다.
 표준 라이브러리만 씁니다. 설정은 같은 폴더의 config.json(설치할 때 자동 생성)에 있습니다.
 """
-VERSION = "1.68.10"
+VERSION = "1.68.11"
 
 import base64
 import glob
@@ -10148,7 +10148,7 @@ def t_sub_sync(t):
                 rates.append(ratio)
             except Exception as ex:   # 소리를 못 받으면 원래 줄 시간 안에서 글자 수 비율로만 나눈다
                 log(f"자막 맞추기: {tk.get('code')} 받아쓰기 실패 → 글자 수로만 나눔: {ex}")
-                failed.append(tk.get("code") or "?")
+                failed.append(f"{tk.get('code') or '?'}: {str(ex)[:140]}")
                 maxc = 20 if (W or 1) >= (H or 0) else 12
                 chunks, _ = sub_align(lines, [], c["dur"], maxc)
             for ch in chunks:
@@ -10159,13 +10159,15 @@ def t_sub_sync(t):
         shutil.rmtree(work, ignore_errors=True)
     if secs:
         log_cost("audio", "elevenlabs", "speech-to-text", {"seconds": round(secs, 1)}, episode_id=ep, outcome="success", note="자막 말에 맞추기 받아쓰기")
+    if failed and len(failed) == len(todo):   # 하나도 못 들었으면 짐작으로 덮어쓰지 않는다
+        raise RuntimeError(f"영상 소리를 받아쓰지 못했습니다 — 자막은 그대로 두었습니다. 원인: {failed[0]}")
     synced_ids = {c["id"] for c in todo}
     tl["subs_before_sync"] = subs   # 되돌리기용
     tl["subs"] = [s for s in subs if s.get("clip_id") not in synced_ids] + new
     rpc("agent_save_edit", p_token=TOKEN, p_project=p["project_id"], p_timeline=tl)
     avg = round(100 * sum(rates) / len(rates)) if rates else 0
     return (f"자막 {n_lines}줄 → 한 줄 자막 {len(new)}개로 말에 맞춤(컷 {len(todo)}개 · 받아쓰기와 대사 일치 {avg}%)"
-            + (f" · 소리를 못 받은 컷 {len(failed)}개({', '.join(failed[:4])})는 글자 수로 나눔" if failed else ""))
+            + (f" · 소리를 못 받은 컷 {len(failed)}개는 글자 수로 나눔(예: {failed[0]})" if failed else ""))
 
 @task("intro_plan")
 def t_intro_plan(t):
