@@ -10,7 +10,7 @@ Supabase(중앙 기록 창고)만 바라보고 일합니다.
   새 버전이 시작에 계속 실패하면 이전 버전으로 되돌립니다.
 표준 라이브러리만 씁니다. 설정은 같은 폴더의 config.json(설치할 때 자동 생성)에 있습니다.
 """
-VERSION = "1.68.16"
+VERSION = "1.68.17"
 
 import base64
 import glob
@@ -3644,15 +3644,95 @@ def split_voice_sfx(src, work, label=""):
     return out_v, out_s
 
 
+def media_info(src):
+    """파일 실제 정보: {'fps': 24.0, 'rate': 48000, 'ch': 2}(없는 항목은 빠짐). ffmpeg 안내 글을 바이트로 읽는다(윈도우 한글 경로)."""
+    r = subprocess.run([ffmpeg(), "-hide_banner", "-i", src], capture_output=True, timeout=60)
+    t = (r.stderr or b"").decode("utf-8", "replace")
+    out = {}
+    m = re.search(r"Video:.*?(\d+(?:\.\d+)?) fps", t)
+    if m:
+        out["fps"] = float(m.group(1))
+    m = re.search(r"Audio:.*?(\d+) Hz, ([^,\n]+)", t)
+    if m:
+        out["rate"] = int(m.group(1))
+        lay = m.group(2).strip()
+        mc = re.match(r"(\d+) channels", lay)
+        out["ch"] = int(mc.group(1)) if mc else {"mono": 1, "stereo": 2}.get(lay.split("(")[0], 0)
+    return out
+
+
+XML_SAFE = re.compile(r"[^A-Za-z0-9_\-]")
+
+
+def xml_safe(nm):
+    """소스 폴더·파일 이름: 영문·숫자·-·_ 만(12/22 대표 규칙 — 프리미어 다시 연결 오류 방지). 나머지 글자는 _로."""
+    base, ext = os.path.splitext(nm)
+    return (re.sub(r"_+", "_", XML_SAFE.sub("_", base)).strip("_") or "file") + re.sub(r"[^A-Za-z0-9.]", "", ext)
+
+
+def verify_edit_xml(xml_path, root):
+    """압축 전 확인(12/22 대표 규칙 5): XML에 적힌 파일이 모두 폴더에 있는지, 소리는 48kHz·스테레오인지, 영상 fps·채널·샘플레이트가 XML과 같은지.
+    문제 목록을 돌려준다(비었으면 통과)."""
+    import urllib.parse
+    import xml.etree.ElementTree as ET
+    probs = []
+    tree = ET.parse(xml_path)
+    rootabs = os.path.abspath(root)
+    seen = set()
+    for f in tree.iter("file"):
+        pu = f.findtext("pathurl")
+        if not pu:
+            continue
+        p_ = urllib.parse.unquote(pu.replace("file://localhost", ""))
+        if re.match(r"^/[A-Za-z]:/", p_):
+            p_ = p_[1:]
+        p_ = os.path.normpath(p_)
+        if p_ in seen:
+            continue
+        seen.add(p_)
+        nm = os.path.basename(p_)
+        if not os.path.exists(p_):
+            probs.append(f"{nm}: XML에 있는데 폴더에 없음")
+            continue
+        rel = os.path.relpath(os.path.abspath(p_), rootabs).replace("\\", "/")
+        if rel.startswith(".."):
+            probs.append(f"{nm}: 내보내기 폴더 밖에 있음")
+        elif not re.fullmatch(r"[A-Za-z0-9_\-./]+", rel):
+            probs.append(f"{rel}: 이름에 영문·숫자·-·_ 아닌 글자")
+        info = media_info(p_)
+        tb = int(f.findtext("rate/timebase") or 0)
+        if f.find("media/video") is not None:
+            if not info.get("fps") or abs(info["fps"] - tb) > 0.05 and abs(info["fps"] - tb * 1000 / 1001) > 0.01:
+                probs.append(f"{nm}: 영상 {info.get('fps')}fps인데 XML은 {tb}fps")
+        a = f.find("media/audio")
+        if a is not None:
+            want_r = int(a.findtext("samplecharacteristics/samplerate") or 0)
+            want_c = int(a.findtext("channelcount") or 0)
+            if info.get("rate") != want_r or info.get("ch") != want_c:
+                probs.append(f"{nm}: 실제 {info.get('rate')}Hz·{info.get('ch')}채널인데 XML은 {want_r}Hz·{want_c}채널")
+            if not nm.lower().endswith(".wav"):
+                probs.append(f"{nm}: 소리가 WAV가 아님")
+    seqs = [int(x.findtext("rate/timebase") or 0) for x in tree.iter("sequence")]
+    vf = [x for x in tree.iter("file") if x.find("media/video") is not None]
+    if vf and seqs and any(t != int(vf[0].findtext("rate/timebase") or 0) for t in seqs):
+        probs.append(f"시퀀스 fps {sorted(set(seqs))}가 영상 원본과 다름")
+    return probs
+
+
 def edit_xml(path, name, clips, srcs, musics, vos, W, H, total, root, iso):
     """편집 프로젝트 XML(FCP7 xmeml — 프리미어 프로·다빈치). 12/16 대표 지시: 소스를 종류별·씬별로 나눈다.
     빈(폴더): 영상/대사/효과음(씬별) · 음악 · 내레이션. 시퀀스: 전체 + 씬마다 하나.
-    줄: V1 영상 · A1·A2 대사 · A3·A4 효과음·현장음 · A5·A6 배경음악 · A7·A8 내레이션. 파일은 root/소스/종류/씬/ 에 복사."""
+    줄: V1 영상 · A1·A2 대사 · A3·A4 효과음·현장음 · A5·A6 배경음악 · A7·A8 내레이션.
+    12/22 대표 규칙(다음 화·수정본도 그대로): 파일은 root/source/{video,dialogue,sfx,music,narration}/S01…/ 에, 이름은 영문·숫자·-·_ 만.
+    소리는 모두 WAV 48kHz 스테레오. XML·시퀀스 fps = 영상 원본 fps(지금 24)."""
     import urllib.parse
     from xml.sax.saxutils import escape as x
-    fps = 30
+    src_fps = next((media_info(s_).get("fps") for s_ in srcs[:3] if media_info(s_).get("fps")), 24.0)
+    fps = int(round(src_fps))
+    ntsc = abs(src_fps - fps) > 0.01   # 23.976처럼
     fr = lambda s_: int(round(float(s_) * fps))
-    rate = f"<rate><timebase>{fps}</timebase><ntsc>FALSE</ntsc></rate>"
+    rate = f"<rate><timebase>{fps}</timebase><ntsc>{'TRUE' if ntsc else 'FALSE'}</ntsc></rate>"
+    to_wav = lambda a, b: ff("-i", a, "-vn", "-ac", "2", "-ar", "48000", "-c:a", "pcm_s16le", b)
     def url(p_):
         p_ = os.path.abspath(p_).replace("\\", "/")
         if not p_.startswith("/"):
@@ -3668,7 +3748,8 @@ def edit_xml(path, name, clips, srcs, musics, vos, W, H, total, root, iso):
         aud = "" if video else "<audio><samplecharacteristics><depth>16</depth><samplerate>48000</samplerate></samplecharacteristics><channelcount>2</channelcount></audio>"
         return f'<file id="{fid}"><name>{x(os.path.basename(p_))}</name><pathurl>{url(p_)}</pathurl>{rate}<duration>{durf}</duration><media>{vid}{aud}</media></file>'
     def place(kind, scene, nm, src_path, video, convert=None):
-        d_ = os.path.join(root, "소스", kind, scene) if scene else os.path.join(root, "소스", kind)
+        nm = xml_safe(nm)
+        d_ = os.path.join(root, "source", kind, scene) if scene else os.path.join(root, "source", kind)
         os.makedirs(d_, exist_ok=True)
         dst = os.path.join(d_, nm)
         if not os.path.exists(dst):
@@ -3686,22 +3767,21 @@ def edit_xml(path, name, clips, srcs, musics, vos, W, H, total, root, iso):
         sc, code = scene_of(c), (c.get("code") or f"clip{i}").replace("/", "_")
         k = os.path.abspath(src)
         if k not in per_src:
-            vf = place("영상", sc, f"{code}.mp4", src, True, lambda a, b: ff("-i", a, "-an", "-c:v", "copy", b))
+            vf = place("video", sc, f"{code}.mp4", src, True, lambda a, b: ff("-i", a, "-an", "-c:v", "copy", b))
             sp = iso.get(k)
             if sp:
-                af = place("대사", sc, f"{code}_대사.wav", sp[0], False)
-                sf = place("효과음", sc, f"{code}_효과음·현장음.wav", sp[1], False)
+                af = place("dialogue", sc, f"{code}_dialogue.wav", sp[0], False, to_wav)
+                sf = place("sfx", sc, f"{code}_sfx.wav", sp[1], False, to_wav)
             elif has_audio(src):
-                af = place("대사", sc, f"{code}_소리(대사+현장음).wav", src, False,
-                           lambda a, b: ff("-i", a, "-vn", "-ac", "2", "-ar", "48000", "-c:a", "pcm_s16le", b))
+                af = place("dialogue", sc, f"{code}_dialogue_with_sfx.wav", src, False, to_wav)
                 sf = None
             else:
                 af = sf = None
             per_src[k] = (vf, af, sf)
         vf, af, sf = per_src[k]
         items.append({"i": i, "c": c, "scene": sc, "code": code, "v": vf, "a": af, "s": sf})
-    mus = [(j, m, place("음악", "", f"music_{j}{os.path.splitext(loc)[1] or '.mp3'}", loc, False)) for j, (m, loc) in enumerate(musics, 1)]
-    nar = [(j, v, place("내레이션", "", f"narration_{j}{os.path.splitext(loc)[1] or '.mp3'}", loc, False)) for j, (v, loc) in enumerate(vos or [], 1)]
+    mus = [(j, m, place("music", "", f"music_{j:02d}.wav", loc, False, to_wav)) for j, (m, loc) in enumerate(musics, 1)]
+    nar = [(j, v, place("narration", "", f"narration_{j:02d}.wav", loc, False, to_wav)) for j, (v, loc) in enumerate(vos or [], 1)]
     def lvl(g):
         return ("" if abs(g - 1) < 0.01 else
                 f'<filter><effect><name>Audio Levels</name><effectid>audiolevels</effectid><effecttype>audiolevels</effecttype><mediatype>audio</mediatype>'
@@ -3773,7 +3853,7 @@ def edit_xml(path, name, clips, srcs, musics, vos, W, H, total, root, iso):
            + "".join(bins) + bin_("시퀀스", seqs) + "</children></project></xmeml>")
     with open(path, "w", encoding="utf-8") as f:
         f.write(xml)
-    return {"scenes": len(scenes), "files": len(files), "sfx": any(it["s"] for it in items)}
+    return {"scenes": len(scenes), "files": len(files), "sfx": any(it["s"] for it in items), "fps": fps}
 
 
 def diarized_swap(voice_wav, lines, speakers, secs, work, out_wav, cut, ep):
@@ -9897,17 +9977,28 @@ def t_assemble(t):
                         if "401" in str(ex) or "quota" in str(ex).lower() or "키" in str(ex):
                             break
             try:
-                info = edit_xml(os.path.join(d, f"{tag}_프리미어·다빈치.xml"), f"{tag} {e.get('title') or ''}".strip(),
+                xml_path = os.path.join(d, f"{tag}_premiere.xml")
+                info = edit_xml(xml_path, f"{tag} {e.get('title') or ''}".strip(),
                                 clips, srcs, musics, vo_locals, even(W), even(H), total, d, {k: v for k, v in iso.items() if v})
-                files["xml"] = True
+                upd(progress="편집용: XML과 소스 파일 맞는지 확인 중")
+                probs = verify_edit_xml(xml_path, d)
+                info["check"] = "통과" if not probs else probs[:20]
+                files["xml"] = not probs
                 files["xml_info"] = info
+                if probs:
+                    log("편집 XML 확인 실패: " + " / ".join(probs[:10]))
+                    files["xml_error"] = "XML과 소스가 맞지 않음: " + " / ".join(probs[:5])
+                    notify(f"{tag} 편집 XML 확인 실패", "\n".join(probs[:8]))
             except Exception as ex:
                 log(f"편집 XML 실패(완성본은 정상): {ex}")
+                files["xml_error"] = str(ex)[:300]
             with open(os.path.join(d, "편집정보.json"), "w", encoding="utf-8") as f:
                 json.dump({"episode": e, "rev": r.get("rev"), "seconds": total, "timeline": tl}, f, ensure_ascii=False, indent=2)
             files["folder"] = d
             files["platform"] = PLATFORM
             try:
+                if files.get("xml_error"):
+                    raise RuntimeError("XML·소스 확인을 통과하지 못해 편집용 묶음을 만들지 않았습니다 — " + files["xml_error"])
                 upd(progress="편집용 묶음(zip) 만드는 중")
                 files["dl"] = export_package(d, tag, e, clips, srcs, total, base, final, upd)
             except Exception as ex:
@@ -9948,22 +10039,22 @@ EXPORT_README = """{tag} 편집용 묶음 — NYX WHITE DIRECTOR
   {tag}_대사자막.srt ......... 대사 자막(있을 때)
   {tag}_소개자막.srt / .ass ... 인물 소개·시점 자막(.ass는 위치·크기 포함)
 
-[소스 — 종류별·씬별로 나눈 원본]
-  소스/영상/S01, S02 … ...... 컷 영상(소리 없음, 자르기 전 원본)
-  소스/대사/S01 … ............ 컷마다 대사만 뽑은 소리(ElevenLabs Voice Isolator)
-  소스/효과음/S01 … .......... 컷마다 효과음·현장음(대사가 나오는 동안은 크게 줄임 — 대사 없는 구간은 원래 그대로)
-  소스/음악/ ................. 배경음악 원본
-  소스/내레이션/ ............. 내레이션 원본
-  ※ 대사·효과음 나누기가 안 된 컷은 '대사' 폴더에 '소리(대사+현장음)'로 들어 있습니다.
+[source — 종류별·씬별로 나눈 원본 · 이름은 영문·숫자·-·_ 만 · 소리는 모두 WAV 48kHz 스테레오]
+  source/video/S01 … ........ 컷 영상(소리 없음, 자르기 전 원본 · 예: E01-S01-G01.mp4)
+  source/dialogue/S01 … ..... 컷마다 대사만 뽑은 소리(예: E01-S01-G01_dialogue.wav)
+  source/sfx/S01 … .......... 컷마다 효과음·현장음(예: E01-S01-G01_sfx.wav · 대사가 나오는 동안은 크게 줄임)
+  source/music/ ............. 배경음악(music_01.wav …)
+  source/narration/ ......... 내레이션(narration_01.wav …)
+  ※ 대사·효과음 나누기가 안 된 컷은 dialogue 폴더에 '_dialogue_with_sfx.wav'로 들어 있습니다.
   컷별/ ...................... 타임라인 순서대로 자른 그대로의 컷(소리 포함) — 파일 이름 앞 숫자 = 순서
 
 [편집 프로젝트 — 타임라인 그대로 열기]
-  {tag}_프리미어·다빈치.xml
+  {tag}_premiere.xml (시퀀스 {fps}fps = 영상 원본과 같음 · 압축 전에 XML과 소스 파일을 모두 대조해 확인함)
     Premiere Pro: 파일 > 가져오기 / DaVinci Resolve: 파일 > 가져오기 > 타임라인
     · 빈(폴더): 영상 · 대사 · 효과음·현장음(각각 씬별) · 음악 · 내레이션 · 시퀀스
     · 시퀀스: '{tag} 전체' + 씬마다 하나(S01, S02 …)
     · 줄: V1 영상 · A1·A2 대사 · A3·A4 효과음·현장음 · A5·A6 배경음악 · A7·A8 내레이션 (크기·위치 그대로)
-    '미디어 오프라인'이 뜨면 압축을 푼 폴더의 '소스' 폴더를 지정해 다시 연결하세요(이름으로 한 번에 연결됨).
+    '미디어 오프라인'이 뜨면 압축을 푼 폴더의 'source' 폴더를 지정해 다시 연결하세요(이름으로 한 번에 연결됨).
   캡컷·브루 등 XML을 못 여는 프로그램: '영상만(자막없음·무음)' + 소리 파일들을 0초에 맞춰 깔고 자막 .srt를 불러오면 같은 결과입니다.
 
   편집정보.json ............... 타임라인 원본 데이터(보관용)
@@ -9985,7 +10076,8 @@ def export_package(d, tag, e, clips, srcs, total, base, final, upd):
                "-pix_fmt", "yuv420p", "-c:a", "aac", "-b:a", "256k", out)
     burn = ""
     with open(os.path.join(d, "읽어보기.txt"), "w", encoding="utf-8") as f:
-        f.write(EXPORT_README.format(tag=tag, when=f"{datetime.now():%Y-%m-%d %H:%M}", secs=total, n=len(clips), burn=burn))
+        f.write(EXPORT_README.format(tag=tag, when=f"{datetime.now():%Y-%m-%d %H:%M}", secs=total, n=len(clips), burn=burn,
+                                     fps=next((media_info(s_).get("fps") for s_ in srcs[:1]), 24) or 24))
     zpath = os.path.join(HOME, "work", f"{tag}_전체_편집용_{uuid.uuid4().hex[:6]}.zip")   # OneDrive 폴더가 아닌 작업 폴더에(동기화 부담 없게)
     root = f"{tag}_편집용"
     with zipfile.ZipFile(zpath, "w", zipfile.ZIP_STORED, allowZip64=True) as z:
