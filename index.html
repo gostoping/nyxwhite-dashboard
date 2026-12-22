@@ -755,7 +755,7 @@ Supabase(중앙 기록 창고)만 바라보고 일합니다.
   새 버전이 시작에 계속 실패하면 이전 버전으로 되돌립니다.
 표준 라이브러리만 씁니다. 설정은 같은 폴더의 config.json(설치할 때 자동 생성)에 있습니다.
 """
-VERSION = "1.68.15"
+VERSION = "1.68.16"
 
 import base64
 import glob
@@ -8422,6 +8422,9 @@ def ms_revise(t, cut):
     cur = {k: st.get(k) for k in ("title", "references", "cast", "ref_notes", "location", "screen_direction", "lighting", "connect_prev", "ambience",
                                   "rules_extra", "shots", "hold_end", "narration_slot", "checkpoint")}
     body = next((b for n, _, b in split_scenes((ctx.get("script") or {}).get("content") or "") if n == cut["scene_no"]), "")
+    sprops = scene_bible_props(ctx, body, epno)   # 보완할 때도 바이블 소품은 인물만큼 지킨다(12/22)
+    props_txt = ("\n[★이 씬의 바이블 소품 — 인물만큼 중요] " + ", ".join(p["name"] + (f"({'·'.join(p['owners'])}이(가) 지님)" if p["owners"] else "") for p in sprops)
+                 + "\n이 소품이 화면에 보이는 생성은 references에 반드시 넣고(사진 그대로), 그 인물의 wardrobe·샷 action에도 적는다. '없어진다·벗겨진다'처럼 적힌 뒤의 샷에는 넣지 않는다.\n") if sprops else ""
     user = f"""{epno}화 {cut['code']} 생성을 대표 요청대로 고쳐 다시 설계한다(v2). 같은 대사·같은 장면 범위, 요청한 것만 바꾸고 나머지는 지금 설계를 지킨다.
 [대표 요청 — 최우선]
 {cut.get('fix_request') or '(없음: 지금 설계를 더 좋게)'}
@@ -8431,7 +8434,7 @@ def ms_revise(t, cut):
 
 [이 씬 대본]
 {body[:5000]}
-
+{props_txt}
 답은 생성 하나만: <json>{{"generations": [{{...}}]}}</json>"""
     dmodel = setting(ctx, "generation", "claude_director", "claude-opus-5-5")
     text, _ = claude(dmodel, ms_system(ctx), user, max_tokens=12000, stage="director", episode_id=ep, scene_no=cut["scene_no"], cut_code=cut.get("code"),
@@ -8439,7 +8442,10 @@ def ms_revise(t, cut):
     g = next((x for x in (safe_json(text).get("generations") or []) if isinstance(x, dict) and x.get("shots")), None)
     if not g:
         raise RuntimeError("감독 보완 답이 형식에 맞지 않았습니다. 다시 시도해 주세요")
+    addp = ms_enforce_props(ctx, g, sprops)
     c, fixes = ms_cut_from(ctx, epno, cut["scene_no"], cut["cut_no"], cut.get("scene_heading"), g)
+    if addp:
+        fixes = list(fixes or []) + [f"바이블 소품 참고 사진 추가: {', '.join(addp)}"]
     if not c:
         raise RuntimeError("감독 보완 결과에 샷이 없습니다")
     approved = owner_approved(cut["id"])
