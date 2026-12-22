@@ -10,7 +10,7 @@ Supabase(중앙 기록 창고)만 바라보고 일합니다.
   새 버전이 시작에 계속 실패하면 이전 버전으로 되돌립니다.
 표준 라이브러리만 씁니다. 설정은 같은 폴더의 config.json(설치할 때 자동 생성)에 있습니다.
 """
-VERSION = "1.68.7"
+VERSION = "1.68.8"
 
 import base64
 import glob
@@ -7913,8 +7913,8 @@ AUTO_STAGES = ["대본", "바이블 소재", "프롬프트", "영상", "타임�
 AUTO_TICK = 45
 
 
-def auto_wait(kind, text, cut_id=None):
-    return {"kind": kind, "text": text[:300], "cut_id": cut_id}
+def auto_wait(kind, text, cut_id=None, scenes=None):
+    return {"kind": kind, "text": text[:300], "cut_id": cut_id, **({"scenes": scenes} if scenes else {})}
 
 
 def auto_needed_chars(ctx):
@@ -8050,7 +8050,9 @@ def auto_s2_prompt(run, ep, st, es, ctx):
     if any(t["kind"] == "director" and not t.get("cut_id") for t in st.get("tasks") or []):
         return False, None
     if es.get("dir_tries", 0) >= 2:
-        return False, auto_wait("fail", f"{ep['number']}화 S#{', S#'.join(map(str, missing[:6]))} 생성 리스트를 만들지 못했습니다 — 제작 탭에서 확인해 주세요")
+        # 어디서 보라고만 하지 말고 원인과 해결 버튼을 같이(대표 지적 12/22): 홈·제작 탭에 '이 씬 다시 설계' 버튼이 뜬다
+        return False, auto_wait("design", f"{ep['number']}화 S#{', S#'.join(map(str, missing[:6]))} 생성 리스트를 두 번 시도했지만 만들지 못했습니다(감독 답이 잘리거나 형식이 깨짐). "
+                                          f"'다시 설계'를 누르면 감독이 이 씬만 다시 짜고 자동 진행이 이어집니다", scenes=missing)
     rpc("agent_add_task", p_token=TOKEN, p={"kind": "director", "episode_id": ep["id"], "payload": {"scenes": missing, "auto_run": run["id"]}})
     es["dir_tries"] = es.get("dir_tries", 0) + 1
     return False, None

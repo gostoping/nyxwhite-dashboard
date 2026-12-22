@@ -755,7 +755,7 @@ Supabase(중앙 기록 창고)만 바라보고 일합니다.
   새 버전이 시작에 계속 실패하면 이전 버전으로 되돌립니다.
 표준 라이브러리만 씁니다. 설정은 같은 폴더의 config.json(설치할 때 자동 생성)에 있습니다.
 """
-VERSION = "1.68.7"
+VERSION = "1.68.8"
 
 import base64
 import glob
@@ -8658,8 +8658,8 @@ AUTO_STAGES = ["대본", "바이블 소재", "프롬프트", "영상", "타임�
 AUTO_TICK = 45
 
 
-def auto_wait(kind, text, cut_id=None):
-    return {"kind": kind, "text": text[:300], "cut_id": cut_id}
+def auto_wait(kind, text, cut_id=None, scenes=None):
+    return {"kind": kind, "text": text[:300], "cut_id": cut_id, **({"scenes": scenes} if scenes else {})}
 
 
 def auto_needed_chars(ctx):
@@ -8795,7 +8795,9 @@ def auto_s2_prompt(run, ep, st, es, ctx):
     if any(t["kind"] == "director" and not t.get("cut_id") for t in st.get("tasks") or []):
         return False, None
     if es.get("dir_tries", 0) >= 2:
-        return False, auto_wait("fail", f"{ep['number']}화 S#{', S#'.join(map(str, missing[:6]))} 생성 리스트를 만들지 못했습니다 — 제작 탭에서 확인해 주세요")
+        # 어디서 보라고만 하지 말고 원인과 해결 버튼을 같이(대표 지적 12/22): 홈·제작 탭에 '이 씬 다시 설계' 버튼이 뜬다
+        return False, auto_wait("design", f"{ep['number']}화 S#{', S#'.join(map(str, missing[:6]))} 생성 리스트를 두 번 시도했지만 만들지 못했습니다(감독 답이 잘리거나 형식이 깨짐). "
+                                          f"'다시 설계'를 누르면 감독이 이 씬만 다시 짜고 자동 진행이 이어집니다", scenes=missing)
     rpc("agent_add_task", p_token=TOKEN, p={"kind": "director", "episode_id": ep["id"], "payload": {"scenes": missing, "auto_run": run["id"]}})
     es["dir_tries"] = es.get("dir_tries", 0) + 1
     return False, None
@@ -11733,7 +11735,17 @@ async function agentRows() {
 const AUTO_STAGES = ['대본', '바이블 소재', '프롬프트', '영상', '타임라인', '결과물'];
 const AUTO_SUB = ['정리·확정', '인물·장소·소품', '생성·샷 리스트', '480p 생성', '조립·자막', '미리보기'];
 const AUTO_TAB = ['scripts', 'bible', 'production', 'production', 'edit', 'edit'];
-const AUTO_WAIT_KIND = { proposal: '대본 흐름 제안', script: '대본 없음', bible: '인물 시트', fail: '실패', twice: '두 번 실패', budget: '예산 한도' };
+const AUTO_WAIT_KIND = { proposal: '대본 흐름 제안', script: '대본 없음', bible: '인물 시트', fail: '실패', twice: '두 번 실패', budget: '예산 한도', design: '설계 실패' };
+// 자동 진행 중 설계 실패한 씬을 그 자리에서 다시 설계(홈·제작 탭 공통 — '어디서 보라'만 하지 않고 해결 버튼을 준다 12/22)
+async function redesignScenes(epId, scenes, runId) {
+  const sc = (scenes || []).map(Number).filter(Boolean);
+  if (!sc.length) return toast('다시 설계할 씬을 찾지 못했습니다');
+  if (!confirm(`S#${sc.join(', S#')}을(를) 감독이 다시 설계합니다(씬당 Claude 비용 약 ₩500~1,000).\n끝나면 자동 진행이 그대로 이어집니다.`)) return false;
+  await q(S.sb.from('pipeline_tasks').insert({ kind: 'director', episode_id: epId, payload: { scenes: sc, ...(runId ? { auto_run: runId } : {}) } }));
+  if (runId) await q(S.sb.rpc('nyx_auto_control', { p_id: runId, p_action: 'kick' })).catch(() => {});
+  toast(`S#${sc.join(', S#')} 다시 설계를 맡겼습니다. 몇 분 뒤 제작 탭에 생성 리스트가 나옵니다`);
+  return true;
+}
 // 진행 방식(완전 자동 / 단계별 수동): 화면마다 오른쪽 위. 이 브라우저에 기억
 S.mode = (() => { try { return localStorage.getItem('nyx.mode') || 'auto'; } catch (e) { return 'auto'; } })();
 const modeSeg = () => `<div class="modeseg" role="group" aria-label="진행 방식"><button data-mode="auto" class="${S.mode === 'auto' ? 'on' : ''}">완전 자동</button><button data-mode="manual" class="${S.mode === 'manual' ? 'on' : ''}">단계별 수동</button></div>`;
@@ -11987,6 +11999,7 @@ async function viewHome(main) {
     <div class="tt">${epNo(ep) && !String(w.text).startsWith(epNo(ep) + '화') ? `<b>${epNo(ep)}화</b> ` : ''}${esc(w.text)}</div><div class="row" style="gap:6px">${w.kind === 'proposal' || w.kind === 'script' ? `<button class="btn dark" data-hgo="scripts" data-ep="${ep}">보고 정하기</button>`
       : w.kind === 'bible' ? `<button class="btn dark" data-hgo="bible">바이블에서 보기</button>`
       : w.kind === 'budget' ? `<button class="btn dark" data-hbud="${run.id}" data-cur="${run.budget_krw}">예산 늘리기</button>`
+      : w.kind === 'design' ? `<button class="btn dark" data-hredesign="${ep}" data-scenes="${(w.scenes || []).join(',')}" data-run="${run.id}">🎬 다시 설계</button><button class="btn" data-hgo="production" data-ep="${ep}">제작 탭에서 보기</button>`
       : w.kind === 'twice' ? `<button class="btn dark" data-hgo="production" data-ep="${ep}">보고 다시 만들기</button>${w.cut_id ? `<button class="btn" data-hskip="${w.cut_id}" data-run="${run.id}">이 생성 없이 진행</button>` : ''}`
       : `<button class="btn dark" data-hgo="${AUTO_TAB[run.state?.[ep]?.stage ?? 0]}" data-ep="${ep}">보기</button>`}</div></div>`));
   Object.entries(propsBy).forEach(([ep, ps]) => { if (waits.some(x => x.ep === ep && x.w.kind === 'proposal')) return;
@@ -12040,6 +12053,9 @@ async function viewHome(main) {
     const v = prompt('새 예산 한도(원)', String(Math.round(Number(b.dataset.cur) * 1.5 / 10000) * 10000)); if (!v) return;
     await q(S.sb.from('auto_runs').update({ budget_krw: Math.max(0, parseInt(v.replace(/[^\d]/g, ''), 10) || 0) }).eq('id', b.dataset.hbud));
     await q(S.sb.rpc('nyx_auto_control', { p_id: b.dataset.hbud, p_action: 'kick' })); toast('예산을 늘렸습니다 — 곧 이어 갑니다'); go('home');
+  }));
+  main.querySelectorAll('[data-hredesign]').forEach(b => b.onclick = guard(async () => {
+    if (await redesignScenes(b.dataset.hredesign, b.dataset.scenes.split(','), b.dataset.run)) go('home');
   }));
   main.querySelectorAll('[data-hskip]').forEach(b => b.onclick = guard(async () => {
     if (!confirm('이 생성은 빼고 타임라인을 만듭니다. 나중에 제작 탭에서 따로 만들 수 있습니다.')) return;
@@ -16865,13 +16881,17 @@ async function prodAutoBody(ep) {
     .find(r => (r.episode_ids || []).includes(ep.id));
   const f0 = [0, 1, 2, 3, 4, 5].find(i => !st.done.has(i)) ?? 0;
   const est = Math.round(st.left.reduce((a, c) => a + Number(c.est_usd || 0), 0) * rate) || (st.ms.length ? 0 : 56000);
-  box.innerHTML = `${live ? `<div class="msg" style="margin:8px 0">이 화는 지금 자동 실행 중입니다(${AUTO_STAGES[live.from_stage]}부터 ${AUTO_STAGES[live.to_stage]}까지 · 지금 ${AUTO_STAGES[live.state?.[ep.id]?.stage ?? live.from_stage]}${live.state?.[ep.id]?.waiting ? ' · 멈춤: ' + esc(live.state[ep.id].waiting.text) : ''}). <a href="#home" id="pAutoHome">홈에서 보기</a></div>` : ''}
+  box.innerHTML = `${live ? `<div class="msg" style="margin:8px 0">이 화는 지금 자동 실행 중입니다(${AUTO_STAGES[live.from_stage]}부터 ${AUTO_STAGES[live.to_stage]}까지 · 지금 ${AUTO_STAGES[live.state?.[ep.id]?.stage ?? live.from_stage]}${live.state?.[ep.id]?.waiting ? ' · 멈춤: ' + esc(live.state[ep.id].waiting.text) : ''}).${live.state?.[ep.id]?.waiting?.kind === 'design' ? ` <button class="btn small dark" id="pAutoRedesign">🎬 다시 설계</button>` : ''} <a href="#home" id="pAutoHome">홈에서 진행 보기</a></div>` : ''}
     ${rangePick('pRange', f0, 5, st.done)}
     <div class="row" style="gap:6px;margin-top:8px">예산 한도 ₩<input id="pBudget" type="number" step="10000" min="0" style="width:120px" value="${Math.max(30000, Math.ceil(est * 1.3 / 10000) * 10000)}">
       <span class="quiet" style="font-size:12.5px">남은 생성 ${st.left.length}개 · 예상 약 ₩${est.toLocaleString()}</span>
       <button class="btn primary small" id="pAutoGo" style="margin-left:auto">${ep.number}화 자동으로 시작</button></div>`;
   bindRangePick('pRange', st.done);
   const ah = $('#pAutoHome'); if (ah) ah.onclick = e => { e.preventDefault(); go('home'); };
+  { const rb = $('#pAutoRedesign'); if (rb) rb.onclick = guard(async () => {
+      const w = live.state?.[ep.id]?.waiting;
+      if (await redesignScenes(ep.id, w?.scenes || [], live.id)) renderProduction(ep, true);
+  }); }
   $('#pAutoGo').onclick = guard(async () => {
     const [f, t] = rangeOf('pRange'), bud = parseInt($('#pBudget').value, 10) || 0;
     if (t >= 3 && f <= 3 && bud <= 0) return toast('영상까지 가려면 예산 한도를 정하세요');
