@@ -755,7 +755,7 @@ Supabase(중앙 기록 창고)만 바라보고 일합니다.
   새 버전이 시작에 계속 실패하면 이전 버전으로 되돌립니다.
 표준 라이브러리만 씁니다. 설정은 같은 폴더의 config.json(설치할 때 자동 생성)에 있습니다.
 """
-VERSION = "1.68.20"
+VERSION = "1.68.21"
 
 import base64
 import glob
@@ -10685,6 +10685,9 @@ def t_line_fix(t):
             raise RuntimeError(f"{code}: 기준을 넘는 소리를 세 번 다 만들지 못해 넣지 않았습니다(원래 그대로). " + " / ".join(fails[:3]))
         # 통과한 후보 → 새 테이크(영상은 원본 그대로 복사, 소리만 바꿈)
         progress(f"{code}: 후보 {len(cands)}개 올리는 중")
+        cut_id = tk.get("cut_id") or (rpc("agent_get_take", p_token=TOKEN, p_id=c["take_id"]) or {}).get("cut_id")
+        if not cut_id:
+            raise RuntimeError(f"{code}: 원래 테이크의 컷을 찾지 못했습니다")
         keep_dir = os.path.join(HOME, "takes_linefix")
         os.makedirs(keep_dir, exist_ok=True)
         sid = (ed.get("episode") or {}).get("series_id") or "series"
@@ -10693,7 +10696,7 @@ def t_line_fix(t):
             mp4 = os.path.join(keep_dir, f"{c['take_id'][:8]}_{uuid.uuid4().hex[:6]}.mp4")
             ff("-i", src, "-i", cd["wav"], "-map", "0:v", "-map", "1:a", "-c:v", "copy", "-c:a", "aac", "-b:a", "256k", "-ar", "48000", "-ac", "2",
                "-movflags", "+faststart", mp4)
-            new_id = rpc("agent_save_take", p_token=TOKEN, p={"cut_id": tk.get("cut_id"), "model": "line_fix", "resolution": tk.get("resolution"),
+            new_id = rpc("agent_save_take", p_token=TOKEN, p={"cut_id": cut_id, "model": "line_fix", "resolution": tk.get("resolution"),
                                                              "seconds": int(round(float(tk.get("seconds") or media_secs(mp4)))), "status": "completed", "usd": 0})
             base = f"{sid}/E{int((ed.get('episode') or {}).get('number') or 0):02d}/linefix/{new_id}"
             pub = {}
@@ -10710,7 +10713,7 @@ def t_line_fix(t):
         ed2 = rpc("agent_get_edit", p_token=TOKEN, p_project=p["project_id"]) or {}
         tl2 = (ed2.get("project") or {}).get("timeline") or tl
         fixes = [x for x in tl2.get("line_fixes") or [] if x.get("id") != p.get("fix_id")]
-        fixes.append({"id": p.get("fix_id") or ("lf" + uuid.uuid4().hex[:6]), "clip_id": c["id"], "cut_id": tk.get("cut_id"), "code": code,
+        fixes.append({"id": p.get("fix_id") or ("lf" + uuid.uuid4().hex[:6]), "clip_id": c["id"], "cut_id": cut_id, "code": code,
                       "old": old, "new": new, "before": before, "after": after, "start": S, "end": E, "from_take": c["take_id"],
                       "cands": out_c, "status": "ready", "at": datetime.now().isoformat(timespec="seconds"),
                       "fails": fails})
