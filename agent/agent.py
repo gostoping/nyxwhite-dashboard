@@ -10,7 +10,7 @@ Supabase(중앙 기록 창고)만 바라보고 일합니다.
   새 버전이 시작에 계속 실패하면 이전 버전으로 되돌립니다.
 표준 라이브러리만 씁니다. 설정은 같은 폴더의 config.json(설치할 때 자동 생성)에 있습니다.
 """
-VERSION = "1.68.23"
+VERSION = "1.68.24"
 
 import base64
 import glob
@@ -10563,6 +10563,10 @@ def export_package(d, tag, e, clips, srcs, total, base, final, upd):
            "zip": storage_upload_parts(base + "_all.zip", zpath, "application/zip")}
     out["final"]["name"] = f"{tag}_final.mp4"
     out["zip"]["name"] = f"{tag}_edit_package.zip"
+    xml_p = os.path.join(d, f"{tag}_premiere.xml")   # 12/24 대표 요청: XML만 따로 받기
+    if os.path.exists(xml_p):
+        out["xml"] = storage_upload_parts(base + "_premiere.xml", xml_p, "application/xml")
+        out["xml"]["name"] = f"{tag}_premiere.xml"
     try:
         os.remove(zpath)
     except OSError:

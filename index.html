@@ -755,7 +755,7 @@ Supabase(중앙 기록 창고)만 바라보고 일합니다.
   새 버전이 시작에 계속 실패하면 이전 버전으로 되돌립니다.
 표준 라이브러리만 씁니다. 설정은 같은 폴더의 config.json(설치할 때 자동 생성)에 있습니다.
 """
-VERSION = "1.68.23"
+VERSION = "1.68.24"
 
 import base64
 import glob
@@ -11308,6 +11308,10 @@ def export_package(d, tag, e, clips, srcs, total, base, final, upd):
            "zip": storage_upload_parts(base + "_all.zip", zpath, "application/zip")}
     out["final"]["name"] = f"{tag}_final.mp4"
     out["zip"]["name"] = f"{tag}_edit_package.zip"
+    xml_p = os.path.join(d, f"{tag}_premiere.xml")   # 12/24 대표 요청: XML만 따로 받기
+    if os.path.exists(xml_p):
+        out["xml"] = storage_upload_parts(base + "_premiere.xml", xml_p, "application/xml")
+        out["xml"]["name"] = f"{tag}_premiere.xml"
     try:
         os.remove(zpath)
     except OSError:
@@ -20853,7 +20857,7 @@ function edDlButtons(r, small) {
   const dl = r.files?.dl;
   if (!dl) return small ? '' : `<div class="quiet" style="margin-top:6px">${r.files?.dl_error ? '받기 묶음을 만들지 못했습니다: ' + esc(r.files.dl_error) : '이 완성본은 받기 기능 전에 만들어져, 다시 "완성본 내보내기"를 하면 여기서 받을 수 있습니다.'}</div>`;
   const btn = (k, label, cls) => dl[k] ? `<button class="btn small ${cls}" data-dl="${k}" data-rid="${esc(r.id)}" title="${esc(dl[k].name)} · ${mb(dl[k].size)}${dl[k].parts.length > 1 ? ` · 조각 ${dl[k].parts.length}개를 받아 한 파일로 합칩니다` : ''}">${label} <span class="quiet">${mb(dl[k].size)}</span></button>` : '';
-  return `<div class="row" style="gap:6px;margin-top:${small ? 4 : 8}px">${btn('final', '⬇ 완성본 파일', small ? '' : 'primary')}${btn('zip', '⬇ 전체 받기(zip · 편집용)', '')}</div>`;
+  return `<div class="row" style="gap:6px;margin-top:${small ? 4 : 8}px">${btn('final', '⬇ 완성본 파일', small ? '' : 'primary')}${btn('zip', '⬇ 전체 받기(zip · 편집용)', '')}${btn('xml', '⬇ XML 파일(프리미어·다빈치)', '')}</div>${!small && dl.zip && !dl.xml ? '<div class="quiet" style="margin-top:4px">XML만 따로 받기는 이 기능 전에 만든 완성본이라 없습니다 — XML은 전체 받기(zip) 안에 있고, 다시 "완성본 내보내기"를 하면 따로 받을 수 있습니다.</div>' : ''}${!small && dl.xml ? '<div class="quiet" style="margin-top:4px">XML만 받았을 때: 프리미어에서 열면 \'미디어 오프라인\'이 뜰 수 있습니다 — 전체 받기(zip)를 푼 폴더의 source 안 파일 하나를 지정하면 나머지는 이름으로 한 번에 다시 연결됩니다.</div>' : ''}`;
 }
 async function dlParts(spec, btn) {
   const old = btn.innerHTML; btn.disabled = true;
