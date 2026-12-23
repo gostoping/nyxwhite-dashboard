@@ -20852,7 +20852,7 @@ document.addEventListener('pointerdown', e => {
 }, true);
 document.addEventListener('keydown', e => { if (e.key === 'Escape') document.querySelector('.ed-cmenu')?.remove(); });
 // 12/16 완성본 받기: 저장소 한 파일 한도(50MB) 때문에 에이전트가 45MB 조각으로 올린 것을 받아 브라우저에서 한 파일로 다시 붙인다
-const mb = n => n >= 1073741824 ? (n / 1073741824).toFixed(1) + 'GB' : Math.max(1, Math.round(n / 1048576)) + 'MB';
+const mb = n => n >= 1073741824 ? (n / 1073741824).toFixed(1) + 'GB' : n < 1048576 ? Math.max(1, Math.round(n / 1024)) + 'KB' : Math.round(n / 1048576) + 'MB';
 function edDlButtons(r, small) {
   const dl = r.files?.dl;
   if (!dl) return small ? '' : `<div class="quiet" style="margin-top:6px">${r.files?.dl_error ? '받기 묶음을 만들지 못했습니다: ' + esc(r.files.dl_error) : '이 완성본은 받기 기능 전에 만들어져, 다시 "완성본 내보내기"를 하면 여기서 받을 수 있습니다.'}</div>`;
