@@ -10,7 +10,7 @@ Supabase(중앙 기록 창고)만 바라보고 일합니다.
   새 버전이 시작에 계속 실패하면 이전 버전으로 되돌립니다.
 표준 라이브러리만 씁니다. 설정은 같은 폴더의 config.json(설치할 때 자동 생성)에 있습니다.
 """
-VERSION = "1.70.0"
+VERSION = "1.70.1"
 
 import base64
 import glob
@@ -11531,9 +11531,15 @@ def t_qc_scan(t):
                 continue
             med = sorted(x["f0"] for x in ls)[len(ls) // 2]
             for x in ls:
-                dv = (x["f0"] - med) / med
-                if abs(dv) > 0.22:
-                    add(x["t"], "목소리 튐", f"{x['t']:.1f}초 {spk} ‘{x['text']}’ 목소리 높이 {x['f0']:.0f}Hz — 이 인물 평소({med:.0f}Hz)보다 {dv * 100:+.0f}% (다른 목소리로 들릴 수 있음)", "warn")
+                f = x["f0"]
+                while f > med * 1.5:   # 높이 재기의 옥타브(2배·반) 실수는 접어서 본다
+                    f /= 2
+                while f < med / 1.5:
+                    f *= 2
+                x["f0_fold"] = round(f, 1)
+                dv = (f - med) / med
+                if abs(dv) > 0.3:
+                    add(x["t"], "목소리 튐", f"{x['t']:.1f}초 {spk} ‘{x['text']}’ 목소리 높이 {x['f0']:.0f}Hz — 이 인물 평소({med:.0f}Hz)보다 {dv * 100:+.0f}% (외침·속삭임이면 정상일 수 있음 — 귀로 확인)", "warn")
         # 5) 1초마다 장면 모음(눈 확인용)
         progress("1초마다 장면 모음 만드는 중")
         sheets, per = [], 30
