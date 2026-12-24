@@ -10,7 +10,7 @@ Supabase(중앙 기록 창고)만 바라보고 일합니다.
   새 버전이 시작에 계속 실패하면 이전 버전으로 되돌립니다.
 표준 라이브러리만 씁니다. 설정은 같은 폴더의 config.json(설치할 때 자동 생성)에 있습니다.
 """
-VERSION = "1.69.3"
+VERSION = "1.69.4"
 
 import base64
 import glob
@@ -10957,6 +10957,8 @@ def fx_generate(t, ctx, pid, it, base_cut, fpstate, submit_only=False):
     rid = (fpstate.get("items") or {}).get(name, {}).get("request_id")
     take_id = (fpstate.get("items") or {}).get(name, {}).get("gen_take")
     if not rid:
+        if not base_cut.get("id") or not base_cut.get("staging"):
+            raise RuntimeError(f"{name}: 원래 컷(연출 정보)을 찾지 못해 만들지 않았습니다(결제 없음)")
         g = fx_merge_g(base_cut.get("staging") or {}, it.get("g"))
         work = os.path.join(HOME, "work", f"fx_{name}_{uuid.uuid4().hex[:4]}")
         os.makedirs(work, exist_ok=True)
@@ -11014,8 +11016,9 @@ def fx_generate(t, ctx, pid, it, base_cut, fpstate, submit_only=False):
         if code not in (200, 201, 202) or not isinstance(data, dict) or not (data.get("request_id") or data.get("id")):
             raise RuntimeError(f"{name} 생성 요청 실패 {code}: {str(data)[:300]}")
         rid = data.get("request_id") or data.get("id")
+        fx_state_save(pid, name, {"status": "generating", "request_id": rid, "since": datetime.now().isoformat(timespec="seconds")})   # 받자마자 저장(12/24: 뒤에서 실패해 두 번 결제된 일)
         pm = f"{vm['key']}-ref-{body['resolution']}"
-        cost_id = log_cost("video", "higgsfield", pm, {"seconds": body["duration"]}, episode_id=base_cut["episode_id"], scene_no=base_cut.get("scene_no"),
+        cost_id = log_cost("video", "higgsfield", pm, {"seconds": body["duration"]}, episode_id=base_cut.get("episode_id"), scene_no=base_cut.get("scene_no"),
                            cut_id=base_cut.get("code"), outcome="pending", job_id=t["id"], note=f"영상 수정본 {name}")
         take_id = rpc("agent_save_take", p_token=TOKEN, p={"cut_id": base_cut["id"], "model": "fix_pack", "resolution": body["resolution"], "seconds": body["duration"],
                                                             "request_id": rid, "status": "submitted", "cost_event_id": cost_id,
@@ -11276,6 +11279,7 @@ def t_fix_pack(t):
     outdir = os.path.join(HOME, "work", f"{tag}_fix_v1_{(p.get('id') or 'x')[:6]}")
     os.makedirs(outdir, exist_ok=True)
     clip_take = {c["id"]: c.get("take_id") for c in tl.get("clips") or []}
+    clip_cut = {c["id"]: c.get("cut_id") for c in tl.get("clips") or []}
     done, fails, mine = [], [], {}
     for it in p.get("items") or []:   # 먼저 새로 만들 것을 모두 맡긴다(차례로 기다리지 않게) — 이미 맡긴 것은 건너뜀
         cur = (fp.get("items") or {}).get(it["name"]) or {}
@@ -11285,18 +11289,22 @@ def t_fix_pack(t):
             for n, vf in (it.get("voice_from") or {}).items():
                 vf["take"] = clip_take.get(vf.get("clip")) or vf.get("take")
             btk = takes.get(clip_take.get(it["clip"])) or rpc("agent_get_take", p_token=TOKEN, p_id=clip_take.get(it["clip"])) or {}
-            bcut = rpc("agent_get_cut", p_token=TOKEN, p_id=btk.get("cut_id")) or {}
+            bcut = rpc("agent_get_cut", p_token=TOKEN, p_id=clip_cut.get(it["clip"]) or btk.get("cut_id")) or {}
             fx_generate(t, ctx, pid, it, bcut, fp, submit_only=True)
         except Retry:
             raise
         except Exception as ex:
-            log(f"영상 수정본 {it['name']} 맡기기 실패(아래에서 다시): {ex}")
+            log(f"영상 수정본 {it['name']} 맡기기 실패: {ex}")
+            fx_state_save(pid, it["name"], {"status": "failed", "error": f"맡기기 실패: {str(ex)[:300]}", "submit_failed": True})
         fp = fx_state_save(pid, None, {})
     for it in p.get("items") or []:
         name = it["name"]
         cur = (fp.get("items") or {}).get(name) or {}
         if cur.get("status") == "ready" and os.path.exists(os.path.join(outdir, f"{tag}_{name}_v1.mp4")):
             done.append(name)
+            continue
+        if cur.get("submit_failed") and not cur.get("request_id"):
+            fails.append(f"{name}: {cur.get('error')}")
             continue
         try:
             base_take = clip_take.get(it["clip"])
@@ -11330,7 +11338,7 @@ def t_fix_pack(t):
                 pub = fx_finish(it, lsrc, bsrc, outdir, tag, sid, epno, a, b)
                 pub["note"] = f"원래 영상 {a:.1f}~{b:.1f}초 · ‘{lf.get('before')}’ → ‘{lf.get('after')}’ (입 모양 어긋남 {cd.get('diff_ms')}ms)"
             else:
-                bcut = rpc("agent_get_cut", p_token=TOKEN, p_id=btk.get("cut_id") or it.get("cut_id")) or {}
+                bcut = rpc("agent_get_cut", p_token=TOKEN, p_id=clip_cut.get(it["clip"]) or btk.get("cut_id")) or {}
                 if it.get("voice_from"):
                     for n, vf in it["voice_from"].items():
                         vf["take"] = clip_take.get(vf.get("clip")) or vf.get("take")
