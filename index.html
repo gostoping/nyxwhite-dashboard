@@ -755,7 +755,7 @@ Supabase(중앙 기록 창고)만 바라보고 일합니다.
   새 버전이 시작에 계속 실패하면 이전 버전으로 되돌립니다.
 표준 라이브러리만 씁니다. 설정은 같은 폴더의 config.json(설치할 때 자동 생성)에 있습니다.
 """
-VERSION = "1.69.5"
+VERSION = "1.69.6"
 
 import base64
 import glob
@@ -11818,7 +11818,7 @@ def fx_finish(it, raw, ref_take_src, outdir, tag, sid, epno, a=None, b=None):
     wh = subprocess.run([ffmpeg(), "-hide_banner", "-i", ref_take_src], capture_output=True, timeout=60).stderr.decode("utf-8", "replace")
     m = re.search(r"Video:.*?(\d{3,4})x(\d{3,4})", wh)
     W, H = (int(m.group(1)), int(m.group(2))) if m else (720, 1280)
-    nm = f"{tag}_{it['name']}_v1"
+    nm = f"{tag}_{it['name']}_{it.get('ver') or 'v1'}"
     work = os.path.join(HOME, "work", f"fxf_{it['name']}_{uuid.uuid4().hex[:4]}")
     os.makedirs(work, exist_ok=True)
     try:
@@ -12045,7 +12045,7 @@ def t_fix_pack(t):
     for it in p.get("items") or []:
         name = it["name"]
         cur = (fp.get("items") or {}).get(name) or {}
-        if cur.get("status") == "ready" and os.path.exists(os.path.join(outdir, f"{tag}_{name}_v1.mp4")):
+        if cur.get("status") == "ready" and os.path.exists(os.path.join(outdir, f"{tag}_{name}_{it.get('ver') or 'v1'}.mp4")):
             done.append(name)
             continue
         if cur.get("status") == "ready" and it.get("kind") not in ("line", "revoice") and not cur.get("request_id"):
@@ -12128,7 +12128,10 @@ def t_fix_pack(t):
             fp = tl3["fix_pack"]
     # 묶기 전 확인: 영상 24fps(원래 컷과 같은 fps) · 모든 소리 WAV 48kHz 스테레오 · 이름은 영문
     probs = []
-    for fn in sorted(os.listdir(outdir)):
+    pk = re.sub(r"[^A-Za-z0-9_\-]", "", p.get("pack") or "fix_v1") or "fix_v1"
+    want = tuple(f"{tag}_{x['name']}_" for x in (p.get("items") or [])) + tuple(f"{tag}_{x['name']}." for x in (p.get("narr") or []))
+    keep_files = [fn for fn in sorted(os.listdir(outdir)) if fn.startswith(want)]   # 이번 목록에 있는 것만 묶는다(빠진 예전 수정본 제외)
+    for fn in keep_files:
         full = os.path.join(outdir, fn)
         if not re.fullmatch(r"[A-Za-z0-9_\-.]+", fn):
             probs.append(f"{fn}: 영문 이름 아님")
@@ -12138,13 +12141,13 @@ def t_fix_pack(t):
         if fn.endswith(".mp4") and round(mi.get("fps") or 0) != 24:
             probs.append(f"{fn}: {mi.get('fps')}fps")
     zinfo = None
-    if os.listdir(outdir):
-        zpath = os.path.join(HOME, "work", f"{tag}_fix_v1_{uuid.uuid4().hex[:6]}.zip")
+    if keep_files:
+        zpath = os.path.join(HOME, "work", f"{tag}_{pk}_{uuid.uuid4().hex[:6]}.zip")
         with zipfile.ZipFile(zpath, "w", zipfile.ZIP_STORED, allowZip64=True) as z:
-            for fn in sorted(os.listdir(outdir)):
-                z.write(os.path.join(outdir, fn), f"{tag}_fix_v1/{fn}")
-        zinfo = storage_upload_parts(f"{sid}/E{epno:02d}/fixpack/{tag}_fix_v1_{uuid.uuid4().hex[:6]}.zip", zpath, "application/zip")
-        zinfo["name"] = f"{tag}_fix_v1.zip"
+            for fn in keep_files:
+                z.write(os.path.join(outdir, fn), f"{tag}_{pk}/{fn}")
+        zinfo = storage_upload_parts(f"{sid}/E{epno:02d}/fixpack/{tag}_{pk}_{uuid.uuid4().hex[:6]}.zip", zpath, "application/zip")
+        zinfo["name"] = f"{tag}_{pk}.zip"
         try:
             os.remove(zpath)
         except OSError:
@@ -12152,7 +12155,7 @@ def t_fix_pack(t):
     fin = fx_state_save(pid, None, {})   # 그 사이 편집 화면 저장이 덮었어도 이번 결과는 다시 적는다
     fi = fin.get("items") or {}
     fx_state_save(pid, None, {"items": {**fi, **{k: {**(fi.get(k) or {}), **v} for k, v in mine.items()}}, "status": "ready" if not fails else "partial", "zip": zinfo, "problems": probs, "fails": fails,
-                              "files": sorted(os.listdir(outdir)), "finished": datetime.now().isoformat(timespec="seconds")})
+                              "files": keep_files, "list": [{"name": x["name"], "title": x.get("title", "")} for x in (p.get("items") or []) + (p.get("narr") or [])], "finished": datetime.now().isoformat(timespec="seconds")})
     notify(f"{tag} 수정본 묶음 " + ("완료" if not fails else f"일부 실패 {len(fails)}건"),
            f"완료 {len(done)}개" + (f" · 실패: {' / '.join(fails)[:300]}" if fails else "") + " — 편집 탭에서 보고 받을 수 있습니다", "info" if not fails else "warning")
     return f"수정본 {len(done)}개 · 내레이션 {len(p.get('narr') or [])}개" + (f" · 실패 {len(fails)}: {' / '.join(fails)[:300]}" if fails else "") + (f" · 확인 문제 {probs}" if probs else "")
