@@ -755,7 +755,7 @@ Supabase(중앙 기록 창고)만 바라보고 일합니다.
   새 버전이 시작에 계속 실패하면 이전 버전으로 되돌립니다.
 표준 라이브러리만 씁니다. 설정은 같은 폴더의 config.json(설치할 때 자동 생성)에 있습니다.
 """
-VERSION = "1.69.1"
+VERSION = "1.69.2"
 
 import base64
 import glob
@@ -11723,6 +11723,19 @@ def fx_generate(t, ctx, pid, it, base_cut, fpstate, submit_only=False):
                     names.append(n)
                     auds.append(u)
             prompt = ms_prompt(ctx, g, names)
+            fr_lines = []
+            for fr in it.get("frame_refs") or []:   # 다른 컷의 실제 화면을 참고 사진으로(같은 장소로 이어지게)
+                ftk = rpc("agent_get_take", p_token=TOKEN, p_id=fr["take"]) or {}
+                fsrc = take_source(fr["take"], ftk)
+                jpg = os.path.join(work, f"fr_{uuid.uuid4().hex[:4]}.jpg")
+                ff("-ss", f"{float(fr.get('at') or 0):.2f}", "-i", fsrc, "-frames:v", "1", "-q:v", "2", jpg)
+                sid0 = ((ctx.get("series") or {}).get("id")) or "series"
+                imgs.append(storage_signed_url("takes", storage_upload(f"{sid0}/chain/fx_{uuid.uuid4().hex[:10]}.jpg", jpg, "image/jpeg"), 7200))
+                fr_lines.append(f"Image {len(imgs)} = {fr.get('label') or 'a frame of the same place'}")
+            if fr_lines:
+                ls = prompt.split("\n")
+                k = max([i for i, x in enumerate(ls) if re.match(r"(Image|Audio) \d+ =", x)] or [0])
+                prompt = "\n".join(ls[:k + 1] + fr_lines + ls[k + 1:])
             if it.get("extra"):
                 prompt += "\n\nMUST: " + it["extra"].strip()
         finally:
