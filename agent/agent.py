@@ -10,7 +10,7 @@ Supabase(중앙 기록 창고)만 바라보고 일합니다.
   새 버전이 시작에 계속 실패하면 이전 버전으로 되돌립니다.
 표준 라이브러리만 씁니다. 설정은 같은 폴더의 config.json(설치할 때 자동 생성)에 있습니다.
 """
-VERSION = "1.69.2"
+VERSION = "1.69.3"
 
 import base64
 import glob
@@ -10922,7 +10922,7 @@ def fx_sentence_wav(src_take, texts, work, tag):
     return out, media_secs(out)
 
 
-def fx_voice_url(ctx, work, name, spec):
+def fx_voice_url(ctx, work, name, spec, ep=None):
     """참고 소리(Audio n): 지정한 컷의 그 인물 문장(영상 속 목소리)을 잘라 올린 것. 없으면 바이블 승인 목소리."""
     if spec:
         wav, _ = fx_sentence_wav(spec["take"], spec["texts"], work, "va_" + uuid.uuid4().hex[:4])
@@ -10931,7 +10931,7 @@ def fx_voice_url(ctx, work, name, spec):
         sid = ((ctx.get("series") or {}).get("id")) or "series"
         pth = storage_upload(f"{sid}/voice_ref/fx_{uuid.uuid4().hex[:10]}.mp3", mp3, "audio/mpeg")
         return storage_signed_url("takes", pth, 7200)
-    return ms_voice_ref(ctx, (ctx.get("episode") or {}).get("id"), name)
+    return ms_voice_ref(ctx, ep or (ctx.get("episode") or {}).get("id"), name)
 
 
 def fx_merge_g(st, ov):
@@ -10973,7 +10973,7 @@ def fx_generate(t, ctx, pid, it, base_cut, fpstate, submit_only=False):
             g["prop_locks"] = [n for n in kept if (bible_entry(ctx, n) or {}).get("category") == "prop"]
             names, auds = [], []
             for n in it.get("voices") or []:
-                u = fx_voice_url(ctx, work, n, (it.get("voice_from") or {}).get(n))
+                u = fx_voice_url(ctx, work, n, (it.get("voice_from") or {}).get(n), base_cut.get("episode_id"))
                 if u:
                     names.append(n)
                     auds.append(u)
