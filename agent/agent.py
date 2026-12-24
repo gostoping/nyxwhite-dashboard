@@ -10,7 +10,7 @@ Supabase(중앙 기록 창고)만 바라보고 일합니다.
   새 버전이 시작에 계속 실패하면 이전 버전으로 되돌립니다.
 표준 라이브러리만 씁니다. 설정은 같은 폴더의 config.json(설치할 때 자동 생성)에 있습니다.
 """
-VERSION = "1.68.25"
+VERSION = "1.69.0"
 
 import base64
 import glob
@@ -10872,6 +10872,411 @@ JSON 글자 안에서는 큰따옴표(")를 쓰지 않는다 — 대사나 인�
         + (f" · 대사 다시 녹음 {len(fixes)}건: {', '.join(fixes)} — 후보가 나오면 편집 탭에서 들어 보고 고르세요(2~4분)" if fixes else "") + ")"
 
 
+# ================= 영상 수정본 묶음(대표 요청 12/24 · 1화 수정 요청서): 지정한 구간·컷만 새로 만들어 따로 보낸다 =================
+# 수정 하나 = 짧은 새 생성(지정 길이 + 앞뒤 1초) 또는 고친 대사 소리. 원래 컷·타임라인은 건드리지 않는다(대표가 프리미어에서 바꿔 끼움).
+# 이름: {tag}_fixNN_v1.mp4 · _dialogue.wav · _sfx.wav(48kHz 스테레오) · 내레이션 {tag}_narr_NN.wav
+def fx_state_save(pid, key, patch):
+    ed = rpc("agent_get_edit", p_token=TOKEN, p_project=pid) or {}
+    tl = (ed.get("project") or {}).get("timeline") or {}
+    fp = tl.setdefault("fix_pack", {})
+    if key is None:
+        fp.update(patch)
+    else:
+        fp.setdefault("items", {}).setdefault(key, {}).update(patch)
+    rpc("agent_save_edit", p_token=TOKEN, p_project=pid, p_timeline=tl)
+    return fp
+
+
+def fx_sentence_wav(src_take, texts, work, tag):
+    """그 테이크의 대사 줄에서 문장들을 찾아 이어 붙인 소리(목소리 본뜨기·참고 소리용). → wav 경로(48k 모노), 길이"""
+    tk = rpc("agent_get_take", p_token=TOKEN, p_id=src_take) or {}
+    src = take_source(src_take, tk)
+    sp = split_voice_sfx(src, work, tk.get("code") or "")
+    if not sp:
+        raise RuntimeError("목소리를 본뜰 컷에 소리가 없습니다")
+    voice = sp[0]
+    v16 = os.path.join(work, f"{tag}_v16.wav")
+    ff("-i", voice, "-ac", "1", "-ar", "16000", "-c:a", "pcm_s16le", v16)
+    _, words = stt_words(v16)
+    segs = []
+    for tx in texts:
+        hit = lf_sentence(words, tx, tx)
+        if not hit:
+            log(f"목소리 문장 못 찾음({tk.get('code')}): {tx}")
+            continue
+        a, b, _ = hit
+        segs.append((max(0.0, words[a]["s"] - 0.05), words[b]["e"] + 0.12))
+    if not segs:
+        raise RuntimeError(f"{tk.get('code')}에서 목소리 문장을 하나도 찾지 못했습니다")
+    parts = []
+    for i, (s, e) in enumerate(segs):
+        pp = os.path.join(work, f"{tag}_p{i}.wav")
+        ff("-ss", f"{s:.3f}", "-t", f"{e - s:.3f}", "-i", voice, "-ac", "1", "-ar", "48000", "-c:a", "pcm_s16le", pp)
+        parts.append(pp)
+    lst = os.path.join(work, f"{tag}_list.txt")
+    with open(lst, "w", encoding="utf-8") as f:
+        for pp in parts:
+            f.write(f"file '{pp}'\n")
+    out = os.path.join(work, f"{tag}_voice.wav")
+    ff("-f", "concat", "-safe", "0", "-i", lst, "-c:a", "pcm_s16le", out)
+    return out, media_secs(out)
+
+
+def fx_voice_url(ctx, work, name, spec):
+    """참고 소리(Audio n): 지정한 컷의 그 인물 문장(영상 속 목소리)을 잘라 올린 것. 없으면 바이블 승인 목소리."""
+    if spec:
+        wav, _ = fx_sentence_wav(spec["take"], spec["texts"], work, "va_" + uuid.uuid4().hex[:4])
+        mp3 = os.path.join(work, f"va_{uuid.uuid4().hex[:4]}.mp3")
+        ff("-i", wav, "-t", "8", "-ac", "1", "-ar", "44100", "-b:a", "128k", mp3)
+        sid = ((ctx.get("series") or {}).get("id")) or "series"
+        pth = storage_upload(f"{sid}/voice_ref/fx_{uuid.uuid4().hex[:10]}.mp3", mp3, "audio/mpeg")
+        return storage_signed_url("takes", pth, 7200)
+    return ms_voice_ref(ctx, (ctx.get("episode") or {}).get("id"), name)
+
+
+def fx_merge_g(st, ov):
+    g = {k: st.get(k) for k in ("references", "cast", "ref_notes", "shots", "location", "screen_direction", "lighting", "ambience", "rules_extra", "hold_end")}
+    g["cast"] = json.loads(json.dumps(g.get("cast") or {}))
+    for k, v in (ov or {}).items():
+        if k == "cast":
+            for n, c in (v or {}).items():
+                if c is None:
+                    g["cast"].pop(n, None)
+                else:
+                    g["cast"][n] = {**(g["cast"].get(n) or {}), **c}
+        else:
+            g[k] = v
+    return g
+
+
+def fx_generate(t, ctx, pid, it, base_cut, fpstate, submit_only=False):
+    """수정 하나를 새로 생성 → 받은 원본 mp4 경로. 이미 맡긴 요청이 있으면 이어서 기다린다(두 번 결제 없음)."""
+    gen = (ctx.get("settings") or {}).get("generation") or {}
+    vm = ms_model(gen)
+    name = it["name"]
+    rid = (fpstate.get("items") or {}).get(name, {}).get("request_id")
+    take_id = (fpstate.get("items") or {}).get(name, {}).get("gen_take")
+    if not rid:
+        g = fx_merge_g(base_cut.get("staging") or {}, it.get("g"))
+        work = os.path.join(HOME, "work", f"fx_{name}_{uuid.uuid4().hex[:4]}")
+        os.makedirs(work, exist_ok=True)
+        try:
+            imgs, kept = [], []
+            for n in g.get("references") or []:
+                b = bible_entry(ctx, n) or {}
+                pths = b.get("images") or ((bible_entry(ctx, b["same_as"]) or {}).get("images") if b.get("same_as") else []) or []
+                if not pths:
+                    continue
+                kept.append(n)
+                imgs.append(storage_signed_url("bible", pths[0], 7200))
+            g["references"] = kept
+            g["prop_locks"] = [n for n in kept if (bible_entry(ctx, n) or {}).get("category") == "prop"]
+            names, auds = [], []
+            for n in it.get("voices") or []:
+                u = fx_voice_url(ctx, work, n, (it.get("voice_from") or {}).get(n))
+                if u:
+                    names.append(n)
+                    auds.append(u)
+            prompt = ms_prompt(ctx, g, names)
+            if it.get("extra"):
+                prompt += "\n\nMUST: " + it["extra"].strip()
+        finally:
+            shutil.rmtree(work, ignore_errors=True)
+        body = {"prompt": prompt, "duration": int(it["secs"]), "resolution": it.get("res") or base_cut.get("resolution") or gen.get("resolution", "720p"),
+                "generate_audio": True, "aspect_ratio": gen.get("aspect_ratio", "9:16"), "image_urls": imgs[:9]}
+        if auds:
+            body["audio_urls"] = auds
+        body = ms_adapt(vm, body)
+        route = vm["routes"]["ref"] if body.get("image_urls") else vm["routes"]["t2v"]
+        if route == vm["routes"].get("t2v"):
+            body.pop("image_urls", None)
+            body.pop("audio_urls", None)
+        idem = f"nyx-fx-{pid[:8]}-{name}-{uuid.uuid4().hex[:10]}"
+        progress(f"{name}: {vm['name']} {body['resolution']} {body['duration']}초 생성 요청 · 참고 사진 {len(body.get('image_urls') or [])}장 · 목소리 {len(body.get('audio_urls') or [])}개")
+        code, data = http_json(f"https://api.higgsfield.ai/{vm['base']}/{route}",
+                               {**hf_auth_headers(), "Content-Type": "application/json", "Accept": "application/json", "Idempotency-Key": idem},
+                               "POST", body, timeout=120)
+        if code in (429, 500, 502, 503, 504):
+            raise Retry(90, f"Higgsfield가 붐벼요({code}) — 잠시 뒤 다시 요청합니다")
+        if code not in (200, 201, 202) or not isinstance(data, dict) or not (data.get("request_id") or data.get("id")):
+            raise RuntimeError(f"{name} 생성 요청 실패 {code}: {str(data)[:300]}")
+        rid = data.get("request_id") or data.get("id")
+        pm = f"{vm['key']}-ref-{body['resolution']}"
+        cost_id = log_cost("video", "higgsfield", pm, {"seconds": body["duration"]}, episode_id=base_cut["episode_id"], scene_no=base_cut.get("scene_no"),
+                           cut_id=base_cut.get("code"), outcome="pending", job_id=t["id"], note=f"영상 수정본 {name}")
+        take_id = rpc("agent_save_take", p_token=TOKEN, p={"cut_id": base_cut["id"], "model": "fix_pack", "resolution": body["resolution"], "seconds": body["duration"],
+                                                            "request_id": rid, "status": "submitted", "cost_event_id": cost_id,
+                                                            "usd": estimate_usd("higgsfield", pm, {"seconds": body["duration"]})})
+        fx_state_save(pid, name, {"status": "generating", "request_id": rid, "gen_take": take_id, "cost_id": cost_id, "prompt": body["prompt"][:6000],
+                                  "since": datetime.now().isoformat(timespec="seconds")})
+    if submit_only:
+        return None, take_id
+    status_url = f"https://api.higgsfield.ai/requests/{rid}/status"
+    deadline, last, st = time.time() + 40 * 60, None, {}
+    while time.time() < deadline:
+        try:
+            _, st = http_json(status_url, {**hf_auth_headers(), "Accept": "application/json"}, timeout=60)
+        except Exception as ex:
+            log(f"{name} 상태 확인 실패(다시): {ex}")
+            time.sleep(10)
+            continue
+        s = (st or {}).get("status") if isinstance(st, dict) else None
+        if s != last:
+            progress(f"{name} 생성 상태: {s}")
+            last = s
+        if s in ("completed", "failed", "nsfw", "canceled"):
+            break
+        time.sleep(10)
+    s = (st or {}).get("status") if isinstance(st, dict) else None
+    cid = (fpstate.get("items") or {}).get(name, {}).get("cost_id")
+    if s != "completed":
+        if take_id:
+            rpc("agent_save_take", p_token=TOKEN, p={"id": take_id, "status": s if s in ("failed", "nsfw", "canceled") else "failed", "error": f"생성 {s}"})
+        if cid:
+            set_cost_outcome([cid], "failed", f"생성 {s or '시간 초과'}", "tool")
+        fx_state_save(pid, name, {"request_id": None, "status": "failed", "error": f"생성 {s or '시간 초과'}"})
+        raise RuntimeError(f"{name} 생성 {s or '시간 초과'}")
+    url = find_video_url(st)
+    if not url:
+        raise RuntimeError(f"{name} 완료됐지만 영상 주소가 없습니다: {str(st)[:200]}")
+    raw = os.path.join(HOME, "takes_fix", f"{name}_{rid[:8]}.mp4")
+    os.makedirs(os.path.dirname(raw), exist_ok=True)
+    if not os.path.exists(raw):
+        fetch_to(url, raw)
+    if take_id:
+        rpc("agent_save_take", p_token=TOKEN, p={"id": take_id, "status": "completed", "remote_url": url, "files": {PLATFORM: {"original": raw}}})
+    if cid:
+        set_cost_outcome([cid], "success")
+    return raw, take_id
+
+
+def fx_finish(it, raw, ref_take_src, outdir, tag, sid, epno, a=None, b=None):
+    """원본 → 납품 규격: 24fps · 원래 컷과 같은 크기 · 소리 48kHz 스테레오, 대사·효과음 WAV 따로. 구간(a~b)이 있으면 그만큼만."""
+    info = media_info(ref_take_src)
+    fps = info.get("fps") or 24
+    wh = subprocess.run([ffmpeg(), "-hide_banner", "-i", ref_take_src], capture_output=True, timeout=60).stderr.decode("utf-8", "replace")
+    m = re.search(r"Video:.*?(\d{3,4})x(\d{3,4})", wh)
+    W, H = (int(m.group(1)), int(m.group(2))) if m else (720, 1280)
+    nm = f"{tag}_{it['name']}_v1"
+    work = os.path.join(HOME, "work", f"fxf_{it['name']}_{uuid.uuid4().hex[:4]}")
+    os.makedirs(work, exist_ok=True)
+    try:
+        seg = raw
+        if a is not None:
+            seg = os.path.join(work, "seg.mkv")   # 구간만: 영상은 거의 무손실, 소리는 PCM 그대로(다음 단계에서 한 번만 압축)
+            ff("-ss", f"{a:.3f}", "-i", raw, "-t", f"{b - a:.3f}", "-c:v", "libx264", "-preset", "veryfast", "-crf", "12", "-pix_fmt", "yuv420p",
+               "-c:a", "pcm_s16le", "-ar", "48000", "-ac", "2", seg)
+        sp = split_voice_sfx(seg, work, nm)
+        dlg, sfx = (sp if sp else (None, None))
+        d_out, s_out = os.path.join(outdir, nm + "_dialogue.wav"), os.path.join(outdir, nm + "_sfx.wav")
+        secs = media_secs(seg)
+        for srcw, dst in ((dlg, d_out), (sfx, s_out)):
+            if srcw:
+                ff("-i", srcw, "-af", f"apad,atrim=end={secs:.3f}", "-ac", "2", "-ar", "48000", "-c:a", "pcm_s16le", dst)
+            else:
+                ff("-f", "lavfi", "-i", "anullsrc=r=48000:cl=stereo", "-t", f"{secs:.3f}", "-c:a", "pcm_s16le", dst)
+        mix = s_out if it.get("audio") == "sfx" else None
+        mp4 = os.path.join(outdir, nm + ".mp4")
+        vf = f"scale={W}:{H}:force_original_aspect_ratio=increase,crop={W}:{H},fps={fps:g},format=yuv420p"
+        if mix:
+            ff("-i", seg, "-i", mix, "-map", "0:v", "-map", "1:a", "-vf", vf, "-c:v", "libx264", "-preset", "medium", "-crf", "16", "-r", f"{fps:g}",
+               "-c:a", "aac", "-b:a", "320k", "-ar", "48000", "-ac", "2", "-shortest", "-movflags", "+faststart", mp4)
+        else:
+            ff("-i", seg, "-vf", vf, "-c:v", "libx264", "-preset", "medium", "-crf", "16", "-r", f"{fps:g}",
+               "-c:a", "aac", "-b:a", "320k", "-ar", "48000", "-ac", "2", "-movflags", "+faststart", mp4)
+        # 검수용: 미리보기·장면 6장 모음
+        sheet = os.path.join(work, "sheet.jpg")
+        n = 6
+        ff("-i", mp4, "-vf", f"fps={n / max(0.5, secs):.4f},scale=240:-2,tile={n}x1", "-frames:v", "1", "-q:v", "3", sheet)
+        base = f"{sid}/E{epno:02d}/fixpack/{nm}_{uuid.uuid4().hex[:6]}"
+        pub = {"preview": storage_upload(base + ".mp4", mp4, "video/mp4"), "sheet": storage_upload(base + "_sheet.jpg", sheet, "image/jpeg"),
+               "secs": round(media_secs(mp4), 2), "fps": media_info(mp4).get("fps"), "size": f"{W}x{H}", "file": nm + ".mp4"}
+        return pub
+    finally:
+        shutil.rmtree(work, ignore_errors=True)
+
+
+def fx_narration(ctx, nr, outdir, tag, sid, epno, ep):
+    """영상 속 그 인물 목소리를 본떠 내레이션 한 줄 녹음 → {tag}_narr_NN.wav(48k 스테레오). 받아써서 글자가 맞는 것만."""
+    work = os.path.join(HOME, "work", f"fxn_{nr['name']}_{uuid.uuid4().hex[:4]}")
+    os.makedirs(work, exist_ok=True)
+    vid = None
+    try:
+        sample_parts = []
+        for k, src in enumerate(nr["clone_from"]):
+            w, _ = fx_sentence_wav(src["take"], src["texts"], work, f"c{k}")
+            sample_parts.append(w)
+        lst = os.path.join(work, "l.txt")
+        with open(lst, "w", encoding="utf-8") as f:
+            for pp in sample_parts:
+                f.write(f"file '{pp}'\n")
+        sample = os.path.join(work, "sample.mp3")
+        ff("-f", "concat", "-safe", "0", "-i", lst, "-ac", "1", "-ar", "44100", "-b:a", "192k", sample)
+        sm16 = os.path.join(work, "s16.wav")
+        ff("-i", sample, "-ac", "1", "-ar", "16000", "-c:a", "pcm_s16le", sm16)
+        ref_rms = lf_rms(lf_wav_mono16(sm16))
+        vid = el_clone(sample, f"nyx_tmp_narr_{uuid.uuid4().hex[:4]}")
+        best, why = None, []
+        for n in range(3):
+            mp3 = os.path.join(work, f"n{n}.mp3")
+            with open(mp3, "wb") as f:
+                f.write(lf_tts(vid, nr["text"], 2000 + n * 41))
+            c16 = os.path.join(work, f"n{n}_16.wav")
+            ff("-i", mp3, "-ac", "1", "-ar", "16000", "-c:a", "pcm_s16le", c16)
+            _, ww = stt_words(c16)
+            heard = " ".join(w["w"] for w in ww)
+            ok_, wy = lf_same(heard, nr["text"])
+            if ok_:
+                best = (mp3, lf_rms(lf_wav_mono16(c16)), heard)
+                break
+            why.append(f"{n + 1}번 {wy}: {heard}")
+        if not best:
+            raise RuntimeError(f"{nr['name']} 받아쓰기가 대본과 맞지 않음 — " + " / ".join(why))
+        gain = max(0.25, min(4.0, (ref_rms / best[1]) if ref_rms and best[1] else 1.0))
+        out = os.path.join(outdir, f"{tag}_{nr['name']}.wav")
+        ff("-i", best[0], "-af", f"volume={gain:.3f}", "-ac", "2", "-ar", "48000", "-c:a", "pcm_s16le", out)
+        m4a = os.path.join(work, "p.m4a")
+        ff("-i", out, "-c:a", "aac", "-b:a", "128k", m4a)
+        pv = storage_upload(f"{sid}/E{epno:02d}/fixpack/{tag}_{nr['name']}_{uuid.uuid4().hex[:6]}.m4a", m4a, "audio/mp4")
+        log_cost("audio", "elevenlabs", "eleven_multilingual_v2", {"characters": len(nr["text"]) * 3}, episode_id=ep, outcome="success", note=f"수정본 내레이션 {nr['name']}")
+        return {"preview": pv, "heard": best[2], "secs": round(media_secs(out), 2), "file": os.path.basename(out)}
+    finally:
+        if vid:
+            el_voice_delete(vid)
+        shutil.rmtree(work, ignore_errors=True)
+
+
+@task("fix_pack")
+def t_fix_pack(t):
+    import zipfile
+    p = t.get("payload") or {}
+    pid, tag = p["project_id"], p.get("tag") or "E01"
+    ed = rpc("agent_get_edit", p_token=TOKEN, p_project=pid) or {}
+    epi = ed.get("episode") or {}
+    ep, epno, sid = epi.get("id") or t.get("episode_id"), int(epi.get("number") or 0), epi.get("series_id") or "series"
+    tl = (ed.get("project") or {}).get("timeline") or {}
+    takes = ed.get("takes") or {}
+    ctx = rpc("agent_context", p_token=TOKEN, p_episode=ep) or {}
+    fp = tl.get("fix_pack") or {}
+    if fp.get("id") != p.get("id"):
+        fp = fx_state_save(pid, None, {"id": p.get("id"), "status": "making", "items": {}, "narr": {}, "started": datetime.now().isoformat(timespec="seconds"),
+                                       "list": [{"name": x["name"], "title": x.get("title", "")} for x in p.get("items") or []]
+                                       + [{"name": x["name"], "title": x.get("title", "")} for x in p.get("narr") or []]})
+    outdir = os.path.join(HOME, "work", f"{tag}_fix_v1_{(p.get('id') or 'x')[:6]}")
+    os.makedirs(outdir, exist_ok=True)
+    clip_take = {c["id"]: c.get("take_id") for c in tl.get("clips") or []}
+    done, fails, mine = [], [], {}
+    for it in p.get("items") or []:   # 먼저 새로 만들 것을 모두 맡긴다(차례로 기다리지 않게) — 이미 맡긴 것은 건너뜀
+        cur = (fp.get("items") or {}).get(it["name"]) or {}
+        if it.get("kind") == "line" or cur.get("status") == "ready" or cur.get("request_id"):
+            continue
+        try:
+            for n, vf in (it.get("voice_from") or {}).items():
+                vf["take"] = clip_take.get(vf.get("clip")) or vf.get("take")
+            btk = takes.get(clip_take.get(it["clip"])) or rpc("agent_get_take", p_token=TOKEN, p_id=clip_take.get(it["clip"])) or {}
+            bcut = rpc("agent_get_cut", p_token=TOKEN, p_id=btk.get("cut_id")) or {}
+            fx_generate(t, ctx, pid, it, bcut, fp, submit_only=True)
+        except Retry:
+            raise
+        except Exception as ex:
+            log(f"영상 수정본 {it['name']} 맡기기 실패(아래에서 다시): {ex}")
+        fp = fx_state_save(pid, None, {})
+    for it in p.get("items") or []:
+        name = it["name"]
+        cur = (fp.get("items") or {}).get(name) or {}
+        if cur.get("status") == "ready" and os.path.exists(os.path.join(outdir, f"{tag}_{name}_v1.mp4")):
+            done.append(name)
+            continue
+        try:
+            base_take = clip_take.get(it["clip"])
+            btk = takes.get(base_take) or rpc("agent_get_take", p_token=TOKEN, p_id=base_take) or {}
+            bsrc = take_source(base_take, btk)
+            if it.get("kind") == "line":   # 그림은 그대로, 대사만: 대사 고치기(line_fix) 후보 중 가장 잘 맞은 것의 그 구간
+                ed2 = rpc("agent_get_edit", p_token=TOKEN, p_project=pid) or {}
+                lf = next((x for x in ((ed2.get("project") or {}).get("timeline") or {}).get("line_fixes") or [] if x.get("id") == it["line_fix"]), None)
+                if not lf or lf.get("status") == "making":
+                    if waited(t) < 40 * 60:
+                        raise Retry(60, f"{name}: 대사 고치기가 끝나기를 기다리는 중")
+                    raise RuntimeError(f"{name}: 대사 고치기 결과가 없습니다")
+                if lf.get("status") == "failed" or not lf.get("cands"):
+                    raise RuntimeError(f"{name}: 대사 고치기 실패 — {lf.get('error') or lf.get('fails')}")
+                cd = sorted(lf["cands"], key=lambda c: c.get("diff_ms") or 99)[0]
+                ltk = rpc("agent_get_take", p_token=TOKEN, p_id=cd["take_id"]) or {}
+                lsrc = take_source(cd["take_id"], ltk)
+                a, b = max(0.0, it["from"] - 1), min(media_secs(lsrc), it["to"] + 1)
+                pub = fx_finish(it, lsrc, bsrc, outdir, tag, sid, epno, a, b)
+                pub["note"] = f"원래 영상 {a:.1f}~{b:.1f}초 · ‘{lf.get('before')}’ → ‘{lf.get('after')}’ (입 모양 어긋남 {cd.get('diff_ms')}ms)"
+            else:
+                bcut = rpc("agent_get_cut", p_token=TOKEN, p_id=btk.get("cut_id") or it.get("cut_id")) or {}
+                if it.get("voice_from"):
+                    for n, vf in it["voice_from"].items():
+                        vf["take"] = clip_take.get(vf.get("clip")) or vf.get("take")
+                raw, gtake = fx_generate(t, ctx, pid, it, bcut, fx_state_save(pid, None, {}))
+                pub = fx_finish(it, raw, bsrc, outdir, tag, sid, epno)
+                pub["take_id"] = gtake
+            mine[name] = {"status": "ready", "error": None, **pub, "at": datetime.now().isoformat(timespec="seconds")}
+            fp = fx_state_save(pid, name, mine[name])
+            done.append(name)
+            log(f"영상 수정본 {name} 완료: {pub.get('secs')}초 · {pub.get('size')} · {pub.get('fps')}fps")
+        except Retry:
+            raise
+        except Exception as ex:
+            fails.append(f"{name}: {str(ex)[:200]}")
+            log(f"영상 수정본 {name} 실패: {ex}\n{traceback.format_exc()}")
+            mine[name] = {"status": "failed", "error": str(ex)[:400]}
+            fp = fx_state_save(pid, name, mine[name])
+    for nr in p.get("narr") or []:
+        cur = (fp.get("narr") or {}).get(nr["name"]) or {}
+        if cur.get("status") == "ready" and os.path.exists(os.path.join(outdir, f"{tag}_{nr['name']}.wav")):
+            continue
+        try:
+            progress(f"{nr['name']}: {nr.get('speaker')} 목소리로 녹음하는 중")
+            for src in nr["clone_from"]:
+                src["take"] = clip_take.get(src.get("clip")) or src.get("take")
+            r = fx_narration(ctx, nr, outdir, tag, sid, epno, ep)
+            ed3 = rpc("agent_get_edit", p_token=TOKEN, p_project=pid) or {}
+            tl3 = (ed3.get("project") or {}).get("timeline") or {}
+            tl3.setdefault("fix_pack", {}).setdefault("narr", {})[nr["name"]] = {"status": "ready", **r, "text": nr["text"], "speaker": nr.get("speaker")}
+            rpc("agent_save_edit", p_token=TOKEN, p_project=pid, p_timeline=tl3)
+            fp = tl3["fix_pack"]
+        except Exception as ex:
+            fails.append(f"{nr['name']}: {str(ex)[:200]}")
+            ed3 = rpc("agent_get_edit", p_token=TOKEN, p_project=pid) or {}
+            tl3 = (ed3.get("project") or {}).get("timeline") or {}
+            tl3.setdefault("fix_pack", {}).setdefault("narr", {})[nr["name"]] = {"status": "failed", "error": str(ex)[:400], "text": nr["text"]}
+            rpc("agent_save_edit", p_token=TOKEN, p_project=pid, p_timeline=tl3)
+            fp = tl3["fix_pack"]
+    # 묶기 전 확인: 영상 24fps(원래 컷과 같은 fps) · 모든 소리 WAV 48kHz 스테레오 · 이름은 영문
+    probs = []
+    for fn in sorted(os.listdir(outdir)):
+        full = os.path.join(outdir, fn)
+        if not re.fullmatch(r"[A-Za-z0-9_\-.]+", fn):
+            probs.append(f"{fn}: 영문 이름 아님")
+        mi = media_info(full)
+        if fn.endswith(".wav") and (mi.get("rate") != 48000 or mi.get("ch") != 2):
+            probs.append(f"{fn}: {mi.get('rate')}Hz {mi.get('ch')}ch")
+        if fn.endswith(".mp4") and round(mi.get("fps") or 0) != 24:
+            probs.append(f"{fn}: {mi.get('fps')}fps")
+    zinfo = None
+    if os.listdir(outdir):
+        zpath = os.path.join(HOME, "work", f"{tag}_fix_v1_{uuid.uuid4().hex[:6]}.zip")
+        with zipfile.ZipFile(zpath, "w", zipfile.ZIP_STORED, allowZip64=True) as z:
+            for fn in sorted(os.listdir(outdir)):
+                z.write(os.path.join(outdir, fn), f"{tag}_fix_v1/{fn}")
+        zinfo = storage_upload_parts(f"{sid}/E{epno:02d}/fixpack/{tag}_fix_v1_{uuid.uuid4().hex[:6]}.zip", zpath, "application/zip")
+        zinfo["name"] = f"{tag}_fix_v1.zip"
+        try:
+            os.remove(zpath)
+        except OSError:
+            pass
+    fin = fx_state_save(pid, None, {})   # 그 사이 편집 화면 저장이 덮었어도 이번 결과는 다시 적는다
+    fx_state_save(pid, None, {"items": {**(fin.get("items") or {}), **mine}, "status": "ready" if not fails else "partial", "zip": zinfo, "problems": probs, "fails": fails,
+                              "files": sorted(os.listdir(outdir)), "finished": datetime.now().isoformat(timespec="seconds")})
+    notify(f"{tag} 수정본 묶음 " + ("완료" if not fails else f"일부 실패 {len(fails)}건"),
+           f"완료 {len(done)}개" + (f" · 실패: {' / '.join(fails)[:300]}" if fails else "") + " — 편집 탭에서 보고 받을 수 있습니다", "info" if not fails else "warning")
+    return f"수정본 {len(done)}개 · 내레이션 {len(p.get('narr') or [])}개" + (f" · 실패 {len(fails)}: {' / '.join(fails)[:300]}" if fails else "") + (f" · 확인 문제 {probs}" if probs else "")
+
+
 def run_task(tk):
     kind = tk["kind"]
     CURRENT["task"] = tk
@@ -10940,7 +11345,7 @@ def fail_hint(e):
 
 
 QUIET_FAIL = {"coord_review", "bible_prompt", "photo_describe", "bible_place", "photo_design", "prep_cut"}
-TASK_NAME = {"auto_run": "자동 실행", "gpt_cast": "GPT 인물 자동생성", "balance_check": "잔액 조회", "cut_review": "컷 감수(감정·영상)", "coord_review": "코디네이터 감수", "upscale": "1080p 업그레이드", "bgm": "배경음악 만들기", "bgm_plan": "감독 배경음악 설계", "bgm_make": "배경음악 큐 만들기", "intro_plan": "소개자막 자리 잡기", "sub_sync": "자막 말에 맞추기", "line_fix": "대사 한 문장 다시 녹음", "bible_suggest": "작가실 추천(스타일·음악)", "api_check": "실제 연결 점검", "bible_prompt": "코디네이터: 영어 프롬프트", "bible_extract": "대본에서 필요 항목 찾기", "photo_describe": "사진 보고 묘사 쓰기", "bible_place": "넣을 화·씬 추천", "photo_design": "사진 디자인", "photo_set": "얼굴 학습·기준 사진", "prep_cut": "컷 준비(사진·목소리)", "narration": "내레이션 만들기", "song_analyze": "노래 가사 시각 받아 적기", "assemble": "편집본 조립", "edit_command": "말로 편집", "voice_cast": "시리즈 목소리 설계", "voice_design": "목소리 후보 만들기", "voice_save": "목소리 저장", "writers_room": "작가실 정리", "director": "감독 컷 설계", "generate": "영상 생성", "store": "윈도우 보관", "video_review": "영상 감수"}
+TASK_NAME = {"auto_run": "자동 실행", "gpt_cast": "GPT 인물 자동생성", "balance_check": "잔액 조회", "cut_review": "컷 감수(감정·영상)", "coord_review": "코디네이터 감수", "upscale": "1080p 업그레이드", "bgm": "배경음악 만들기", "bgm_plan": "감독 배경음악 설계", "bgm_make": "배경음악 큐 만들기", "intro_plan": "소개자막 자리 잡기", "sub_sync": "자막 말에 맞추기", "line_fix": "대사 한 문장 다시 녹음", "fix_pack": "영상 수정본 묶음", "bible_suggest": "작가실 추천(스타일·음악)", "api_check": "실제 연결 점검", "bible_prompt": "코디네이터: 영어 프롬프트", "bible_extract": "대본에서 필요 항목 찾기", "photo_describe": "사진 보고 묘사 쓰기", "bible_place": "넣을 화·씬 추천", "photo_design": "사진 디자인", "photo_set": "얼굴 학습·기준 사진", "prep_cut": "컷 준비(사진·목소리)", "narration": "내레이션 만들기", "song_analyze": "노래 가사 시각 받아 적기", "assemble": "편집본 조립", "edit_command": "말로 편집", "voice_cast": "시리즈 목소리 설계", "voice_design": "목소리 후보 만들기", "voice_save": "목소리 저장", "writers_room": "작가실 정리", "director": "감독 컷 설계", "generate": "영상 생성", "store": "윈도우 보관", "video_review": "영상 감수"}
 
 
 # ------------------------------------------------------------------ 본체
