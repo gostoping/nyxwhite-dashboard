@@ -10,7 +10,7 @@ Supabase(중앙 기록 창고)만 바라보고 일합니다.
   새 버전이 시작에 계속 실패하면 이전 버전으로 되돌립니다.
 표준 라이브러리만 씁니다. 설정은 같은 폴더의 config.json(설치할 때 자동 생성)에 있습니다.
 """
-VERSION = "1.68.24"
+VERSION = "1.68.25"
 
 import base64
 import glob
@@ -6209,6 +6209,9 @@ def t_bible_extract(t):
     common = "\n\n".join(f"[{e.get('name')}]\n{e.get('description')}" for e in ov.get("entries") or []
                          if e.get("category") == "style" and (e.get("description") or "").strip())[:12000]
     eps = [e for e in ov.get("episodes") or [] if (e.get("text") or "").strip()]
+    if p.get("episode_numbers"):   # 12/24 수정본 올리기: 바뀐 화만 다시 읽어 새로 생긴 인물·장소·소품을 찾는다
+        want = {int(x) for x in p["episode_numbers"]}
+        eps = [e for e in eps if int(e.get("number") or 0) in want]
     if not eps:
         if p.get("then_cast"):
             notify("인물을 찾을 대본이 없습니다", "대본 탭에서 1화 대본을 먼저 넣은 뒤 GPT 인물 자동생성을 다시 눌러 주세요", "warning")
