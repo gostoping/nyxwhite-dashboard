@@ -755,7 +755,7 @@ Supabase(중앙 기록 창고)만 바라보고 일합니다.
   새 버전이 시작에 계속 실패하면 이전 버전으로 되돌립니다.
 표준 라이브러리만 씁니다. 설정은 같은 폴더의 config.json(설치할 때 자동 생성)에 있습니다.
 """
-VERSION = "1.69.0"
+VERSION = "1.69.1"
 
 import base64
 import glob
@@ -11891,6 +11891,104 @@ def fx_narration(ctx, nr, outdir, tag, sid, epno, ep):
         shutil.rmtree(work, ignore_errors=True)
 
 
+def fx_revoice(it, src, work):
+    """그림은 그대로, 대사 한 줄 전체를 그 인물 목소리로 다시 읽혀 원래 말하던 구간(첫 말~끝 말)에 길이를 맞춰 넣는다 → 구간 영상(mkv).
+    단어마다 맞추기(line_fix)가 말 빠르기 차이로 안 될 때(12/24 '아이고, 가여워라'). 늘이기·줄이기는 1.35배 안에서만."""
+    a, b = max(0.0, it["from"] - 1), min(media_secs(src), it["to"] + 1)
+    seg = os.path.join(work, "rv_seg.mkv")
+    ff("-ss", f"{a:.3f}", "-i", src, "-t", f"{b - a:.3f}", "-c:v", "libx264", "-preset", "veryfast", "-crf", "12", "-pix_fmt", "yuv420p",
+       "-c:a", "pcm_s16le", "-ar", "48000", "-ac", "2", seg)
+    sp = split_voice_sfx(seg, work, it["name"])
+    if not sp:
+        raise RuntimeError("그 구간에 소리가 없습니다")
+    voice, sfx = sp
+    v16 = os.path.join(work, "rv_v16.wav")
+    ff("-i", voice, "-ac", "1", "-ar", "16000", "-c:a", "pcm_s16le", v16)
+    _, words = stt_words(v16)
+    lo, hi = it["from"] - a - 0.3, it["to"] - a + 0.3
+    ow = [w for w in words if w["s"] >= lo and w["e"] <= hi]
+    if not ow:
+        raise RuntimeError(f"구간에서 말소리를 찾지 못했습니다: {' '.join(w['w'] for w in words)}")
+    S, E = ow[0]["s"], ow[-1]["e"]
+    before = " ".join(w["w"] for w in ow)
+    osm = lf_wav_mono16(v16)
+    o16 = os.path.join(work, "rv_o16.wav")
+    ff("-ss", f"{S:.3f}", "-t", f"{E - S:.3f}", "-i", v16, "-c:a", "pcm_s16le", o16)
+    oseg = lf_wav_mono16(o16)
+    of0, orms = lf_f0(oseg), lf_rms(oseg)
+    vid = None
+    try:
+        parts = []
+        for k, cf in enumerate(it["clone_from"]):
+            w_, _ = fx_sentence_wav(cf["take"], cf["texts"], work, f"rc{k}")
+            parts.append(w_)
+        lst = os.path.join(work, "rv_l.txt")
+        with open(lst, "w", encoding="utf-8") as f:
+            for pp in parts:
+                f.write(f"file '{pp}'\n")
+        sample = os.path.join(work, "rv_sample.mp3")
+        ff("-f", "concat", "-safe", "0", "-i", lst, "-ac", "1", "-ar", "44100", "-b:a", "192k", sample)
+        vid = el_clone(sample, f"nyx_tmp_rv_{uuid.uuid4().hex[:4]}")
+        why = []
+        for n in range(4):
+            mp3 = os.path.join(work, f"rv{n}.mp3")
+            with open(mp3, "wb") as f:
+                f.write(lf_tts(vid, it["line"], 3000 + n * 53))
+            tr = os.path.join(work, f"rv{n}_tr.wav")   # 앞뒤 무음 잘라 말만
+            ff("-i", mp3, "-af", "silenceremove=start_periods=1:start_threshold=-45dB,areverse,silenceremove=start_periods=1:start_threshold=-45dB,areverse",
+               "-ac", "1", "-ar", "48000", "-c:a", "pcm_s16le", tr)
+            c16 = os.path.join(work, f"rv{n}_16.wav")
+            ff("-i", tr, "-ac", "1", "-ar", "16000", "-c:a", "pcm_s16le", c16)
+            _, nw = stt_words(c16)
+            heard = " ".join(w["w"] for w in nw)
+            ok_, wy = lf_same(heard, it["line"])
+            if not ok_:
+                why.append(f"{n + 1}번 글자 다름({wy}): {heard}")
+                continue
+            ratio = (E - S) / max(0.2, media_secs(tr))
+            if not 0.74 <= ratio <= 1.35:
+                why.append(f"{n + 1}번 길이 차이 {ratio:.2f}배")
+                continue
+            fit = os.path.join(work, f"rv{n}_fit.wav")
+            lf_stretch(tr, fit, ratio)
+            f16 = os.path.join(work, f"rv{n}_f16.wav")
+            ff("-i", fit, "-ac", "1", "-ar", "16000", "-c:a", "pcm_s16le", f16)
+            fsm = lf_wav_mono16(f16)
+            nf0, nrms = lf_f0(fsm), lf_rms(fsm)
+            semi = 12 * math.log2(of0 / nf0) if of0 and nf0 else 0.0
+            semi = semi - 12 * round(semi / 12)
+            gain = max(0.25, min(4.0, (orms / nrms) if orms and nrms else 1.0))
+            af = f"volume={gain:.3f}"
+            if 0.5 < abs(semi) <= 6:
+                k_ = 2 ** (semi / 12)
+                af = f"asetrate={int(48000 * k_)},aresample=48000,atempo={1 / k_:.5f}," + af
+            adj = os.path.join(work, f"rv{n}_adj.wav")
+            L = int(round((E - S) * 48000))
+            ff("-i", fit, "-af", af + f",apad=whole_len={L},atrim=end_sample={L}", "-ac", "2", "-ar", "48000", "-c:a", "pcm_s16le", adj)
+            F, A, B = 0.03, S - 0.03, E + 0.03
+            full = os.path.join(work, f"rv{n}_full.wav")
+            ff("-i", seg, "-i", sfx, "-i", adj, "-filter_complex",
+               f"[0:a]aresample=48000,aformat=channel_layouts=stereo,volume='1-clip(min((t-{A:.3f})/{F},({B:.3f}-t)/{F}),0,1)':eval=frame[o];"
+               f"[1:a]volume='clip(min((t-{A:.3f})/{F},({B:.3f}-t)/{F}),0,1)':eval=frame[s];"
+               f"[2:a]adelay={int(round(S * 1000))}|{int(round(S * 1000))}[n];[o][s][n]amix=inputs=3:normalize=0:duration=first[m]",
+               "-map", "[m]", "-ac", "2", "-ar", "48000", "-c:a", "pcm_s16le", full)
+            chk = os.path.join(work, f"rv{n}_chk.wav")
+            ff("-i", full, "-ac", "1", "-ar", "16000", "-c:a", "pcm_s16le", chk)
+            _, cw = stt_words(chk)
+            ch = " ".join(w["w"] for w in cw if w["e"] > S - 0.2 and w["s"] < E + 0.2)
+            ok2, wy2 = lf_same(ch, it["line"])
+            if not ok2:
+                why.append(f"{n + 1}번 넣은 뒤 받아쓰기 다름({wy2}): {ch}")
+                continue
+            out = os.path.join(work, "rv_out.mkv")
+            ff("-i", seg, "-i", full, "-map", "0:v", "-map", "1:a", "-c:v", "copy", "-c:a", "pcm_s16le", out)
+            return out, f"원래 영상 {a:.1f}~{b:.1f}초 그대로 · 대사 ‘{before}’ → ‘{ch}’ (말 구간 {S + a:.2f}~{E + a:.2f}초에 맞춤, 길이 ×{ratio:.2f}, 높이 {semi:+.1f}반음)"
+        raise RuntimeError("기준을 넘는 소리를 만들지 못함 — " + " / ".join(why))
+    finally:
+        if vid:
+            el_voice_delete(vid)
+
+
 @task("fix_pack")
 def t_fix_pack(t):
     import zipfile
@@ -11913,7 +12011,7 @@ def t_fix_pack(t):
     done, fails, mine = [], [], {}
     for it in p.get("items") or []:   # 먼저 새로 만들 것을 모두 맡긴다(차례로 기다리지 않게) — 이미 맡긴 것은 건너뜀
         cur = (fp.get("items") or {}).get(it["name"]) or {}
-        if it.get("kind") == "line" or cur.get("status") == "ready" or cur.get("request_id"):
+        if it.get("kind") in ("line", "revoice") or cur.get("status") == "ready" or cur.get("request_id"):
             continue
         try:
             for n, vf in (it.get("voice_from") or {}).items():
@@ -11936,7 +12034,19 @@ def t_fix_pack(t):
             base_take = clip_take.get(it["clip"])
             btk = takes.get(base_take) or rpc("agent_get_take", p_token=TOKEN, p_id=base_take) or {}
             bsrc = take_source(base_take, btk)
-            if it.get("kind") == "line":   # 그림은 그대로, 대사만: 대사 고치기(line_fix) 후보 중 가장 잘 맞은 것의 그 구간
+            if it.get("kind") == "revoice":
+                for cf in it["clone_from"]:
+                    cf["take"] = clip_take.get(cf.get("clip")) or cf.get("take")
+                wk = os.path.join(HOME, "work", f"fxr_{name}_{uuid.uuid4().hex[:4]}")
+                os.makedirs(wk, exist_ok=True)
+                try:
+                    progress(f"{name}: 그림은 그대로, 대사만 다시 녹음하는 중")
+                    seg, note = fx_revoice(it, bsrc, wk)
+                    pub = fx_finish(it, seg, bsrc, outdir, tag, sid, epno)
+                    pub["note"] = note
+                finally:
+                    shutil.rmtree(wk, ignore_errors=True)
+            elif it.get("kind") == "line":   # 그림은 그대로, 대사만: 대사 고치기(line_fix) 후보 중 가장 잘 맞은 것의 그 구간
                 ed2 = rpc("agent_get_edit", p_token=TOKEN, p_project=pid) or {}
                 lf = next((x for x in ((ed2.get("project") or {}).get("timeline") or {}).get("line_fixes") or [] if x.get("id") == it["line_fix"]), None)
                 if not lf or lf.get("status") == "making":
