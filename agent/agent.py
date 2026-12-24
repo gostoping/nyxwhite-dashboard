@@ -10,7 +10,7 @@ Supabase(중앙 기록 창고)만 바라보고 일합니다.
   새 버전이 시작에 계속 실패하면 이전 버전으로 되돌립니다.
 표준 라이브러리만 씁니다. 설정은 같은 폴더의 config.json(설치할 때 자동 생성)에 있습니다.
 """
-VERSION = "1.69.6"
+VERSION = "1.69.7"
 
 import base64
 import glob
@@ -11384,7 +11384,7 @@ def t_fix_pack(t):
     # 묶기 전 확인: 영상 24fps(원래 컷과 같은 fps) · 모든 소리 WAV 48kHz 스테레오 · 이름은 영문
     probs = []
     pk = re.sub(r"[^A-Za-z0-9_\-]", "", p.get("pack") or "fix_v1") or "fix_v1"
-    want = tuple(f"{tag}_{x['name']}_" for x in (p.get("items") or [])) + tuple(f"{tag}_{x['name']}." for x in (p.get("narr") or []))
+    want = tuple(f"{tag}_{x['name']}_{x.get('ver') or 'v1'}" for x in (p.get("items") or [])) + tuple(f"{tag}_{x['name']}." for x in (p.get("narr") or []))
     keep_files = [fn for fn in sorted(os.listdir(outdir)) if fn.startswith(want)]   # 이번 목록에 있는 것만 묶는다(빠진 예전 수정본 제외)
     for fn in keep_files:
         full = os.path.join(outdir, fn)
