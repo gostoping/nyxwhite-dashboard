@@ -10,7 +10,7 @@ Supabase(중앙 기록 창고)만 바라보고 일합니다.
   새 버전이 시작에 계속 실패하면 이전 버전으로 되돌립니다.
 표준 라이브러리만 씁니다. 설정은 같은 폴더의 config.json(설치할 때 자동 생성)에 있습니다.
 """
-VERSION = "1.69.4"
+VERSION = "1.69.5"
 
 import base64
 import glob
@@ -11303,6 +11303,10 @@ def t_fix_pack(t):
         if cur.get("status") == "ready" and os.path.exists(os.path.join(outdir, f"{tag}_{name}_v1.mp4")):
             done.append(name)
             continue
+        if cur.get("status") == "ready" and it.get("kind") not in ("line", "revoice") and not cur.get("request_id"):
+            done.append(name)   # 이미 만든 것: 이 컴퓨터에 파일이 없어도 다시 결제해 만들지 않는다(묶음에서만 빠짐)
+            log(f"{name}: 이미 완료 — 이 컴퓨터에 파일이 없고 요청 번호도 없어 다시 만들지 않음")
+            continue
         if cur.get("submit_failed") and not cur.get("request_id"):
             fails.append(f"{name}: {cur.get('error')}")
             continue
@@ -11401,7 +11405,8 @@ def t_fix_pack(t):
         except OSError:
             pass
     fin = fx_state_save(pid, None, {})   # 그 사이 편집 화면 저장이 덮었어도 이번 결과는 다시 적는다
-    fx_state_save(pid, None, {"items": {**(fin.get("items") or {}), **mine}, "status": "ready" if not fails else "partial", "zip": zinfo, "problems": probs, "fails": fails,
+    fi = fin.get("items") or {}
+    fx_state_save(pid, None, {"items": {**fi, **{k: {**(fi.get(k) or {}), **v} for k, v in mine.items()}}, "status": "ready" if not fails else "partial", "zip": zinfo, "problems": probs, "fails": fails,
                               "files": sorted(os.listdir(outdir)), "finished": datetime.now().isoformat(timespec="seconds")})
     notify(f"{tag} 수정본 묶음 " + ("완료" if not fails else f"일부 실패 {len(fails)}건"),
            f"완료 {len(done)}개" + (f" · 실패: {' / '.join(fails)[:300]}" if fails else "") + " — 편집 탭에서 보고 받을 수 있습니다", "info" if not fails else "warning")
