@@ -10,7 +10,7 @@ Supabase(중앙 기록 창고)만 바라보고 일합니다.
   새 버전이 시작에 계속 실패하면 이전 버전으로 되돌립니다.
 표준 라이브러리만 씁니다. 설정은 같은 폴더의 config.json(설치할 때 자동 생성)에 있습니다.
 """
-VERSION = "1.69.7"
+VERSION = "1.70.0"
 
 import base64
 import glob
@@ -11416,6 +11416,144 @@ def t_fix_pack(t):
     return f"수정본 {len(done)}개 · 내레이션 {len(p.get('narr') or [])}개" + (f" · 실패 {len(fails)}: {' / '.join(fails)[:300]}" if fails else "") + (f" · 확인 문제 {probs}" if probs else "")
 
 
+# ================= 결과물 자동 점검(대표 요청 12/24): 초마다 화면·소리를 재서 이상한 곳을 표로 =================
+# 검은 화면 · 긴 무음 · 컷 이음새 소리 크기 튐 · 대사 두 번/안 들림(받아쓰기) · 같은 인물 목소리 높이 튐 · 1초마다 장면 모음(사람이 눈으로 확인)
+def qc_speaker_of(text, cands):
+    n = lf_norm(text)
+    best, br = None, 0.0
+    for spk, line in cands:
+        ln = lf_norm(line)
+        if not ln or not n:
+            continue
+        r = 1.0 if n in ln else (len(set(n) & set(ln)) / max(1, len(set(n))))
+        if r > br:
+            best, br = spk, r
+    return best if br >= 0.7 else None
+
+
+@task("qc_scan")
+def t_qc_scan(t):
+    p = t.get("payload") or {}
+    r = rpc("agent_get_render", p_token=TOKEN, p_id=p["render_id"])
+    if not r or not (r.get("files") or {}).get("preview"):
+        raise RuntimeError("점검할 결과물(미리보기 파일)을 찾지 못했습니다")
+    pid = r["project_id"]
+    ed = rpc("agent_get_edit", p_token=TOKEN, p_project=pid) or {}
+    takes = ed.get("takes") or {}
+    tl = r.get("timeline") or {}
+    tl = {**tl, "clips": [c for c in tl.get("clips") or [] if c.get("take_id") in takes]}
+    clips, total, subs = tl_layout(tl)
+    covers, vos = tl_extras(tl, clips, total)
+    work = os.path.join(HOME, "work", f"qc_{t['id'][:8]}")
+    os.makedirs(work, exist_ok=True)
+    issues = []
+    add = lambda at, kind, text, level="warn": issues.append({"t": round(float(at), 2), "kind": kind, "text": text[:300], "level": level})
+    try:
+        progress("결과물 받는 중")
+        src = fetch_to(storage_signed_url("takes", r["files"]["preview"], 1800), os.path.join(work, "src.mp4"))
+        dur = media_secs(src)
+        # 1) 검은 화면 · 무음
+        progress("검은 화면·무음 찾는 중")
+        rr = subprocess.run([ffmpeg(), "-hide_banner", "-i", src, "-vf", "blackdetect=d=0.4:pix_th=0.10", "-af", "silencedetect=noise=-45dB:d=1.2",
+                             "-f", "null", "-"], capture_output=True, timeout=900)
+        log_t = (rr.stderr or b"").decode("utf-8", "replace")
+        for m in re.finditer(r"black_start:([\d.]+) black_end:([\d.]+)", log_t):
+            a, b = float(m.group(1)), float(m.group(2))
+            add(a, "검은 화면", f"{a:.1f}~{b:.1f}초 화면이 검게 나옵니다({b - a:.1f}초)" + (" — 맨 끝이면 괜찮음" if b > dur - 0.3 else ""), "info" if b > dur - 0.3 else "warn")
+        for m in re.finditer(r"silence_start: ([\d.]+)[\s\S]*?silence_end: ([\d.]+)", log_t):
+            a, b = float(m.group(1)), float(m.group(2))
+            add(a, "무음", f"{a:.1f}~{b:.1f}초 소리가 거의 없습니다({b - a:.1f}초)", "info")
+        # 2) 컷 이음새 소리 크기 튐
+        progress("컷 이음새 소리 크기 재는 중")
+        w16 = os.path.join(work, "a16.wav")
+        ff("-i", src, "-vn", "-ac", "1", "-ar", "16000", "-c:a", "pcm_s16le", w16)
+        sm = lf_wav_mono16(w16)
+        def db(a, b):
+            seg = sm[max(0, int(a * 16000)):max(0, int(b * 16000))]
+            if not seg:
+                return -90.0
+            v = (sum(x * x for x in seg[::4]) / max(1, len(seg[::4]))) ** 0.5
+            return 20 * math.log10(max(v, 1e-5))
+        for c in clips[1:]:
+            st = c["start"]
+            d1, d2 = db(st - 1.0, st - 0.05), db(st + 0.05, st + 1.0)
+            if abs(d1 - d2) > 10 and max(d1, d2) > -40:
+                add(st, "소리 크기 튐", f"{st:.1f}초 컷이 바뀔 때 소리 크기가 {d1:.0f}dB → {d2:.0f}dB로 크게 달라집니다", "warn")
+        # 3) 받아쓰기: 대사 두 번 · 안 들림
+        progress("대사 받아쓰는 중(중복·누락)")
+        sp = split_voice_sfx(src, work, "qc")
+        voice = sp[0] if sp else src
+        v16 = os.path.join(work, "v16.wav")
+        ff("-i", voice, "-ac", "1", "-ar", "16000", "-c:a", "pcm_s16le", v16)
+        _, words = stt_words(v16)
+        log_cost("audio", "elevenlabs", "speech-to-text", {"seconds": round(dur, 1)}, episode_id=(ed.get("episode") or {}).get("id"), outcome="success", note="결과물 자동 점검")
+        wn = [(lf_norm(w["w"]), w["s"], w["e"]) for w in words]
+        seen = {}
+        for i in range(len(wn) - 2):
+            key = "".join(x[0] for x in wn[i:i + 3])
+            if len(key) < 6:
+                continue
+            if key in seen and wn[i][1] - seen[key] < 30 and wn[i][1] - seen[key] > 1.5:
+                add(wn[i][1], "대사 두 번", f"{seen[key]:.1f}초에 나온 말 ‘{' '.join(w['w'] for w in words[i:i + 3])}’이 {wn[i][1]:.1f}초에 또 들립니다", "warn")
+            seen.setdefault(key, wn[i][1])
+        flat = "".join(x[0] for x in wn)
+        for s in subs:
+            n = lf_norm(s["text"])
+            if len(n) < 3:
+                continue
+            near = "".join(x[0] for x in wn if x[2] > s["start"] - 2 and x[1] < s["end"] + 2)
+            k, ratio = lf_best(list(near), n) if near else (-1, 0)
+            if ratio < 0.55:
+                add(s["start"], "대사 안 들림", f"{s['start']:.1f}초 자막 ‘{s['text']}’이 그 자리에서 들리지 않습니다(받아쓰기: ‘{near[:30]}’)", "warn")
+        # 4) 같은 인물 목소리 높이
+        progress("인물별 목소리 높이 재는 중")
+        cands = []
+        for tk in takes.values():
+            for ln in (tk.get("dialogue") or "").split("\n"):
+                if ":" in ln:
+                    a_, b_ = ln.split(":", 1)
+                    cands.append((re.sub(r"\s*\(.*?\)", "", a_).strip(), b_.strip()))
+        for v in vos:
+            if v.get("speaker") and v.get("text"):
+                cands.append((v["speaker"], v["text"]))
+        vsm = lf_wav_mono16(v16)
+        lines = {}
+        for s in subs:
+            spk = qc_speaker_of(s["text"], cands)
+            if not spk or s["end"] - s["start"] < 0.6:
+                continue
+            seg = vsm[int(s["start"] * 16000):int(s["end"] * 16000)]
+            f0 = lf_f0(seg[::1]) if seg else 0
+            if f0:
+                lines.setdefault(spk, []).append({"t": round(s["start"], 2), "f0": round(f0, 1), "text": s["text"]})
+        for spk, ls in lines.items():
+            if len(ls) < 3:
+                continue
+            med = sorted(x["f0"] for x in ls)[len(ls) // 2]
+            for x in ls:
+                dv = (x["f0"] - med) / med
+                if abs(dv) > 0.22:
+                    add(x["t"], "목소리 튐", f"{x['t']:.1f}초 {spk} ‘{x['text']}’ 목소리 높이 {x['f0']:.0f}Hz — 이 인물 평소({med:.0f}Hz)보다 {dv * 100:+.0f}% (다른 목소리로 들릴 수 있음)", "warn")
+        # 5) 1초마다 장면 모음(눈 확인용)
+        progress("1초마다 장면 모음 만드는 중")
+        sheets, per = [], 30
+        sid = (ed.get("episode") or {}).get("series_id") or "series"
+        for k in range(0, int(math.ceil(dur)), per):
+            jpg = os.path.join(work, f"sheet_{k:04d}.jpg")
+            ff("-ss", f"{k}", "-i", src, "-t", f"{per}", "-vf", "fps=1,scale=150:-2,tile=10x3", "-frames:v", "1", "-q:v", "4", jpg)
+            sheets.append({"from": k, "path": storage_upload(f"{sid}/qc/{p['render_id'][:8]}_{k:04d}_{uuid.uuid4().hex[:4]}.jpg", jpg, "image/jpeg")})
+        issues.sort(key=lambda x: x["t"])
+        ed2 = rpc("agent_get_edit", p_token=TOKEN, p_project=pid) or {}
+        tl2 = (ed2.get("project") or {}).get("timeline") or {}
+        tl2["qc"] = {"render_id": p["render_id"], "at": datetime.now().isoformat(timespec="seconds"), "secs": round(dur, 2), "issues": issues,
+                     "sheets": sheets, "voices": lines, "clips": [{"start": c["start"], "code": (takes.get(c["take_id"]) or {}).get("code")} for c in clips]}
+        rpc("agent_save_edit", p_token=TOKEN, p_project=pid, p_timeline=tl2)
+        warn = [x for x in issues if x["level"] == "warn"]
+        return f"점검 끝: 확인할 곳 {len(warn)}개(참고 {len(issues) - len(warn)}개) · 장면 모음 {len(sheets)}장"
+    finally:
+        shutil.rmtree(work, ignore_errors=True)
+
+
 def run_task(tk):
     kind = tk["kind"]
     CURRENT["task"] = tk
@@ -11484,7 +11622,7 @@ def fail_hint(e):
 
 
 QUIET_FAIL = {"coord_review", "bible_prompt", "photo_describe", "bible_place", "photo_design", "prep_cut"}
-TASK_NAME = {"auto_run": "자동 실행", "gpt_cast": "GPT 인물 자동생성", "balance_check": "잔액 조회", "cut_review": "컷 감수(감정·영상)", "coord_review": "코디네이터 감수", "upscale": "1080p 업그레이드", "bgm": "배경음악 만들기", "bgm_plan": "감독 배경음악 설계", "bgm_make": "배경음악 큐 만들기", "intro_plan": "소개자막 자리 잡기", "sub_sync": "자막 말에 맞추기", "line_fix": "대사 한 문장 다시 녹음", "fix_pack": "영상 수정본 묶음", "bible_suggest": "작가실 추천(스타일·음악)", "api_check": "실제 연결 점검", "bible_prompt": "코디네이터: 영어 프롬프트", "bible_extract": "대본에서 필요 항목 찾기", "photo_describe": "사진 보고 묘사 쓰기", "bible_place": "넣을 화·씬 추천", "photo_design": "사진 디자인", "photo_set": "얼굴 학습·기준 사진", "prep_cut": "컷 준비(사진·목소리)", "narration": "내레이션 만들기", "song_analyze": "노래 가사 시각 받아 적기", "assemble": "편집본 조립", "edit_command": "말로 편집", "voice_cast": "시리즈 목소리 설계", "voice_design": "목소리 후보 만들기", "voice_save": "목소리 저장", "writers_room": "작가실 정리", "director": "감독 컷 설계", "generate": "영상 생성", "store": "윈도우 보관", "video_review": "영상 감수"}
+TASK_NAME = {"auto_run": "자동 실행", "gpt_cast": "GPT 인물 자동생성", "balance_check": "잔액 조회", "cut_review": "컷 감수(감정·영상)", "coord_review": "코디네이터 감수", "upscale": "1080p 업그레이드", "bgm": "배경음악 만들기", "bgm_plan": "감독 배경음악 설계", "bgm_make": "배경음악 큐 만들기", "intro_plan": "소개자막 자리 잡기", "sub_sync": "자막 말에 맞추기", "line_fix": "대사 한 문장 다시 녹음", "fix_pack": "영상 수정본 묶음", "qc_scan": "결과물 자동 점검", "bible_suggest": "작가실 추천(스타일·음악)", "api_check": "실제 연결 점검", "bible_prompt": "코디네이터: 영어 프롬프트", "bible_extract": "대본에서 필요 항목 찾기", "photo_describe": "사진 보고 묘사 쓰기", "bible_place": "넣을 화·씬 추천", "photo_design": "사진 디자인", "photo_set": "얼굴 학습·기준 사진", "prep_cut": "컷 준비(사진·목소리)", "narration": "내레이션 만들기", "song_analyze": "노래 가사 시각 받아 적기", "assemble": "편집본 조립", "edit_command": "말로 편집", "voice_cast": "시리즈 목소리 설계", "voice_design": "목소리 후보 만들기", "voice_save": "목소리 저장", "writers_room": "작가실 정리", "director": "감독 컷 설계", "generate": "영상 생성", "store": "윈도우 보관", "video_review": "영상 감수"}
 
 
 # ------------------------------------------------------------------ 본체
