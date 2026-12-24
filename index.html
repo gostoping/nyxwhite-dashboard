@@ -13433,7 +13433,7 @@ async function viewBulkImport(pane, series, episodes) {
             revised.push({ ep, row, no, cuts: rv.cuts }); drafts++;
             log(`${ep.n}화: 수정본 v${no} 확정 (+${rv.add}줄 −${rv.del}줄)${rv.cuts ? ` · 만든 컷 ${rv.cuts}개 — 아래에서 '바뀐 씬만 다시 만들기'` : ''}`);
           } else {
-            await q(S.sb.from('script_versions').update({ status: 'superseded' }).eq('episode_id', row.id).eq('status', 'draft'));
+            // 예전 초안을 superseded로 바꾸는 것은 권한(RLS)에 막힌다(12/24) — 새 초안만 넣으면 가장 최근 초안이 쓰인다
             await q(S.sb.from('script_versions').insert({ episode_id: row.id, content: ep.body, note: `수정본: ${f.name}` }));
             revised.push({ ep, row, no: null, cuts: 0 }); drafts++;
             log(`${ep.n}화: 초안을 수정본으로 바꿔 넣음 (+${rv.add}줄 −${rv.del}줄) — 읽어 보고 확정`);
