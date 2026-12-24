@@ -17,6 +17,7 @@ jobs:
         run: |
           q() { echo "=== $1"; PGOPTIONS="-c statement_timeout=60s -c default_transaction_read_only=on" psql "$DB_URL" -X -P pager=off -c "$2" || true; }
           q "지금 돌고 있는 쿼리(오래된 순)" "select pid, state, now()-query_start as dur, wait_event_type, wait_event, left(regexp_replace(query,'\s+',' ','g'),220) q from pg_stat_activity where datname=current_database() and state<>'idle' and pid<>pg_backend_pid() order by query_start limit 40"
+          q "대본 확정 함수·트리거" "select p.proname, pg_get_functiondef(p.oid) from pg_proc p join pg_namespace n on n.oid=p.pronamespace where n.nspname='public' and (p.proname in ('confirm_script_version','agent_confirm_script') or p.oid in (select tgfoid from pg_trigger where tgrelid='public.script_versions'::regclass))"
           q "연결 수" "select usename, application_name, state, count(*) from pg_stat_activity group by 1,2,3 order by 4 desc limit 20"
           q "많이 쓰는 쿼리(총 시간)" "select calls, round(total_exec_time) total_ms, round(mean_exec_time) mean_ms, left(regexp_replace(query,'\s+',' ','g'),220) q from pg_stat_statements order by total_exec_time desc limit 25"
           q "큰 표" "select relname, pg_size_pretty(pg_total_relation_size(relid)) size, n_live_tup, n_dead_tup, seq_scan, idx_scan from pg_stat_user_tables order by pg_total_relation_size(relid) desc limit 20"
