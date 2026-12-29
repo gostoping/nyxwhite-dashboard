@@ -25,6 +25,10 @@ jobs:
           d=$(mktemp -d)
           PGOPTIONS="-c default_transaction_read_only=on" $B/pg_dump "$DB_URL" --schema-only --no-owner --no-privileges \
             --schema=public --exclude-table=public.nyx_schema_dump --exclude-table=public.nyx_migrations -f $d/schema.sql
+          # 권한(GRANT/REVOKE)만 따로: 새 설치에서 함수·표 접근 제한을 똑같이 맞추기 위해
+          PGOPTIONS="-c default_transaction_read_only=on" $B/pg_dump "$DB_URL" --schema-only --no-owner \
+            --schema=public --exclude-table=public.nyx_schema_dump --exclude-table=public.nyx_migrations \
+            | grep -E '^(GRANT|REVOKE|ALTER DEFAULT PRIVILEGES)' > $d/privileges.sql || true
           q() { PGOPTIONS="-c default_transaction_read_only=on" $B/psql "$DB_URL" -X -A -F ' | ' -P pager=off -c "$1" || echo "(조회 실패)"; }
           { echo "== server"; q "select version()"
             echo "== extensions"; q "select extname, extversion from pg_extension order by 1"
@@ -37,9 +41,9 @@ jobs:
           } > $d/info.txt 2>&1
           wc -c $d/schema.sql $d/info.txt
           # 큰 내용은 명령줄 인수로 못 넘기므로 psql 안에서 파일을 읽어 넣는다
-          printf '%s\n' "\\set s \`cat $d/schema.sql\`" "\\set i \`cat $d/info.txt\`" \
+          printf '%s\n' "\\set s \`cat $d/schema.sql\`" "\\set i \`cat $d/info.txt\`" "\\set g \`cat $d/privileges.sql\`" \
             "delete from public.nyx_schema_dump;" \
-            "insert into public.nyx_schema_dump(name, body) values ('schema.sql', :'s'), ('info.txt', :'i');" \
+            "insert into public.nyx_schema_dump(name, body) values ('schema.sql', :'s'), ('info.txt', :'i'), ('privileges.sql', :'g');" \
             | $B/psql "$DB_URL" -X -q -v ON_ERROR_STOP=1
           $B/psql "$DB_URL" -X -A -c "select name, length(body) from public.nyx_schema_dump"
           rm -rf $d
