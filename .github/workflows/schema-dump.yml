@@ -1,0 +1,43 @@
+# 새 설치용 기본 구조 뽑기(수동 실행). 표·함수·정책의 모양만 뽑아 DB의 주인 전용 표(nyx_schema_dump)에 넣는다.
+# 데이터·키는 뽑지 않고, 실행 기록·결과물 파일에도 내용을 남기지 않는다.
+name: 구조 뽑기(새 설치용)
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  dump:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: pg_dump 17 준비
+        run: |
+          sudo install -d /usr/share/postgresql-common/pgdg
+          sudo curl -fsSL -o /usr/share/postgresql-common/pgdg/apt.postgresql.org.asc https://www.postgresql.org/media/keys/ACCC4CF8.asc
+          echo "deb [signed-by=/usr/share/postgresql-common/pgdg/apt.postgresql.org.asc] https://apt.postgresql.org/pub/repos/apt $(lsb_release -cs)-pgdg main" | sudo tee /etc/apt/sources.list.d/pgdg.list >/dev/null
+          sudo apt-get update -qq && sudo apt-get install -y -qq postgresql-client-17
+      - name: 뽑아서 주인 전용 표에 넣기
+        env:
+          DB_URL: ${{ secrets.SUPABASE_DB_URL }}
+        run: |
+          set -euo pipefail
+          B=/usr/lib/postgresql/17/bin
+          d=$(mktemp -d)
+          PGOPTIONS="-c default_transaction_read_only=on" $B/pg_dump "$DB_URL" --schema-only --no-owner --no-privileges \
+            --schema=public --exclude-table=public.nyx_schema_dump --exclude-table=public.nyx_migrations -f $d/schema.sql
+          q() { PGOPTIONS="-c default_transaction_read_only=on" $B/psql "$DB_URL" -X -A -F ' | ' -P pager=off -c "$1" || echo "(조회 실패)"; }
+          { echo "== server"; q "select version()"
+            echo "== extensions"; q "select extname, extversion from pg_extension order by 1"
+            echo "== public tables(rows)"; q "select relname, n_live_tup from pg_stat_user_tables where schemaname='public' order by 1"
+            echo "== buckets"; q "select id, public from storage.buckets order by 1"
+            echo "== storage policies"; q "select policyname, cmd, roles::text, qual, with_check from pg_policies where schemaname='storage' order by 1"
+            echo "== auth.users triggers"; q "select tgname, pg_get_triggerdef(oid) from pg_trigger where tgrelid='auth.users'::regclass and not tgisinternal"
+            echo "== realtime"; q "select tablename from pg_publication_tables where pubname='supabase_realtime' order by 1"
+            echo "== cron"; q "select jobname, schedule, command from cron.job order by 1"
+          } > $d/info.txt 2>&1
+          wc -c $d/schema.sql $d/info.txt
+          $B/psql "$DB_URL" -X -q -v ON_ERROR_STOP=1 -v s="$(cat $d/schema.sql)" -v i="$(cat $d/info.txt)" \
+            -c "delete from public.nyx_schema_dump" \
+            -c "insert into public.nyx_schema_dump(name, body) values ('schema.sql', :'s'), ('info.txt', :'i')" 2>&1 | tail -3 || true
+          $B/psql "$DB_URL" -X -A -c "select name, length(body) from public.nyx_schema_dump"
+          rm -rf $d
