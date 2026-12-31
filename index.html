@@ -17685,7 +17685,7 @@ function explainFail(kind, err) {
   if (/작업이 끊겨|작업이 취소됐습니다|놓쳤습니다|응답이 없습니다/.test(e)) return R('대표님 잘못이 아니라, 에이전트가 업데이트·재시작되는 사이에 작업이 끊겼습니다(시스템 쪽 문제).', '끊긴 사진 요청은 자동으로 다시 맡겼습니다. 몇 분 뒤에도 그대로면 "새로 만들기"를 눌러 주세요.', ['retry']);
   if (/잔액 부족 — 충전 필요|credit balance is too low/i.test(e)) {   // 잔액 부족은 다른 설명보다 먼저(씬별 결과 안에 섞여 있어도)
     const who = /eleven|일레븐/i.test(e) ? 'ElevenLabs' : /higgs|힉스/i.test(e) ? 'Higgsfield' : 'Claude(Anthropic API)';
-    const where = { 'ElevenLabs': 'elevenlabs.io → Subscription', 'Higgsfield': 'higgsfield.ai → Credits', 'Claude(Anthropic API)': 'console.anthropic.com → Plans & Billing' }[who];
+    const where = { 'ElevenLabs': 'elevenlabs.io → Subscription', 'Higgsfield': 'console.higgsfield.ai → Billing', 'Claude(Anthropic API)': 'console.anthropic.com → Plans & Billing' }[who];
     return R(`${who} 잔액 부족 — 충전 필요. 잔액이 없어 시작하자마자 멈췄습니다(대본·설계 문제 아님, 비용도 들지 않음).`, `${where}에서 충전한 뒤 "다시 시도"를 누르세요.`, ['retry']);
   }
   if (/^씬별 결과/.test(e)) return R(e.split('\n')[0].replace(/^씬별 결과 — /, ''), '아래 "어느 화·어느 씬·왜"를 확인하세요. 씬이 길어서라면 "작가실에 요청"을 누르세요: 작가실이 대사·흐름은 그대로 두고 씬을 나눈 수정본을 내고, 그게 확정되면 감독이 그 씬만 다시 설계합니다. 다른 원인이면 다시 시도(실패한 씬만). ' + e.split('\n').slice(1).filter(l => !/^이렇게 하세요/.test(l)).join(' / '), ['writers', 'retry']);
@@ -17711,7 +17711,7 @@ function explainFail(kind, err) {
       : ['voice_design', 'voice_save', 'voice_cast'].includes(kind) && !/claude/i.test(e) ? 'ElevenLabs'
       : ['generate', 'photo_design', 'photo_set', 'upscale'].includes(kind) ? 'Higgsfield'
       : ['writers_room', 'director', 'cut_review', 'coord_review', 'bible_prompt', 'bible_extract', 'bible_suggest', 'bible_place', 'photo_describe', 'edit_command', 'video_review'].includes(kind) ? 'Claude(Anthropic API)' : null;
-    const where = { 'ElevenLabs': 'elevenlabs.io → Subscription', 'Higgsfield': 'higgsfield.ai → Credits', 'Claude(Anthropic API)': 'console.anthropic.com → Billing', 'Suno': 'suno.com → 크레딧' }[who];
+    const where = { 'ElevenLabs': 'elevenlabs.io → Subscription', 'Higgsfield': 'console.higgsfield.ai → Billing', 'Claude(Anthropic API)': 'console.anthropic.com → Billing', 'Suno': 'suno.com → 크레딧' }[who];
     return R(who ? `${who} 잔액(크레딧)이 부족합니다.` : 'AI 서비스 잔액(크레딧)이 부족합니다(원인 문장에 서비스 이름이 없음).',
       who ? `${where}에서 충전한 뒤 "다시 시도"를 누르세요. 원인 원문: ${e.slice(0, 160)}` : `원인 원문을 보고 해당 서비스를 충전하세요: ${e.slice(0, 200)}`, ['retry']);
   }
