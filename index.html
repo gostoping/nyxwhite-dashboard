@@ -16996,7 +16996,7 @@ async function agSummary() {
   const done = (await q(S.sb.from('pipeline_tasks').select('result,finished_at').eq('kind', 'balance_check').eq('status', 'done').order('finished_at', { ascending: false }).limit(1)).catch(() => []))[0];
   let r = {}; try { r = JSON.parse(done?.result || '{}'); } catch (e) {}
   const last = re => ev.find(e => re.test(e.provider || ''));
-  const svc = [['영상·사진 (Higgsfield)', /higgs|fal|seedance|byteplus/i, 'https://higgsfield.ai'], ['Claude API', /anthropic|claude/i, 'https://console.anthropic.com/settings/billing'],
+  const svc = [['영상·사진 (Higgsfield)', /higgs|fal|seedance|byteplus/i, 'https://console.higgsfield.ai'], ['Claude API', /anthropic|claude/i, 'https://console.anthropic.com/settings/billing'],
     ['OpenAI (GPT Image)', /openai/i, 'https://platform.openai.com/settings/organization/billing'], ['ElevenLabs', /eleven/i, 'https://elevenlabs.io/app/subscription']];
   const el = r.elevenlabs || {};
   const bal = $('#agBal'); if (bal) bal.innerHTML = `<b style="font-size:16px">잔액 · 연결</b>
@@ -17198,7 +17198,7 @@ async function loadBalances(events, force) {
       el.ok ? `${esc(el.tier || '')}${el.reset ? ` · ${new Date(el.reset * 1000).toLocaleDateString('ko-KR')} 초기화` : ''} · 이번 달 기록 ${won(spent('eleven'))}` : esc(el.error || ''),
       el.ok ? (pct < 10 ? 'bad' : pct < 30 ? 'warn' : 'good') : 'warn', 'https://elevenlabs.io/app/subscription')}
     ${row('Higgsfield (사진·영상)', hf.ok ? `${hf.unit === 'USD' ? '$' + hf.value.toFixed(2) + ` (약 ${won(hf.value * (S.fx || 1340))})` : hf.value.toLocaleString() + ' ' + hf.unit}` : '사이트에서 확인',
-      (hf.ok ? '' : 'Higgsfield API가 잔액 조회를 열어 두지 않았습니다 · ') + `이번 달 기록 ${won(spent('higgs'))}`, hf.ok ? 'good' : '', 'https://higgsfield.ai')}
+      (hf.ok ? '' : 'Higgsfield API가 잔액 조회를 열어 두지 않았습니다 · ') + `이번 달 기록 ${won(spent('higgs'))}`, hf.ok ? 'good' : '', 'https://console.higgsfield.ai')}
     ${row('Claude (작가실·감독·감수)', '콘솔에서 확인', `Anthropic은 잔액 조회 API가 없습니다 · 이번 달 기록 ${won(spent('anthropic') + spent('claude'))}`, '', 'https://console.anthropic.com/settings/billing')}`;
   const at = document.getElementById('balAt');
   if (at) at.textContent = last && ['queued', 'running'].includes(last.status) ? '· 에이전트가 조회하는 중' : done ? `· ${fmt(done.finished_at)} 기준` : '';
